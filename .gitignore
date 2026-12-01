@@ -1,0 +1,63 @@
+# Binaries, foobar2000 core, and third-party executables/DLLs
+*.exe
+*.dll
+*.dat
+*.dmp
+*.fb2k-component
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.log
+*.tmp
+*.bak
+
+# foobar2000 installation directories
+/components/
+/runtime/
+/doc/
+/themes/
+/encoders/
+/installer.ini
+/portable_mode_enabled
+
+# Generated knowledge graph & local caches
+/graphify-out/
+/.graphifyignore
+
+# foobar2000 runtime profile data & installed x64/x86 components
+/profile/*
+!/profile/layouts/
+!/profile/themes/
+
+# Keep only the native x64 FCL layout in profile/layouts
+/profile/layouts/*
+!/profile/layouts/FooTuner_Pro_x64.fcl
+
+# Keep only FooTuner theme scripts/assets, exclude bundled third-party binaries & runtime caches
+/profile/themes/*
+!/profile/themes/footuner/
+/profile/themes/footuner/bin/mp3DirectCut/
+/profile/themes/footuner/bin/streamwriter/
+/profile/themes/footuner/bin/ffmpeg/
+/profile/themes/footuner/temp/
+/profile/themes/footuner/images/lastfm_cover/
+/profile/themes/footuner/images/presets/
+/profile/themes/footuner/crb_*.json
+/profile/themes/footuner/ic_stations.json
+/profile/themes/footuner/live365_genres.json
+/profile/themes/footuner/tunein_genres.json
+/profile/themes/footuner/yp.xml
+/profile/themes/footuner/reverse
+/profile/themes/footuner/js/samples/
+
+# Exclude ALL personal user data, API tokens, station caches, recordings, and history
+/user-data/*
+!/user-data/settings.example.ini
+
+# OS & editor junk
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+node_modules/

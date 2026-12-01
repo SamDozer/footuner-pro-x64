@@ -1,0 +1,283 @@
+#!/usr/bin/env node
+'use strict';
+
+// FooTuner Pro x64 — Official Columns UI v3.7.1 FCL Theme & Layout Generator
+// Generates a portable, zero-checksum-hack .fcl file imported via:
+//   foobar2000.exe /columnsui:import-quiet "profile/layouts/FooTuner_Pro_x64.fcl"
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = process.argv[2] || 'd:/foobar2000 Radio';
+const OUT_FCL = path.join(ROOT, 'profile/layouts/FooTuner_Pro_x64.fcl');
+
+function guidToBuf(guidStr) {
+    const p = guidStr.replace(/[{}]/g, '').split('-');
+    const b = Buffer.alloc(16);
+    b.writeUInt32LE(parseInt(p[0], 16), 0);
+    b.writeUInt16LE(parseInt(p[1], 16), 4);
+    b.writeUInt16LE(parseInt(p[2], 16), 6);
+    Buffer.from(p[3] + p[4], 'hex').copy(b, 8);
+    return b;
+}
+
+function u32(v) {
+    const b = Buffer.alloc(4);
+    b.writeUInt32LE(v >>> 0, 0);
+    return b;
+}
+
+function u8(v) {
+    return Buffer.from([v & 0xff]);
+}
+
+function lpStr(s) {
+    const sb = Buffer.from(String(s || ''), 'utf8');
+    return Buffer.concat([u32(sb.length), sb]);
+}
+
+function fclItem(id, payloadBuf) {
+    return Buffer.concat([u32(id), u32(payloadBuf.length), payloadBuf]);
+}
+
+function colorRef(r, g, b) {
+    return u32(((b & 0xff) << 16) | ((g & 0xff) << 8) | (r & 0xff));
+}
+
+const GUIDS = {
+    FCL_HEADER: '9FAADFF3-E51A-4A8B-B4A3-D209A36AB301',
+    DATASET_COLOURS: '165946E7-6165-4680-A08E-84B5768458E8',
+    DATASET_LAYOUT: '2CF00365-F2D7-4E78-9FCA-C1D56E2707D8',
+    DATASET_TOOLBARS: '2F802663-0BD1-4D3D-AE7E-0663007A9C2B',
+    MENU_TOOLBAR: '76E6DB50-0DE3-4F30-A7E4-93FD628B1401',
+    VSPLITTER: '77653A44-66D1-49E0-9A7A-1C71898C0441',
+    HSPLITTER: '8FA0BC24-882A-4FFF-8A3B-215EA7FBD07F',
+    TAB_STACK: '5CB67C98-B77F-4926-A79F-49D9B21B9705',
+    NG_PLAYLIST: 'FB059406-5F14-4BD0-8A11-4242854CBBA5',
+    JSPLITTER: 'B42C29E2-486B-46CF-AA2C-F66FB1201BAD',
+    OPENLYRICS: '6E24D0BE-AD68-4BC9-A062-2EC7B353D5BD',
+    CONSOLE: '3C85D0A9-19D5-4144-BCC2-949AB764233A',
+};
+
+function buildJSplitterPanelData(panelGuid, panelName, scriptRelPath) {
+    const script = [
+        "'use strict';",
+        `window.DefinePanel('${panelName}', { author: 'FooTuner Pro x64 (based on smoralis/footuner)' });`,
+        `include(fb.ProfilePath + '${scriptRelPath.replace(/\\/g, '\\\\')}');`,
+        '',
+    ].join('\r\n');
+
+    const jsonConfig = JSON.stringify({
+        edgeStyle: 0,
+        id: 'settings',
+        isPseudoTransparent: false,
+        panelId: panelName,
+        payload: { script },
+        properties: {
+            id: 'properties',
+            values: {},
+            version: '1',
+        },
+        scriptType: 1,
+        version: '1',
+    });
+
+    return Buffer.concat([
+        u32(2),          // SettingsType::Json = 2
+        lpStr(jsonConfig),
+        u32(2),          // JSplitter splitter stream version = 2
+        u32(0),          // child sub-panels count = 0
+    ]);
+}
+
+function buildFlatSplitter(children) {
+    const parts = [u32(0), u32(children.length)];
+    for (const c of children) {
+        const data = c.data || Buffer.alloc(0);
+        parts.push(
+            guidToBuf(c.guid),
+            u32(0),
+            u8(c.locked ? 1 : 0),
+            u8(0),
+            u8(0),
+            u8(0),
+            u32(c.size || 200),
+            u8(0),
+            u32(data.length),
+            data,
+            u8(c.title ? 1 : 0),
+            lpStr(c.title || '')
+        );
+    }
+    for (const c of children) {
+        const extra = Buffer.concat([u32(c.size || 200), u32(96)]);
+        parts.push(u32(extra.length), extra);
+    }
+    return Buffer.concat(parts);
+}
+
+function buildTabStack(tabs, activeTabIdx = 0) {
+    const parts = [u32(0), u32(activeTabIdx), u32(tabs.length)];
+    for (const t of tabs) {
+        const data = t.data || Buffer.alloc(0);
+        parts.push(
+            guidToBuf(t.guid),
+            u32(data.length),
+            data,
+            u8(t.title ? 1 : 0),
+            lpStr(t.title || '')
+        );
+    }
+    return Buffer.concat(parts);
+}
+
+function buildColoursDatasetPayload() {
+    // Global Dark Entry (OLED Dark Audio Palette: #0d1017 canvas, #1c2638 selection, #f1f5f9 text, #22c55e accent)
+    const darkEntry = Buffer.concat([
+        fclItem(0, Buffer.alloc(16)),             // identifier_id = guid_null (global)
+        fclItem(1, u32(3)),                       // identifier_scheme = Custom (3)
+        fclItem(2, colorRef(13, 16, 23)),         // background: #0d1017
+        fclItem(3, colorRef(28, 38, 56)),         // selection_background: #1c2638
+        fclItem(4, colorRef(26, 32, 48)),         // inactive_selection_background: #1a2030
+        fclItem(5, colorRef(241, 245, 249)),      // text: #f1f5f9
+        fclItem(6, colorRef(255, 255, 255)),      // selection_text: #ffffff
+        fclItem(7, colorRef(203, 213, 225)),      // inactive_selection_text: #cbd5e1
+        fclItem(8, colorRef(34, 197, 94)),        // custom_active_item_frame: #22c55e
+        fclItem(9, u8(1)),                        // use_custom_active_item_frame = true
+    ]);
+
+    return Buffer.concat([
+        fclItem(4, u32(1)),       // identifier_mode = DarkModeStatus::Enabled (1)
+        fclItem(2, darkEntry),    // identifier_global_dark_entry
+    ]);
+}
+
+function buildLayoutDatasetPayload() {
+    const headerData = buildJSplitterPanelData(
+        'A1000001-4F54-4750-9A01-000000000001',
+        'FooTuner Pro Header',
+        'themes\\footuner\\js\\pro\\footuner_pro_header.js'
+    );
+    const stationsData = buildJSplitterPanelData(
+        'A1000002-4F54-4750-9A02-000000000002',
+        'FooTuner Pro Stations',
+        'themes\\footuner\\js\\pro\\footuner_pro_stations.js'
+    );
+    const heroData = buildJSplitterPanelData(
+        'A1000003-4F54-4750-9A03-000000000003',
+        'FooTuner Pro Hero',
+        'themes\\footuner\\js\\pro\\footuner_pro_hero.js'
+    );
+    const historyData = buildJSplitterPanelData(
+        'A1000004-4F54-4750-9A04-000000000004',
+        'FooTuner Pro History',
+        'themes\\footuner\\js\\pro\\footuner_pro_history.js'
+    );
+    const presetsData = buildJSplitterPanelData(
+        'A1000005-4F54-4750-9A05-000000000005',
+        'FooTuner Pro Presets',
+        'themes\\footuner\\js\\pro\\footuner_pro_presets.js'
+    );
+
+    const centerStage = buildFlatSplitter([
+        { guid: GUIDS.JSPLITTER, size: 178, locked: true, data: heroData, title: 'Now Playing' },
+        { guid: GUIDS.NG_PLAYLIST, size: 400, locked: false, data: Buffer.alloc(0), title: 'Playlist' },
+    ]);
+
+    const rightInspector = buildTabStack([
+        { guid: GUIDS.OPENLYRICS, data: Buffer.alloc(0), title: 'Lyrics' },
+        { guid: GUIDS.JSPLITTER, data: historyData, title: 'Track History' },
+        { guid: GUIDS.CONSOLE, data: Buffer.alloc(0), title: 'Console' },
+    ], 0);
+
+    const middleWorkspace = buildFlatSplitter([
+        { guid: GUIDS.JSPLITTER, size: 268, locked: false, data: stationsData, title: 'Stations' },
+        { guid: GUIDS.VSPLITTER, size: 680, locked: false, data: centerStage, title: 'Main' },
+        { guid: GUIDS.TAB_STACK, size: 350, locked: false, data: rightInspector, title: 'Inspector' },
+    ]);
+
+    const rootTree = buildFlatSplitter([
+        { guid: GUIDS.JSPLITTER, size: 54, locked: true, data: headerData, title: 'Header' },
+        { guid: GUIDS.HSPLITTER, size: 580, locked: false, data: middleWorkspace, title: 'Workspace' },
+        { guid: GUIDS.JSPLITTER, size: 66, locked: true, data: presetsData, title: 'QuickPresets' },
+    ]);
+
+    // LayoutDataSet::get_data: export_config (version=0, active=0, count=1, [guid, name, len, data]) + extra_writer per preset
+    const presetExtra = Buffer.concat([u8(0), u8(0)]); // remember_window_placement=false, has_placement=false
+    return Buffer.concat([
+        u32(0),
+        u32(0),
+        u32(1),
+        guidToBuf(GUIDS.VSPLITTER),
+        lpStr('FooTuner Pro x64 (Dark)'),
+        u32(rootTree.length),
+        rootTree,
+        u32(presetExtra.length),
+        presetExtra,
+    ]);
+}
+
+function buildToolbarsDatasetPayload() {
+    // Keep only the slim native dark Menu bar (removes redundant legacy Win32 transport/seekbar/layout row)
+    return Buffer.concat([
+        u32(0),                       // stream_version = 0
+        u32(1),                       // 1 band (Menu)
+        guidToBuf(GUIDS.MENU_TOOLBAR),
+        u32(400),                     // width
+        u8(1),                        // break_before_band = true
+        u32(0),                       // empty default config
+    ]);
+}
+
+function buildFclFile() {
+    const requiredPanels = [
+        [GUIDS.VSPLITTER, 'Vertical splitter'],
+        [GUIDS.HSPLITTER, 'Horizontal splitter'],
+        [GUIDS.TAB_STACK, 'Tab stack'],
+        [GUIDS.NG_PLAYLIST, 'Playlist view'],
+        [GUIDS.JSPLITTER, 'JSplitter'],
+        [GUIDS.OPENLYRICS, 'OpenLyrics Panel'],
+        [GUIDS.CONSOLE, 'Console'],
+        [GUIDS.MENU_TOOLBAR, 'Menu'],
+    ];
+
+    const panelListParts = [u32(requiredPanels.length)];
+    for (const [g, name] of requiredPanels) {
+        panelListParts.push(guidToBuf(g), lpStr(name));
+    }
+
+    const coloursData = buildColoursDatasetPayload();
+    const layoutData = buildLayoutDatasetPayload();
+    const toolbarsData = buildToolbarsDatasetPayload();
+
+    const datasets = [
+        { guid: GUIDS.DATASET_COLOURS, name: 'Colours (unified)', panelIndices: [], data: coloursData },
+        { guid: GUIDS.DATASET_TOOLBARS, name: 'Toolbars', panelIndices: [7], data: toolbarsData },
+        { guid: GUIDS.DATASET_LAYOUT, name: 'Layout', panelIndices: [0, 1, 2, 3, 4, 5, 6], data: layoutData },
+    ];
+
+    const dsParts = [u32(datasets.length)];
+    for (const ds of datasets) {
+        dsParts.push(
+            guidToBuf(ds.guid),
+            lpStr(ds.name),
+            u32(ds.panelIndices.length),
+            ...ds.panelIndices.map(u32),
+            u32(ds.data.length),
+            ds.data
+        );
+    }
+
+    return Buffer.concat([
+        guidToBuf(GUIDS.FCL_HEADER),
+        u32(2), // fcl_stream_version = 2
+        u32(0), // mode = type_public (0)
+        ...panelListParts,
+        ...dsParts,
+    ]);
+}
+
+fs.mkdirSync(path.dirname(OUT_FCL), { recursive: true });
+const fclBuf = buildFclFile();
+fs.writeFileSync(OUT_FCL, fclBuf);
+console.log(`Generated official Columns UI v3.7.1 FCL: ${OUT_FCL} (${fclBuf.length} bytes)`);
