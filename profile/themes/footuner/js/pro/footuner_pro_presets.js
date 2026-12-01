@@ -5,7 +5,7 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 
 const {
     DT_CENTER, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
-    IDC_ARROW, IDC_HAND, THEME, withAlpha, makeFont, drawRoundedCard,
+    IDC_ARROW, IDC_HAND, THEME, withAlpha, makeFont, drawRoundedCard, drawBitmapFit,
     loadCatalog, findStation, playStation, initialsFromName, colorFromString,
 } = FT_PRO;
 
@@ -13,7 +13,8 @@ const PRESETS_PATH = fb.FoobarPath + 'user-data\\stations\\quickpresets_pro.json
 const TOTAL_SLOTS = 100;
 
 let ww = 0, wh = 0;
-let bankIdx = 0; // 0..4 (each bank shows up to 20 slots)
+let bankIdx = 0;
+let pageSize = 13;
 let presets = new Array(TOTAL_SLOTS).fill(null);
 let hotZone = null;
 let activeUrl = '';
@@ -22,10 +23,10 @@ const logoCache = new Map();
 let bankZones = [];
 let slotZones = [];
 
-const fBank = makeFont(9.5, true);
-const fLabel = makeFont(9, false);
-const fInit = makeFont(11, true);
-const fPlus = makeFont(14, false);
+const fBank = makeFont(10.5, true);
+const fLabel = makeFont(10, false);
+const fInit = makeFont(17, true);
+const fPlus = makeFont(18, false);
 
 function loadPresets() {
     let loaded = false;
@@ -66,8 +67,7 @@ function getLogo(p) {
     let img = null;
     try {
         if (utils.FileTest(p.logo, 'e')) {
-            const raw = gdi.Image(p.logo);
-            if (raw) img = raw.Resize(28, 28, 7);
+            img = gdi.Image(p.logo);
         }
     } catch (e) { img = null; }
     logoCache.set(p.logo, img);
@@ -85,26 +85,34 @@ function computeLayout() {
     slotZones = [];
     if (ww < 180 || wh < 32) return;
 
-    // Left bank switcher pill column (compact 2-row or vertical bank selector)
-    const bankBoxW = 68;
-    const padX = 10;
-    const bankH = Math.min(22, Math.floor((wh - 14) / 2));
-    const topY = Math.floor((wh - (bankH * 2 + 4)) / 2);
-    bankZones.push({ kind: 'prev_bank', x: padX, y: topY, w: 30, h: bankH, label: '\u25C0' });
-    bankZones.push({ kind: 'next_bank', x: padX + 34, y: topY, w: 30, h: bankH, label: '\u25B6' });
-    bankZones.push({ kind: 'bank_label', x: padX, y: topY + bankH + 4, w: 64, h: bankH, label: ((bankIdx * 20) + 1) + '-' + ((bankIdx + 1) * 20) });
-
-    // Responsive visible card count based on available width (cards always >= 60px wide!)
-    const startX = padX + bankBoxW + 8;
+    const bankBoxW = 72;
+    const padX = 12;
+    const startX = padX + bankBoxW + 10;
     const availW = Math.max(80, ww - startX - padX);
-    const visibleCount = availW < 700 ? 10 : (availW < 1120 ? 14 : 20);
-    const gap = 6;
-    const cardW = Math.max(36, Math.floor((availW - gap * (visibleCount - 1)) / visibleCount));
-    const cardH = Math.min(50, wh - 14);
+
+    // Spacious card count so every channel logo is large and crisp (56x56 at 108px dock height)
+    const visibleCount = availW < 680 ? 7 : (availW < 1120 ? 10 : 13);
+    pageSize = visibleCount;
+    const maxPages = Math.max(1, Math.ceil(TOTAL_SLOTS / pageSize));
+    if (bankIdx >= maxPages) bankIdx = 0;
+
+    const startSlot = bankIdx * pageSize;
+    const endSlot = Math.min(TOTAL_SLOTS, startSlot + pageSize);
+
+    const bankH = Math.min(28, Math.floor((wh - 22) / 2));
+    const topY = Math.floor((wh - (bankH * 2 + 6)) / 2);
+    bankZones.push({ kind: 'prev_bank', x: padX, y: topY, w: 32, h: bankH, label: '\u25C0' });
+    bankZones.push({ kind: 'next_bank', x: padX + 36, y: topY, w: 32, h: bankH, label: '\u25B6' });
+    bankZones.push({ kind: 'bank_label', x: padX, y: topY + bankH + 6, w: 68, h: bankH, label: (startSlot + 1) + '-' + endSlot });
+
+    const gap = 8;
+    const cardW = Math.max(48, Math.floor((availW - gap * (visibleCount - 1)) / visibleCount));
+    const cardH = Math.min(92, wh - 16);
     const cardY = Math.floor((wh - cardH) / 2);
 
     for (let i = 0; i < visibleCount; i++) {
-        const slotIndex = bankIdx * 20 + i;
+        const slotIndex = startSlot + i;
+        if (slotIndex >= TOTAL_SLOTS) break;
         slotZones.push({
             kind: 'slot',
             slotIndex: slotIndex,
@@ -158,23 +166,24 @@ function on_paint(gr) {
         }
 
         const bmp = getLogo(p);
-        const showLabel = z.h >= 42 && z.w >= 46;
-        const iconSz = showLabel ? 24 : Math.min(28, z.h - 10);
+        const showLabel = z.h >= 48 && z.w >= 54;
+        const labelH = showLabel ? 18 : 0;
+        const iconSz = Math.max(24, Math.min(58, z.h - labelH - 12, z.w - 14));
         const ix = z.x + Math.floor((z.w - iconSz) / 2);
-        const iy = showLabel ? z.y + 5 : z.y + Math.floor((z.h - iconSz) / 2);
+        const iy = showLabel ? z.y + 6 : z.y + Math.floor((z.h - iconSz) / 2);
 
         if (bmp) {
-            gr.SetInterpolationMode(7);
-            gr.DrawImage(bmp, ix, iy, iconSz, iconSz, 0, 0, bmp.Width, bmp.Height);
+            drawRoundedCard(gr, ix - 1, iy - 1, iconSz + 2, iconSz + 2, 8, THEME.canvas, isActive ? withAlpha(THEME.accent, 140) : THEME.borderSoft, 1);
+            drawBitmapFit(gr, bmp, ix + 2, iy + 2, iconSz - 4, iconSz - 4);
         } else {
             const c = colorFromString(p.name);
-            drawRoundedCard(gr, ix, iy, iconSz, iconSz, 6, withAlpha(c, 42), withAlpha(c, 110), 1);
+            drawRoundedCard(gr, ix, iy, iconSz, iconSz, 8, withAlpha(c, 42), withAlpha(c, 110), 1);
             gr.GdiDrawText(initialsFromName(p.name), fInit, c, ix, iy, iconSz, iconSz, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
         if (showLabel) {
             gr.GdiDrawText(p.name, fLabel, isActive ? THEME.accent : (isHot ? THEME.textPrimary : THEME.textSecondary),
-                z.x + 3, iy + iconSz + 2, z.w - 6, z.h - (iconSz + 8), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                z.x + 4, iy + iconSz + 3, z.w - 8, z.h - (iconSz + 10), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
     }
 }
@@ -227,13 +236,15 @@ function on_mouse_lbtn_up(x, y, mask) {
     const z = hitAt(x, y);
     if (!z) return;
     if (z.kind === 'prev_bank') {
-        bankIdx = (bankIdx + 4) % 5;
+        const maxPages = Math.max(1, Math.ceil(TOTAL_SLOTS / pageSize));
+        bankIdx = (bankIdx + maxPages - 1) % maxPages;
         computeLayout();
         window.Repaint();
         return;
     }
     if (z.kind === 'next_bank') {
-        bankIdx = (bankIdx + 1) % 5;
+        const maxPages = Math.max(1, Math.ceil(TOTAL_SLOTS / pageSize));
+        bankIdx = (bankIdx + 1) % maxPages;
         computeLayout();
         window.Repaint();
         return;

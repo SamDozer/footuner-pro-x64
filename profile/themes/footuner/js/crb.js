@@ -98,7 +98,7 @@ function crb_main_menu() {
     _menu.AppendMenuSeparator();
 
     json_data = _jsonParse(utils.ReadTextFile(crb_stats_file));
-    _menu.AppendMenuItem(MF_GRAYED, 0, "Total Stations: " + json_data.stations);
+    _menu.AppendMenuItem(MF_GRAYED, 0, "Total Stations: " + (json_data && json_data.stations != null ? json_data.stations : 0));
     _menu.AppendMenuSeparator();
 
     _menu.AppendMenuItem(MF_STRING, 0, "<< Close Menu >>");

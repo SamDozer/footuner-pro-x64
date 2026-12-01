@@ -40,7 +40,13 @@ function icecast_main_menu() {
     window.NotifyOthers("tunein", statustext);
 
     let json_data = _jsonParse(utils.ReadTextFile(ic_stations));
-    let ic_stations_j = _jsonParse(JSON.stringify(json_data[0]));
+    if (!Array.isArray(json_data) || !Array.isArray(json_data[0]) || !json_data[0].length) {
+        statustext = "Icecast directory empty - downloading now, try again in a moment...";
+        window.NotifyOthers("tunein", statustext);
+        try { icecast_yp_get(); } catch (e) {}
+        return;
+    }
+    let ic_stations_j = json_data[0];
     let items = ic_stations_j.length;
 
     let _menu = window.CreatePopupMenu();

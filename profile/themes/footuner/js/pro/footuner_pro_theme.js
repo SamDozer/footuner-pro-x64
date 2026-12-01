@@ -265,11 +265,22 @@ const FT_PRO = (function () {
             .trim();
     }
 
+    function drawBitmapFit(gr, bmp, x, y, boxW, boxH) {
+        if (!bmp || !bmp.Width || !bmp.Height || boxW <= 0 || boxH <= 0) return;
+        const scale = Math.min(boxW / bmp.Width, boxH / bmp.Height);
+        const dw = Math.max(1, Math.round(bmp.Width * scale));
+        const dh = Math.max(1, Math.round(bmp.Height * scale));
+        const dx = x + Math.floor((boxW - dw) / 2);
+        const dy = y + Math.floor((boxH - dh) / 2);
+        gr.SetInterpolationMode(7);
+        gr.DrawImage(bmp, dx, dy, dw, dh, 0, 0, bmp.Width, bmp.Height);
+    }
+
     return {
         DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_WORDBREAK, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
         IDC_ARROW, IDC_HAND, MF_STRING, MF_CHECKED, MF_SEPARATOR,
         RGB, RGBA, blendCol, withAlpha, THEME,
-        makeFont, extractAccentColor, drawRoundedCard, drawBadgePill,
+        makeFont, extractAccentColor, drawRoundedCard, drawBadgePill, drawBitmapFit,
         CATALOG_PATH, MASTER_M3U_PATH, LYRICS_DIR,
         loadCatalog, saveCatalog, findStation, playStation,
         initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,

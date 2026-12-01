@@ -191,15 +191,15 @@ function buildLayoutDatasetPayload() {
     ], 0);
 
     const middleWorkspace = buildFlatSplitter([
-        { guid: GUIDS.JSPLITTER, size: 268, locked: false, data: stationsData, title: 'Stations' },
-        { guid: GUIDS.VSPLITTER, size: 680, locked: false, data: centerStage, title: 'Main' },
-        { guid: GUIDS.TAB_STACK, size: 350, locked: false, data: rightInspector, title: 'Inspector' },
+        { guid: GUIDS.JSPLITTER, size: 310, locked: false, data: stationsData, title: 'Stations' },
+        { guid: GUIDS.VSPLITTER, size: 650, locked: false, data: centerStage, title: 'Main' },
+        { guid: GUIDS.TAB_STACK, size: 340, locked: false, data: rightInspector, title: 'Inspector' },
     ]);
 
     const rootTree = buildFlatSplitter([
         { guid: GUIDS.JSPLITTER, size: 54, locked: true, data: headerData, title: 'Header' },
-        { guid: GUIDS.HSPLITTER, size: 580, locked: false, data: middleWorkspace, title: 'Workspace' },
-        { guid: GUIDS.JSPLITTER, size: 66, locked: true, data: presetsData, title: 'QuickPresets' },
+        { guid: GUIDS.HSPLITTER, size: 540, locked: false, data: middleWorkspace, title: 'Workspace' },
+        { guid: GUIDS.JSPLITTER, size: 108, locked: true, data: presetsData, title: 'QuickPresets' },
     ]);
 
     // LayoutDataSet::get_data: export_config (version=0, active=0, count=1, [guid, name, len, data]) + extra_writer per preset

@@ -99,11 +99,22 @@ function createProSandbox(overrides = {}) {
       SetCursor: () => {},
       NotifyOthers: () => {},
       ShowConfigure: () => {},
-      CreatePopupMenu: () => ({ AppendMenuItem: () => {}, TrackPopupMenu: () => 0 }),
+      GetProperty: (_k, def) => def,
+      SetProperty: () => {},
+      Tooltip: { Text: '', SetFont: () => {}, SetMaxWidth: () => {}, SetDelayTime: () => {}, Activate: () => {}, Deactivate: () => {} },
+      CreateTooltip: () => ({ Text: '', SetFont: () => {}, SetMaxWidth: () => {}, SetDelayTime: () => {}, Activate: () => {}, Deactivate: () => {} }),
+      CreatePopupMenu: () => ({
+        AppendMenuItem: () => {},
+        AppendMenuSeparator: () => {},
+        AppendTo: () => {},
+        CheckMenuRadioItem: () => {},
+        TrackPopupMenu: () => 0,
+      }),
     },
     fb: {
       FoobarPath: ROOT + '\\',
       ProfilePath: PROFILE,
+      ComponentPath: PROFILE,
       IsPlaying: true,
       IsPaused: false,
       get Volume() { return volume; },
@@ -118,6 +129,7 @@ function createProSandbox(overrides = {}) {
       ShowPreferences: () => {},
       ShowConsole: () => {},
       RunContextCommandWithMetadb: () => {},
+      GetLibraryItems: () => ({ Sort: () => {}, Convert: () => [] }),
       GetNowPlaying: () => ({ Path: tfMap['[%path%]'] }),
       TitleFormat: (expr) => ({
         Eval: () => tfMap[expr] ?? '',
@@ -137,9 +149,17 @@ function createProSandbox(overrides = {}) {
     gdi: {
       Font: (name, size, style) => ({ Name: name, Size: size, Style: style }),
       Image: () => new MockBmp(200, 200),
+      CreateImage: (w, h) => ({
+        Width: w,
+        Height: h,
+        GetGraphics: () => mockGr,
+        ReleaseGraphics: () => {},
+      }),
     },
     utils: {
       FileTest: (p) => writtenFiles.has(p) || fs.existsSync(p),
+      GetFileSize: () => 100,
+      CheckFont: () => true,
       ReadTextFile: (p) => writtenFiles.has(p) ? String(writtenFiles.get(p)) : (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : ''),
       WriteTextFile: (p, txt) => { writtenFiles.set(p, String(txt)); return true; },
       ReadINI: () => '',
@@ -203,7 +223,7 @@ test('4. All 5 FooTuner Pro x64 JSplitter panels paint cleanly at 320px, 1024px,
     ['profile/themes/footuner/js/pro/footuner_pro_header.js', [54, 48]],
     ['profile/themes/footuner/js/pro/footuner_pro_hero.js', [178, 160]],
     ['profile/themes/footuner/js/pro/footuner_pro_stations.js', [520, 320]],
-    ['profile/themes/footuner/js/pro/footuner_pro_presets.js', [66, 58]],
+    ['profile/themes/footuner/js/pro/footuner_pro_presets.js', [108, 96]],
     ['profile/themes/footuner/js/pro/footuner_pro_history.js', [420, 280]],
   ];
 
@@ -238,4 +258,26 @@ test('5. Hero clean radio lyrics bridge strips [mm:ss.xx] timestamps and writes 
   assert.ok(txtKey, 'Must write sanitized plain-text .txt lyrics for radio stream');
   const saved = String(env.writtenFiles.get(txtKey));
   assert.ok(saved.includes('Back in black') && !saved.includes('[00:10.50]'), 'Must strip timestamps on live radio streams');
+});
+
+test('6. Header directory modules load cleanly with zero const collisions and every directory menu runs without throwing', () => {
+  const logs = [];
+  const env = createProSandbox({ width: 1480, height: 54 });
+  env.sandbox.console.log = (...a) => logs.push(a.join(' '));
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  env.sandbox.on_size(1480, 54);
+  env.sandbox.on_paint(env.mockGr);
+
+  const loadWarns = logs.filter((l) => l.includes('dir module load warn'));
+  assert.deepEqual(loadWarns, [], `Directory modules must load with zero warnings: ${loadWarns.join('; ')}`);
+  assert.equal(typeof env.sandbox.tunein_main_menu, 'function', 'tunein_main_menu must be loaded');
+  assert.equal(typeof env.sandbox.crb_main_menu, 'function', 'crb_main_menu must be loaded');
+  assert.equal(typeof env.sandbox.live365_main_menu, 'function', 'live365_main_menu must be loaded');
+  assert.equal(typeof env.sandbox.icecast_main_menu, 'function', 'icecast_main_menu must be loaded');
+
+  // Invoke every directory menu directly (TrackPopupMenu returns 0 -> cancel cleanly without throwing)
+  env.sandbox.tunein_main_menu();
+  env.sandbox.crb_main_menu();
+  env.sandbox.live365_main_menu();
+  env.sandbox.icecast_main_menu();
 });

@@ -36,6 +36,12 @@ function live365_main_menu() {
     }
 
     let json_data = _jsonParse(utils.ReadTextFile(live365_genres_file));
+    if (!Array.isArray(json_data) || !json_data.length) {
+        statustext = "Live365 genres empty - refreshing...";
+        window.NotifyOthers("tunein", statustext);
+        try { live365_genres_get(); } catch (e) {}
+        return;
+    }
     let items = json_data.length;
 
     let subgenres_id_arr = [];

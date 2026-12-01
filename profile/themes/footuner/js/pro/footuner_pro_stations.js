@@ -5,7 +5,7 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 
 const {
     DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
-    IDC_ARROW, IDC_HAND, THEME, blendCol, withAlpha, makeFont, drawRoundedCard,
+    IDC_ARROW, IDC_HAND, THEME, blendCol, withAlpha, makeFont, drawRoundedCard, drawBitmapFit,
     loadCatalog, findStation, playStation, initialsFromName, colorFromString,
 } = FT_PRO;
 
@@ -22,13 +22,14 @@ let activeUrl = '';
 const logoCache = new Map();
 
 const HEADER_H = 74;
-const ROW_H = 56;
+const ROW_H = 76;
+const THUMB_SZ = 58;
 
 const fSection = makeFont(10, true);
 const fSearch = makeFont(11, false);
-const fName = makeFont(11.5, true);
-const fSub = makeFont(9.5, false);
-const fInit = makeFont(12, true);
+const fName = makeFont(12.5, true);
+const fSub = makeFont(10, false);
+const fInit = makeFont(16, true);
 
 let searchRect = { x: 10, y: 34, w: 180, h: 30 };
 let clearRect = { x: 0, y: 0, w: 0, h: 0 };
@@ -65,8 +66,7 @@ function getLogoBitmap(station) {
     let img = null;
     try {
         if (utils.FileTest(station.logo, 'e')) {
-            const raw = gdi.Image(station.logo);
-            if (raw) img = raw.Resize(38, 38, 7);
+            img = gdi.Image(station.logo);
         }
     } catch (e) { img = null; }
     logoCache.set(station.logo, img);
@@ -146,29 +146,28 @@ function on_paint(gr) {
             gr.FillSolidRect(cx + 1, cy + 8, 3, Math.max(6, ch - 16), THEME.accent);
         }
 
-        // Station logo thumbnail or colored monogram badge
-        const thumbX = cx + 9;
-        const thumbY = cy + Math.floor((ch - 36) / 2);
+        // Large crisp station logo thumbnail or colored monogram badge (58x58)
+        const thumbX = cx + 10;
+        const thumbY = cy + Math.floor((ch - THUMB_SZ) / 2);
         const bmp = getLogoBitmap(s);
         if (bmp) {
-            drawRoundedCard(gr, thumbX - 1, thumbY - 1, 38, 38, 8, THEME.canvas, THEME.borderSoft, 1);
-            gr.SetInterpolationMode(7);
-            gr.DrawImage(bmp, thumbX, thumbY, 36, 36, 0, 0, bmp.Width, bmp.Height);
+            drawRoundedCard(gr, thumbX - 1, thumbY - 1, THUMB_SZ + 2, THUMB_SZ + 2, 10, THEME.canvas, isActive ? withAlpha(THEME.accent, 140) : THEME.border, 1);
+            drawBitmapFit(gr, bmp, thumbX + 2, thumbY + 2, THUMB_SZ - 4, THUMB_SZ - 4);
         } else {
             const c = colorFromString(s.name);
-            drawRoundedCard(gr, thumbX, thumbY, 36, 36, 8, withAlpha(c, 36), withAlpha(c, 95), 1);
-            gr.GdiDrawText(initialsFromName(s.name), fInit, c, thumbX, thumbY, 36, 36, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            drawRoundedCard(gr, thumbX, thumbY, THUMB_SZ, THUMB_SZ, 10, withAlpha(c, 38), withAlpha(c, 110), 1);
+            gr.GdiDrawText(initialsFromName(s.name), fInit, c, thumbX, thumbY, THUMB_SZ, THUMB_SZ, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
         // Name + Genre/Bitrate subtitle
-        const tx = thumbX + 46;
+        const tx = thumbX + THUMB_SZ + 12;
         const tw = Math.max(20, cx + cw - tx - 10);
-        gr.GdiDrawText(s.name, fName, isActive ? THEME.accent : THEME.textPrimary, tx, cy + 6, tw, 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        gr.GdiDrawText(s.name, fName, isActive ? THEME.accent : THEME.textPrimary, tx, cy + 12, tw, 22, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         const subParts = [];
         if (s.genre) subParts.push(s.genre);
         if (s.bitrate) subParts.push(s.bitrate + 'k');
         else if (s.format) subParts.push(s.format.toUpperCase());
-        gr.GdiDrawText(subParts.join(' \u00B7 ') || 'Internet Radio', fSub, THEME.textSecondary, tx, cy + 25, tw, 16, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        gr.GdiDrawText(subParts.join(' \u00B7 ') || 'Internet Radio', fSub, THEME.textSecondary, tx, cy + 38, tw, 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
 
     // Mask any slight top card bleed behind header
@@ -274,6 +273,9 @@ function on_mouse_rbtn_up(x, y) {
 
 function on_playback_new_track() { syncActiveUrl(); window.Repaint(); }
 function on_playback_stop() { syncActiveUrl(); window.Repaint(); }
+function on_notify_data(name) {
+    if (name === 'footuner_reload_stations') reloadStations(true);
+}
 
 reloadStations(true);
 syncActiveUrl();
