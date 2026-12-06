@@ -180,7 +180,7 @@ var FT_HEADER = (function () {
         DT_LEFT: H_LEFT, DT_CENTER: H_CENTER, DT_VCENTER: H_VCENTER, DT_SINGLELINE: H_SINGLE,
         DT_NOPREFIX: H_NOPREFIX, DT_END_ELLIPSIS: H_ELLIPSIS,
         IDC_ARROW: H_ARROW, IDC_HAND: H_HAND,
-        THEME, blendCol, withAlpha, makeFont, drawRoundedCard, drawBadgePill,
+        THEME, RGBA, blendCol, withAlpha, makeFont, makeMonoFont, drawBevelButton,
         evalTF, addPlaylistFileNative, MASTER_M3U_PATH,
     } = FT_PRO;
 
@@ -203,24 +203,24 @@ var FT_HEADER = (function () {
         recordingActive = false;
     }
 
-    const fBrand = makeFont(13, true);
-    const fBadge = makeFont(9, true);
-    const fBtn = makeFont(11, false);
-    const fBtnBold = makeFont(11, true);
-    const fSmall = makeFont(10, false);
+    const fBrand = makeMonoFont(12, true);
+    const fBadge = makeMonoFont(8.5, true);
+    const fBtn = makeFont(10.5, false);
+    const fBtnBold = makeFont(10.5, true);
+    const fSmall = makeMonoFont(9.5, false);
 
     let hitZones = [];
     let volRect = { x: 0, y: 0, w: 0, h: 0 };
 
     function computeStreamBadge() {
         if (statusNote) return statusNote;
-        if (!fb.IsPlaying) return 'Idle \u00B7 Ready';
-        if (fb.IsPaused) return 'Paused';
+        if (!fb.IsPlaying) return 'STANDBY';
+        if (fb.IsPaused) return 'PAUSED';
         const codec = evalTF('[%codec%]');
         const br = evalTF('[%bitrate%]');
-        if (codec && br) return 'LIVE \u00B7 ' + codec.toUpperCase() + ' ' + br + ' kbps';
-        if (codec) return 'LIVE \u00B7 ' + codec.toUpperCase();
-        return 'LIVE STREAM';
+        if (codec && br) return 'ON AIR \u00B7 ' + codec.toUpperCase() + ' ' + br + 'K';
+        if (codec) return 'ON AIR \u00B7 ' + codec.toUpperCase();
+        return 'ON AIR';
     }
 
     function refreshStreamBadge(repaintIfChanged) {
@@ -446,7 +446,7 @@ var FT_HEADER = (function () {
             gr.FillSolidRect(cx - 5, cy - 6, 3.5, 12, col);
             gr.FillSolidRect(cx + 1.5, cy - 6, 3.5, 12, col);
         } else if (icon === 'stop') {
-            drawRoundedCard(gr, Math.round(cx - 5), Math.round(cy - 5), 10, 10, 2, col, null, 0);
+            gr.FillSolidRect(Math.round(cx - 5), Math.round(cy - 5), 10, 10, col);
         } else if (icon === 'prev') {
             gr.FillSolidRect(cx - 6, cy - 5, 2, 10, col);
             gr.FillPolygon(col, 0, [cx + 5, cy - 5, cx - 3, cy, cx + 5, cy + 5]);
@@ -543,19 +543,24 @@ var FT_HEADER = (function () {
             layoutZones();
         },
         on_paint(gr) {
+            gr.SetSmoothingMode(0);
             gr.FillSolidRect(0, 0, ww, wh, THEME.surface1);
-            gr.FillSolidRect(0, wh - 1, ww, 1, THEME.borderSoft);
+            gr.FillSolidRect(0, 0, ww, 1, RGBA(255, 255, 255, 14));
+            gr.FillSolidRect(0, wh - 1, ww, 1, THEME.border);
             if (ww < 80 || wh < 20) return;
             if (!hitZones.length) layoutZones();
 
             const cy = Math.floor(wh / 2);
 
-            gr.SetSmoothingMode(4);
-            const dotCol = fb.IsPlaying && !fb.IsPaused ? THEME.accent : THEME.textMuted;
-            gr.FillEllipse(12, cy - 5, 10, 10, dotCol);
+            // Engraved vintage receiver silkscreen nameplate + power LED jewel (no SaaS pills)
+            const isPlaying = fb.IsPlaying && !fb.IsPaused;
+            gr.FillSolidRect(12, cy - 4, 8, 8, THEME.canvas);
+            gr.FillSolidRect(13, cy - 3, 6, 6, isPlaying ? THEME.accent : THEME.textMuted);
+            gr.DrawRect(12, cy - 4, 7, 7, 1, THEME.border);
             if (ww >= 900) {
-                gr.GdiDrawText('FooTuner', fBrand, THEME.textPrimary, 28, 0, 70, wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
-                drawBadgePill(gr, 'x64', fBadge, 96, cy - 8, 16, THEME.accentSoft, THEME.accent, withAlpha(THEME.accent, 90));
+                gr.GdiDrawText('FOO-TUNER', fBrand, THEME.textPrimary, 26, 0, 82, wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
+                gr.GdiDrawText('FM', fBadge, THEME.amber, 104, 0, 20, wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
+                gr.FillSolidRect(128, 12, 1, wh - 24, THEME.borderSoft);
             }
 
             const recActive = recordingActive;
@@ -564,32 +569,32 @@ var FT_HEADER = (function () {
                 const isHot = (hotId === z.id);
                 const isDown = (downId === z.id);
                 if (z.kind === 'dir') {
-                    const bg = isDown ? THEME.surfaceActive : (isHot ? THEME.surface3 : THEME.surface2);
-                    const bd = isHot ? THEME.accent : THEME.border;
+                    const bg = isDown ? THEME.canvas : (isHot ? THEME.surface3 : THEME.surface2);
+                    const bd = isHot ? THEME.textMuted : THEME.border;
                     const fg = isHot ? THEME.textPrimary : THEME.textSecondary;
-                    drawRoundedCard(gr, z.x, z.y, z.w, z.h, 6, bg, bd, 1);
+                    drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, bd, isDown, null);
                     gr.GdiDrawText(z.label, isHot ? fBtnBold : fBtn, fg, z.x + 2, z.y, z.w - 4, z.h, H_CENTER | H_VCENTER | H_SINGLE | H_ELLIPSIS | H_NOPREFIX);
                 } else if (z.kind === 'play') {
-                    const bg = isDown ? THEME.accentDim : (isHot ? blendCol(THEME.accent, THEME.white, 0.14) : THEME.accent);
-                    gr.FillEllipse(z.x, z.y, z.w, z.h, bg);
-                    const iconName = (fb.IsPlaying && !fb.IsPaused) ? 'pause' : 'play';
-                    drawVectorIcon(gr, iconName, z.x, z.y, z.w, z.h, THEME.canvas);
+                    const bg = isDown ? THEME.canvas : (isHot ? THEME.surface3 : THEME.surface2);
+                    const bd = isPlaying ? THEME.accent : (isHot ? THEME.textMuted : THEME.border);
+                    drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, bd, isDown, isPlaying ? THEME.accent : null);
+                    const iconName = isPlaying ? 'pause' : 'play';
+                    drawVectorIcon(gr, iconName, z.x, z.y + 1, z.w, z.h, isPlaying ? THEME.accent : THEME.textPrimary);
                 } else if (z.kind === 'rec') {
-                    const bg = recActive ? withAlpha(THEME.danger, 45) : (isHot ? THEME.surface3 : THEME.surface2);
+                    const bg = recActive ? THEME.surfaceActive : (isHot ? THEME.surface3 : THEME.surface2);
                     const bd = recActive ? THEME.danger : (isHot ? THEME.danger : THEME.border);
                     const fg = recActive ? THEME.danger : (isHot ? THEME.textPrimary : THEME.textSecondary);
-                    drawRoundedCard(gr, z.x, z.y, z.w, z.h, 6, bg, bd, 1);
-                    gr.FillEllipse(z.x + 7, z.y + Math.floor(z.h / 2) - 3, 6, 6, recActive ? THEME.danger : THEME.textMuted);
+                    drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, bd, isDown || recActive, recActive ? THEME.danger : null);
+                    gr.FillSolidRect(z.x + 7, z.y + Math.floor(z.h / 2) - 2, 5, 5, recActive ? THEME.danger : THEME.textMuted);
                     gr.GdiDrawText('REC', fBadge, fg, z.x + 15, z.y, z.w - 18, z.h, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
                 } else if (z.kind === 'icon') {
-                    if (isHot || isDown) {
-                        drawRoundedCard(gr, z.x, z.y, z.w, z.h, 6, isDown ? THEME.surfaceActive : THEME.surface3, THEME.border, 1);
-                    }
+                    const bg = isDown ? THEME.canvas : (isHot ? THEME.surface3 : THEME.surface2);
+                    drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, isHot ? THEME.textMuted : THEME.border, isDown, null);
                     drawVectorIcon(gr, z.icon, z.x, z.y, z.w, z.h, isHot ? THEME.textPrimary : THEME.textSecondary);
                 }
             }
 
-            // Stream status badge pill (uses cached string -> zero TitleFormat allocation during on_paint)
+            // Recessed VFD monospace status display window (zero TitleFormat allocation in on_paint)
             let trRight = 0;
             let volLeft = ww;
             for (let i = 0; i < hitZones.length; i++) {
@@ -599,23 +604,37 @@ var FT_HEADER = (function () {
             }
             if (volRect.w > 0) volLeft = Math.min(volLeft, volRect.x);
             const avail = volLeft - trRight - 24;
-            if (avail > 110 && wh >= 34) {
+            if (avail > 100 && wh >= 34) {
                 const badgeTxt = cachedStreamBadge;
-                const bw = Math.min(avail, Math.ceil(gr.CalcTextWidth(badgeTxt, fSmall)) + 20);
+                const bw = Math.min(avail, Math.max(92, Math.ceil(gr.CalcTextWidth(badgeTxt, fSmall)) + 20));
                 const bx = trRight + Math.floor((volLeft - trRight - bw) / 2);
-                const isLive = fb.IsPlaying && !fb.IsPaused;
-                drawRoundedCard(gr, bx, cy - 11, bw, 22, 11, THEME.canvas, isLive ? withAlpha(THEME.accent, 90) : THEME.borderSoft, 1);
-                gr.GdiDrawText(badgeTxt, fSmall, isLive ? THEME.accent : THEME.textSecondary, bx + 8, cy - 11, bw - 16, 22, H_CENTER | H_VCENTER | H_SINGLE | H_ELLIPSIS | H_NOPREFIX);
+                const by = cy - 12;
+                gr.SetSmoothingMode(0);
+                gr.FillSolidRect(bx, by, bw, 24, THEME.canvas);
+                gr.DrawRect(bx, by, bw - 1, 23, 1, isPlaying ? withAlpha(THEME.accent, 110) : THEME.border);
+                gr.GdiDrawText(badgeTxt, fSmall, isPlaying ? THEME.accent : THEME.textSecondary, bx + 8, by, bw - 16, 24, H_CENTER | H_VCENTER | H_SINGLE | H_ELLIPSIS | H_NOPREFIX);
             }
 
+            // Vintage linear attenuator fader slider with scale tick marks
             if (volRect.w > 20) {
+                gr.SetSmoothingMode(0);
                 const norm = volToNorm(fb.Volume);
                 const trackY = cy - 2;
-                drawRoundedCard(gr, volRect.x, trackY, volRect.w, 4, 2, THEME.surface3, null, 0);
-                const fillW = Math.max(4, Math.round(volRect.w * norm));
-                drawRoundedCard(gr, volRect.x, trackY, fillW, 4, 2, dragVol ? THEME.accent : blendCol(THEME.accent, THEME.info, 0.25), null, 0);
-                const knobX = volRect.x + Math.max(0, Math.min(volRect.w - 10, Math.round(volRect.w * norm) - 5));
-                gr.FillEllipse(knobX, cy - 5, 10, 10, THEME.textPrimary);
+                gr.FillSolidRect(volRect.x, trackY, volRect.w, 4, THEME.canvas);
+                gr.DrawRect(volRect.x, trackY, volRect.w - 1, 3, 1, THEME.border);
+                const fillW = Math.max(0, Math.round((volRect.w - 2) * norm));
+                if (fillW > 0) {
+                    gr.FillSolidRect(volRect.x + 1, trackY + 1, fillW, 2, dragVol ? THEME.amber : THEME.accent);
+                }
+                for (let t = 0; t <= 8; t++) {
+                    const tx = volRect.x + Math.round((t / 8) * (volRect.w - 1));
+                    gr.FillSolidRect(tx, cy + 5, 1, (t % 4 === 0) ? 4 : 2, THEME.border);
+                }
+                const capW = 9;
+                const capH = 14;
+                const capX = volRect.x + Math.max(0, Math.min(volRect.w - capW, Math.round(volRect.w * norm) - Math.floor(capW / 2)));
+                drawBevelButton(gr, capX, cy - Math.floor(capH / 2), capW, capH, THEME.surface3, THEME.textMuted, dragVol, null);
+                gr.FillSolidRect(capX + 4, cy - 3, 1, 6, dragVol ? THEME.amber : THEME.textPrimary);
             }
         },
         on_mouse_move(x, y, mask) {

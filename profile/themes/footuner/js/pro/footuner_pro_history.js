@@ -5,7 +5,7 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 
 const {
     DT_LEFT, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
-    IDC_ARROW, IDC_HAND, THEME, withAlpha, makeFont, drawRoundedCard,
+    IDC_ARROW, IDC_HAND, THEME, makeFont, makeMonoFont,
     safePushClip, safePopClip, evalTF,
     findStation, ensureDir,
 } = FT_PRO;
@@ -24,10 +24,10 @@ let lastKey = '';
 const HEADER_H = 40;
 const ROW_H = 54;
 
-const fSec = makeFont(10, true);
+const fSec = makeMonoFont(9.5, true);
 const fTitle = makeFont(11, true);
 const fSub = makeFont(9.5, false);
-const fTime = makeFont(9, false);
+const fTime = makeMonoFont(9, false);
 
 function loadHistory() {
     try {
@@ -110,9 +110,10 @@ function on_paint(gr) {
     if (ww < 60 || wh < 60) return;
 
     // 1. Header drawn ONCE cleanly
-    gr.GdiDrawText('RECENTLY PLAYED', fSec, THEME.textMuted, 12, 10, Math.max(20, ww - 80), 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    gr.SetSmoothingMode(0);
+    gr.GdiDrawText('BROADCAST LOG', fSec, THEME.textMuted, 12, 10, Math.max(20, ww - 80), 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     gr.GdiDrawText(entries.length + ' tracks', fTime, THEME.textMuted, ww - 72, 10, 60, 20, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    gr.FillSolidRect(10, HEADER_H - 1, Math.max(0, ww - 20), 1, THEME.borderSoft);
+    gr.FillSolidRect(0, HEADER_H - 1, ww, 1, THEME.border);
 
     const viewH = wh - HEADER_H;
     if (viewH <= 10) return;
@@ -135,9 +136,10 @@ function on_paint(gr) {
             const cx = 8, cy = ry + 4, cw = Math.max(24, ww - (hasScroll ? 22 : 16)), ch = ROW_H - 8;
             const isTop = (i === 0);
             const isHot = (i === hotIdx);
-            drawRoundedCard(gr, cx, cy, cw, ch, 8,
-                isTop ? THEME.surfaceActive : (isHot ? THEME.surface2 : THEME.surface1),
-                isTop ? withAlpha(THEME.accent, 90) : (isHot ? THEME.border : THEME.borderSoft), 1);
+            gr.SetSmoothingMode(0);
+            gr.FillSolidRect(cx, cy, cw, ch, isTop ? THEME.surfaceActive : (isHot ? THEME.surface2 : THEME.surface1));
+            gr.DrawRect(cx, cy, cw - 1, ch - 1, 1, isTop ? THEME.accent : (isHot ? THEME.border : THEME.borderSoft));
+            if (isTop) gr.FillSolidRect(cx, cy, 3, ch, THEME.accent);
 
             const titleW = Math.max(16, cw - 62);
             gr.GdiDrawText(e.title, fTitle, isTop ? THEME.accent : THEME.textPrimary, cx + 10, cy + 5, titleW, 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
@@ -154,7 +156,7 @@ function on_paint(gr) {
         const totalH = entries.length * ROW_H;
         const thumbH = Math.max(24, Math.min(viewH, Math.round((viewH / totalH) * viewH)));
         const thumbY = HEADER_H + Math.round((scrollY / Math.max(1, totalH - viewH)) * Math.max(0, viewH - thumbH));
-        drawRoundedCard(gr, ww - 7, thumbY, 4, thumbH, 1, THEME.border, null, 0);
+        gr.FillSolidRect(ww - 7, thumbY, 4, thumbH, THEME.border);
     }
 }
 

@@ -460,7 +460,7 @@ test('6. Header directory modules load cleanly with zero const collisions and ev
   env.sandbox.icecast_main_menu();
 });
 
-test('7. Hero performance guard: EraseOnRepaint=false, zero repaints when hidden/minimized, targeted RepaintRect for viz, zero TitleFormat churn on dynamic_info', () => {
+test('7. Hero performance guard: EraseOnRepaint=false, zero fake animation intervals, zero TitleFormat churn on dynamic_info', () => {
   const panels = [
     'profile/themes/footuner/js/pro/footuner_pro_header.js',
     'profile/themes/footuner/js/pro/footuner_pro_hero.js',
@@ -474,34 +474,14 @@ test('7. Hero performance guard: EraseOnRepaint=false, zero repaints when hidden
     assert.equal(e.sandbox.window.EraseOnRepaint, false, `${rel} must set window.EraseOnRepaint = false to eliminate GDI flicker`);
   }
 
-  const env = createProSandbox({ width: 900, height: 178, isVisible: false });
+  const env = createProSandbox({ width: 900, height: 178, isVisible: true });
   env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
   env.sandbox.on_size(900, 178);
   env.runPaint();
 
-  // Hidden/minimized panel must NEVER burn CPU repainting on interval ticks
-  env.metrics.repaintCount = 0;
-  env.metrics.repaintRectCalls.length = 0;
-  for (const { fn } of env.metrics.activeIntervals.values()) {
-    for (let i = 0; i < 10; i++) fn();
-  }
-  assert.equal(env.metrics.repaintCount, 0, 'Hidden hero panel must perform 0 full repaints');
-  assert.equal(env.metrics.repaintRectCalls.length, 0, 'Hidden hero panel must perform 0 RepaintRect calls');
-
-  // Visible wide panel animation must use targeted RepaintRect (never full-panel Repaint)
-  env.sandbox.window.IsVisible = true;
-  for (const { fn } of env.metrics.activeIntervals.values()) fn();
-  assert.equal(env.metrics.repaintCount, 0, 'Hero visualizer tick must NOT trigger full-panel window.Repaint()');
-  assert.ok(env.metrics.repaintRectCalls.length >= 1, 'Hero visualizer tick must use targeted window.RepaintRect()');
-
-  // Visible narrow panel (viz hidden) must perform 0 repaints on timer tick
-  env.sandbox.on_size(460, 178);
-  env.runPaint();
-  env.metrics.repaintCount = 0;
-  env.metrics.repaintRectCalls.length = 0;
-  for (const { fn } of env.metrics.activeIntervals.values()) fn();
-  assert.equal(env.metrics.repaintCount, 0, 'Narrow hero panel with hidden viz must not full-repaint');
-  assert.equal(env.metrics.repaintRectCalls.length, 0, 'Narrow hero panel with hidden viz must not RepaintRect');
+  // Zero fake stereo animation timers at any viewport size or playback state
+  assert.equal(env.metrics.activeIntervals.size, 0, 'Hero must NOT run any fake animation setInterval timer');
+  assert.ok(!env.drawnTexts.some((t) => t.includes('STEREO SIGNAL') || t.includes('AUDIO MONITOR')), 'Fake STEREO SIGNAL visualizer must be removed');
 
   // Repeated on_playback_dynamic_info with unchanged codec/bitrate must allocate 0 TitleFormat objects and cause 0 repaints
   env.metrics.repaintCount = 0;
@@ -669,7 +649,7 @@ test('13. No double-header overdraw, safe GDI+ arcs at extreme tiny dimensions, 
   st.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
   st.sandbox.on_size(310, 520);
   st.runPaint();
-  const headerDraws = st.drawnTexts.filter((t) => t === 'RADIO STATIONS').length;
+  const headerDraws = st.drawnTexts.filter((t) => t === 'STATION DIRECTORY').length;
   assert.equal(headerDraws, 1, `Stations header should be drawn once per paint (found ${headerDraws})`);
   assert.equal(st.metrics.pushClipCount, st.metrics.popClipCount, 'PushClip/PopClip must be balanced');
 
@@ -678,7 +658,7 @@ test('13. No double-header overdraw, safe GDI+ arcs at extreme tiny dimensions, 
   hi.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_history.js'));
   hi.sandbox.on_size(340, 420);
   hi.runPaint();
-  const histDraws = hi.drawnTexts.filter((t) => t === 'RECENTLY PLAYED').length;
+  const histDraws = hi.drawnTexts.filter((t) => t === 'BROADCAST LOG').length;
   assert.equal(histDraws, 1, `History header should be drawn once per paint (found ${histDraws})`);
   assert.equal(hi.metrics.pushClipCount, hi.metrics.popClipCount, 'History PushClip/PopClip must be balanced');
 
@@ -757,13 +737,13 @@ test('15. History filters station-name-only placeholders and deduplicates across
   assert.equal(saved.length, 1, 'Reconnect flicker must NOT create duplicate back-to-back track history entries');
 });
 
-test('16. Clean on_script_unload resource teardown clears active timers', () => {
+test('16. Clean on_script_unload resource teardown clears active timers and keeps zero Hero intervals', () => {
   const heroEnv = createProSandbox({ width: 900, height: 178 });
   heroEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
-  assert.ok(heroEnv.metrics.activeIntervals.size >= 1, 'Hero starts animation interval when playing');
+  assert.equal(heroEnv.metrics.activeIntervals.size, 0, 'Hero must not spawn background animation intervals');
   assert.equal(typeof heroEnv.sandbox.on_script_unload, 'function', 'Hero must define on_script_unload');
   heroEnv.sandbox.on_script_unload();
-  assert.equal(heroEnv.metrics.activeIntervals.size, 0, 'Hero on_script_unload must clear all intervals');
+  assert.equal(heroEnv.metrics.activeIntervals.size, 0, 'Hero on_script_unload leaves 0 intervals');
 
   const hdrEnv = createProSandbox({ width: 1480, height: 54 });
   hdrEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
@@ -853,32 +833,23 @@ test('18. Track-switch on_playback_stop(2) must NOT flash Hero/Header/Stations/P
   assert.equal(pr.metrics.repaintCount, 0, 'Presets must ignore on_playback_stop(2)');
 });
 
-test('19. Hero visualizer resumes after pause->unpause, stops timer when narrow, and uses fast solid bars instead of 18 GDI+ FillRoundRect paths', () => {
+test('19. Vintage FM tuner faceplate renders static frequency dial with ZERO intervals and ZERO FillRoundRect bloat', () => {
   const env = createProSandbox({ width: 900, height: 178, isPlaying: true, isPaused: false });
   env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
   env.sandbox.on_size(900, 178);
   env.runPaint();
 
-  // Check FillRoundRect count during wide Hero paint: card(1) + accent(1) + art(1) + LIVE(1) + codec(1) + tag(<=3) + swap(1) + vizCard(1) <= 10 (NOT +18 for spectrum bars!)
-  assert.ok(env.metrics.fillRoundRectCalls <= 12, `Hero paint should use fast FillSolidRect for thin spectrum bars, not 18 FillRoundRect paths (got ${env.metrics.fillRoundRectCalls})`);
+  assert.equal(env.metrics.fillRoundRectCalls, 0, `Vintage FM faceplate should use crisp hardware rects, not rounded SaaS pills (got ${env.metrics.fillRoundRectCalls})`);
+  assert.ok(env.drawnTexts.some((t) => t === '88' || t.includes('MHz')), 'Vintage FM tuner dial must render frequency scale');
 
-  // Pause -> let bars decay until timer stops -> Resume -> timer MUST restart!
+  // Pause -> Resume -> Resize must never spawn any animation interval
   env.sandbox.fb.IsPaused = true;
   env.sandbox.on_playback_pause(true);
-  for (let i = 0; i < 30; i++) {
-    for (const { fn } of [...env.metrics.activeIntervals.values()]) fn();
-  }
-  assert.equal(env.metrics.activeIntervals.size, 0, 'Paused hero must stop interval once bars finish decaying');
-
   env.sandbox.fb.IsPaused = false;
   env.sandbox.on_playback_pause(false);
-  assert.ok(env.metrics.activeIntervals.size >= 1, 'Resuming playback via on_playback_pause(false) must restart Hero visualizer interval');
-
-  // Resizing narrow (viz hidden) must stop the animation timer completely; resizing back wide restarts it
   env.sandbox.on_size(460, 178);
-  assert.equal(env.metrics.activeIntervals.size, 0, 'Resizing Hero narrow (viz hidden) must stop animation timer');
   env.sandbox.on_size(900, 178);
-  assert.ok(env.metrics.activeIntervals.size >= 1, 'Resizing Hero back wide while playing must restart animation timer');
+  assert.equal(env.metrics.activeIntervals.size, 0, 'Vintage FM faceplate must keep 0 animation intervals across pause/resume/resize');
 });
 
 test('20. Resize cache stability: resizing QuickPresets across 15 widths performs ZERO extra gdi.Image() disk reads', () => {

@@ -5,7 +5,7 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 
 const {
     DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
-    IDC_ARROW, IDC_HAND, THEME, withAlpha, makeFont, drawRoundedCard,
+    IDC_ARROW, IDC_HAND, THEME, withAlpha, makeFont, makeMonoFont,
     safePushClip, safePopClip, getCachedLogo, drawBitmapFit,
     loadCatalog, findStation, playStation, handleLocationsAdded, initialsFromName, colorFromString,
 } = FT_PRO;
@@ -30,11 +30,11 @@ const HEADER_H = 74;
 const ROW_H = 76;
 const THUMB_SZ = 58;
 
-const fSection = makeFont(10, true);
-const fSearch = makeFont(11, false);
-const fName = makeFont(12.5, true);
-const fSub = makeFont(10, false);
-const fInit = makeFont(16, true);
+const fSection = makeMonoFont(9.5, true);
+const fSearch = makeFont(10.5, false);
+const fName = makeFont(12, true);
+const fSub = makeFont(9.5, false);
+const fInit = makeMonoFont(15, true);
 
 let searchRect = { x: 10, y: 34, w: 180, h: 30 };
 let clearRect = { x: 0, y: 0, w: 0, h: 0 };
@@ -84,23 +84,24 @@ function on_paint(gr) {
     gr.FillSolidRect(ww - 1, 0, 1, wh, THEME.borderSoft);
     if (ww < 60 || wh < 60) return;
 
-    // 1. Header section title + count + search bar (drawn ONCE cleanly)
-    gr.GdiDrawText('RADIO STATIONS', fSection, THEME.textMuted, 12, 10, Math.max(20, ww - 84), 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    gr.GdiDrawText(filteredStations.length + ' / ' + allStations.length, fSub, THEME.textMuted, ww - 76, 10, 64, 18, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    // 1. Header section title + count + recessed search bay (drawn ONCE cleanly)
+    gr.SetSmoothingMode(0);
+    gr.GdiDrawText('STATION DIRECTORY', fSection, THEME.textMuted, 12, 10, Math.max(20, ww - 84), 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    gr.GdiDrawText(filteredStations.length + ' / ' + allStations.length, fSection, THEME.textMuted, ww - 76, 10, 64, 18, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
-    drawRoundedCard(gr, searchRect.x, searchRect.y, searchRect.w, searchRect.h, 8,
-        hotSearch ? THEME.surface3 : THEME.canvas,
-        filterQuery ? THEME.accent : (hotSearch ? THEME.border : THEME.borderSoft), 1);
+    gr.FillSolidRect(searchRect.x, searchRect.y, searchRect.w, searchRect.h, hotSearch ? THEME.surface2 : THEME.canvas);
+    gr.DrawRect(searchRect.x, searchRect.y, searchRect.w - 1, searchRect.h - 1, 1,
+        filterQuery ? THEME.accent : (hotSearch ? THEME.textMuted : THEME.border));
     const searchTxt = filterQuery ? filterQuery : 'Filter stations or genres...';
     gr.GdiDrawText(searchTxt, fSearch, filterQuery ? THEME.textPrimary : THEME.textMuted,
-        searchRect.x + 10, searchRect.y, Math.max(10, searchRect.w - (filterQuery ? 34 : 18)), searchRect.h,
+        searchRect.x + 9, searchRect.y, Math.max(10, searchRect.w - (filterQuery ? 32 : 16)), searchRect.h,
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     if (filterQuery) {
         gr.GdiDrawText('\u2715', fSub, hotClear ? THEME.textPrimary : THEME.textSecondary,
             clearRect.x, clearRect.y, clearRect.w, clearRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
-    gr.FillSolidRect(10, HEADER_H - 1, Math.max(0, ww - 20), 1, THEME.borderSoft);
+    gr.FillSolidRect(0, HEADER_H - 1, ww, 1, THEME.border);
 
     // 2. Scrollable station cards (clipped strictly below header -> zero bleed, zero double-header overdraw)
     const viewY = HEADER_H;
@@ -133,23 +134,27 @@ function on_paint(gr) {
             const ch = ROW_H - 8;
 
             const bg = isActive ? THEME.surfaceActive : (isHot ? THEME.surface2 : THEME.surface1);
-            const bd = isActive ? withAlpha(THEME.accent, 110) : (isHot ? THEME.border : null);
-            drawRoundedCard(gr, cx, cy, cw, ch, 8, bg, bd, 1);
+            const bd = isActive ? THEME.accent : (isHot ? THEME.border : THEME.borderSoft);
+            gr.SetSmoothingMode(0);
+            gr.FillSolidRect(cx, cy, cw, ch, bg);
+            gr.DrawRect(cx, cy, cw - 1, ch - 1, 1, bd);
 
             if (isActive) {
-                gr.FillSolidRect(cx + 1, cy + 8, 3, Math.max(6, ch - 16), THEME.accent);
+                gr.FillSolidRect(cx, cy, 3, ch, THEME.accent);
             }
 
-            // Large crisp pre-scaled station logo thumbnail (58x58) or colored monogram badge
+            // Large crisp pre-scaled station logo frame (58x58)
             const thumbX = cx + 10;
             const thumbY = cy + Math.floor((ch - THUMB_SZ) / 2);
             const logoEntry = getCachedLogo(logoCache, s.logo, thumbInner, thumbInner);
             if (logoEntry) {
-                drawRoundedCard(gr, thumbX - 1, thumbY - 1, THUMB_SZ + 2, THUMB_SZ + 2, 10, THEME.canvas, isActive ? withAlpha(THEME.accent, 140) : THEME.border, 1);
+                gr.FillSolidRect(thumbX - 1, thumbY - 1, THUMB_SZ + 2, THUMB_SZ + 2, THEME.canvas);
+                gr.DrawRect(thumbX - 1, thumbY - 1, THUMB_SZ + 1, THUMB_SZ + 1, 1, isActive ? THEME.accent : THEME.border);
                 drawBitmapFit(gr, logoEntry, thumbX + 2, thumbY + 2, thumbInner, thumbInner);
             } else {
                 const c = colorFromString(s.name);
-                drawRoundedCard(gr, thumbX, thumbY, THUMB_SZ, THUMB_SZ, 10, withAlpha(c, 38), withAlpha(c, 110), 1);
+                gr.FillSolidRect(thumbX, thumbY, THUMB_SZ, THUMB_SZ, THEME.canvas);
+                gr.DrawRect(thumbX, thumbY, THUMB_SZ - 1, THUMB_SZ - 1, 1, withAlpha(c, 120));
                 gr.GdiDrawText(initialsFromName(s.name), fInit, c, thumbX, thumbY, THUMB_SZ, THUMB_SZ, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
 
@@ -174,7 +179,7 @@ function on_paint(gr) {
         const totalH = filteredStations.length * ROW_H;
         const thumbH = Math.max(24, Math.min(viewH, Math.round((viewH / totalH) * viewH)));
         const thumbY = viewY + Math.round((scrollY / Math.max(1, totalH - viewH)) * Math.max(0, viewH - thumbH));
-        drawRoundedCard(gr, ww - 7, thumbY, 4, thumbH, 1, THEME.border, null, 0);
+        gr.FillSolidRect(ww - 7, thumbY, 4, thumbH, THEME.border);
     }
 }
 

@@ -71,9 +71,45 @@ const FT_PRO = (function () {
     };
 
     const FONT_FAMILY = 'Segoe UI';
+    const MONO_FAMILY = 'Consolas';
 
     function makeFont(size, bold) {
         return gdi.Font(FONT_FAMILY, size, bold ? 1 : 0);
+    }
+
+    function makeMonoFont(size, bold) {
+        return gdi.Font(MONO_FAMILY, size, bold ? 1 : 0);
+    }
+
+    // Tactile vintage Hi-Fi receiver hardware push-button (crisp 2px bevel, zero SaaS pill bloat)
+    function drawBevelButton(gr, x, y, w, h, fillCol, borderCol, pressed, ledCol) {
+        if (w <= 2 || h <= 2) return;
+        gr.SetSmoothingMode(0);
+        gr.FillSolidRect(x, y, w, h, fillCol);
+        if (w > 4 && h > 4) {
+            // Subtle machined top highlight / bottom shadow (inverted when pressed)
+            const topEdge = pressed ? RGBA(0, 0, 0, 90) : RGBA(255, 255, 255, 22);
+            const botEdge = pressed ? RGBA(255, 255, 255, 16) : RGBA(0, 0, 0, 80);
+            gr.FillSolidRect(x + 1, y + 1, w - 2, 1, topEdge);
+            gr.FillSolidRect(x + 1, y + h - 2, w - 2, 1, botEdge);
+        }
+        if (ledCol !== null && ledCol !== undefined && w > 8 && h > 6) {
+            gr.FillSolidRect(x + 3, y + 2, w - 6, 2, ledCol);
+        }
+        if (borderCol !== null && borderCol !== undefined) {
+            gr.DrawRect(x, y, w - 1, h - 1, 1, borderCol);
+        }
+    }
+
+    // Deterministic vintage FM dial frequency (88.1 .. 107.9 MHz, odd tenths) per station
+    function stationFrequency(station) {
+        const key = String((station && (station.url || station.name)) || '');
+        if (!key) return null;
+        let h = 0;
+        for (let i = 0; i < key.length; i++) h = ((h << 5) - h + key.charCodeAt(i)) | 0;
+        const step = Math.abs(h) % 100; // 0..99 -> 88.1 .. 107.9 (odd tenths)
+        const mhz = 88.1 + step * 0.2;
+        return { mhz: mhz, label: mhz.toFixed(1), norm: step / 99 };
     }
 
     function extractAccentColor(bitmap) {
@@ -503,7 +539,7 @@ const FT_PRO = (function () {
         DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_WORDBREAK, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
         IDC_ARROW, IDC_HAND, MF_STRING, MF_CHECKED, MF_SEPARATOR,
         RGB, RGBA, blendCol, withAlpha, THEME,
-        makeFont, extractAccentColor, drawRoundedCard, drawBadgePill,
+        makeFont, makeMonoFont, extractAccentColor, drawRoundedCard, drawBadgePill, drawBevelButton, stationFrequency,
         safePushClip, safePopClip, createFittedBitmap, getCachedLogo, drawBitmapFit,
         evalTF, CATALOG_PATH, MASTER_M3U_PATH, LYRICS_DIR,
         loadCatalog, saveCatalog, findStation, playStation, addPlaylistFileNative, handleLocationsAdded,

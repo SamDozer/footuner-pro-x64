@@ -4,8 +4,8 @@
 include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 
 const {
-    DT_CENTER, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
-    IDC_ARROW, IDC_HAND, THEME, withAlpha, makeFont, drawRoundedCard,
+    DT_LEFT, DT_CENTER, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
+    IDC_ARROW, IDC_HAND, THEME, withAlpha, makeFont, makeMonoFont, drawBevelButton,
     getCachedLogo, drawBitmapFit, evalTF,
     loadCatalog, findStation, playStation, handleLocationsAdded, initialsFromName, colorFromString,
 } = FT_PRO;
@@ -25,10 +25,11 @@ const logoCache = new Map();
 let bankZones = [];
 let slotZones = [];
 
-const fBank = makeFont(10.5, true);
-const fLabel = makeFont(10, false);
-const fInit = makeFont(17, true);
-const fPlus = makeFont(18, false);
+const fBank = makeMonoFont(9.5, true);
+const fSlotNum = makeMonoFont(8.5, true);
+const fLabel = makeFont(9.5, false);
+const fInit = makeMonoFont(16, true);
+const fPlus = makeMonoFont(16, false);
 
 function loadPresets() {
     let loaded = false;
@@ -132,20 +133,22 @@ function on_paint(gr) {
     if (ww < 180 || wh < 32) return;
     if (!slotZones.length) computeLayout();
 
-    // 1. Bank controls
+    // 1. Bank mechanical rocker controls
+    gr.SetSmoothingMode(0);
     for (let i = 0; i < bankZones.length; i++) {
         const z = bankZones[i];
         const isHot = hotZone && hotZone.kind === z.kind;
         if (z.kind === 'bank_label') {
-            drawRoundedCard(gr, z.x, z.y, z.w, z.h, 5, THEME.canvas, THEME.borderSoft, 1);
-            gr.GdiDrawText(z.label, fBank, THEME.accent, z.x, z.y, z.w, z.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            gr.FillSolidRect(z.x, z.y, z.w, z.h, THEME.canvas);
+            gr.DrawRect(z.x, z.y, z.w - 1, z.h - 1, 1, THEME.border);
+            gr.GdiDrawText(z.label, fBank, THEME.amber, z.x, z.y, z.w, z.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         } else {
-            drawRoundedCard(gr, z.x, z.y, z.w, z.h, 5, isHot ? THEME.surface3 : THEME.surface2, isHot ? THEME.accent : THEME.border, 1);
+            drawBevelButton(gr, z.x, z.y, z.w, z.h, isHot ? THEME.surface3 : THEME.surface2, isHot ? THEME.textMuted : THEME.border, false, null);
             gr.GdiDrawText(z.label, fBank, isHot ? THEME.textPrimary : THEME.textSecondary, z.x, z.y, z.w, z.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
     }
 
-    // 2. Preset cards
+    // 2. Vintage numbered receiver preset push-buttons (large logos + engraved slot number + top LED bar)
     for (let i = 0; i < slotZones.length; i++) {
         const z = slotZones[i];
         const p = presets[z.slotIndex];
@@ -153,34 +156,41 @@ function on_paint(gr) {
         const isActive = p && activeUrl && p.url && p.url.toLowerCase() === activeUrl;
 
         const bg = isActive ? THEME.surfaceActive : (isHot ? THEME.surface3 : (p ? THEME.surface2 : THEME.canvas));
-        const bd = isActive ? THEME.accent : (isHot ? withAlpha(THEME.accent, 140) : (p ? THEME.border : THEME.borderSoft));
-        drawRoundedCard(gr, z.x, z.y, z.w, z.h, 8, bg, bd, isActive ? 1.5 : 1);
+        const bd = isActive ? THEME.accent : (isHot ? THEME.textMuted : (p ? THEME.border : THEME.borderSoft));
+        drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, bd, !!isActive, isActive ? THEME.accent : null);
+
+        const numStr = String(z.slotIndex + 1).padStart(2, '0');
+        if (z.w >= 54 && z.h >= 48) {
+            gr.GdiDrawText(numStr, fSlotNum, isActive ? THEME.accent : THEME.textMuted, z.x + 4, z.y + 4, 20, 12, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        }
 
         if (!p) {
-            gr.GdiDrawText('+', fPlus, isHot ? THEME.accent : THEME.textMuted, z.x, z.y, z.w, z.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            gr.GdiDrawText('+', fPlus, isHot ? THEME.amber : THEME.textMuted, z.x, z.y, z.w, z.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             continue;
         }
 
         const showLabel = z.h >= 48 && z.w >= 54;
         const labelH = showLabel ? 18 : 0;
-        const iconSz = Math.max(16, Math.min(58, z.h - labelH - 12, z.w - 14));
+        const iconSz = Math.max(16, Math.min(56, z.h - labelH - 14, z.w - 14));
         const ix = z.x + Math.floor((z.w - iconSz) / 2);
-        const iy = showLabel ? z.y + 6 : z.y + Math.floor((z.h - iconSz) / 2);
+        const iy = showLabel ? z.y + 7 : z.y + Math.floor((z.h - iconSz) / 2);
         const innerSz = Math.max(8, iconSz - 4);
         const logoEntry = getCachedLogo(logoCache, p.logo, innerSz, innerSz);
 
         if (logoEntry) {
-            drawRoundedCard(gr, ix - 1, iy - 1, iconSz + 2, iconSz + 2, 8, THEME.canvas, isActive ? withAlpha(THEME.accent, 140) : THEME.borderSoft, 1);
+            gr.FillSolidRect(ix - 1, iy - 1, iconSz + 2, iconSz + 2, THEME.canvas);
+            gr.DrawRect(ix - 1, iy - 1, iconSz + 1, iconSz + 1, 1, isActive ? THEME.accent : THEME.borderSoft);
             drawBitmapFit(gr, logoEntry, ix + 2, iy + 2, innerSz, innerSz);
         } else {
             const c = colorFromString(p.name);
-            drawRoundedCard(gr, ix, iy, iconSz, iconSz, 8, withAlpha(c, 42), withAlpha(c, 110), 1);
+            gr.FillSolidRect(ix, iy, iconSz, iconSz, THEME.canvas);
+            gr.DrawRect(ix, iy, iconSz - 1, iconSz - 1, 1, withAlpha(c, 120));
             gr.GdiDrawText(initialsFromName(p.name), fInit, c, ix, iy, iconSz, iconSz, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
         if (showLabel) {
             gr.GdiDrawText(p.name, fLabel, isActive ? THEME.accent : (isHot ? THEME.textPrimary : THEME.textSecondary),
-                z.x + 4, iy + iconSz + 3, z.w - 8, Math.max(10, z.h - (iconSz + 10)), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                z.x + 4, iy + iconSz + 3, z.w - 8, Math.max(10, z.h - (iconSz + 11)), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
     }
 }
