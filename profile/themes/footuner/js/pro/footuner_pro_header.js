@@ -90,6 +90,10 @@ function compareValues(key, order) {
 }
 
 // Deferred library scan: never blocks startup UI thread; refreshed lazily when opening a directory menu
+function _ftOpenAddedStation(filename) {
+    return FT_PRO.openAddedStation(filename, 'New Stations');
+}
+
 function ml_get_ids() {
     ml_arr = [];
     ml_dirty = false;

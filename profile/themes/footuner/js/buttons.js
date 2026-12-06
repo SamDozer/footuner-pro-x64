@@ -260,8 +260,11 @@ function url2mtag(url) {
             statustext3 = " (mtag) \u221A ";
             window.NotifyOthers("mtagger", statustext + statustext2 + statustext3);
 
-            let cmd = "\"" + fb.FoobarPath + "foobar2000.exe" + "\"" + " /run_main:\"View/Switch to playlist/New Stations\" /add /immediate " + "\"" + filename + "\"";
-            WshShell.Run(cmd, 0, false);
+            if (typeof _ftOpenAddedStation === 'function') {
+                _ftOpenAddedStation(filename);
+            } else {
+                WshShell.Run('"' + fb.FoobarPath + 'foobar2000.exe" /immediate "' + filename + '"', 0, false);
+            }
 
             statustext = "Completed... " + url + "\n";
             statustext4 = " (add) \u221A ";

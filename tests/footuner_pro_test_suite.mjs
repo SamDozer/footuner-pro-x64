@@ -1150,3 +1150,40 @@ test('29. playStation fallback NEVER passes /add (which only enqueues without pl
   assert.ok(cmd.includes('/immediate'), `Fallback must use /immediate, got: ${cmd}`);
   assert.ok(!cmd.includes('/add'), `Fallback must NOT use /add (prevents enqueuing without playing), got: ${cmd}`);
 });
+
+test('30. Zero legacy x86 /run_main: CLI parameters remain anywhere & openAddedStation adds/plays natively', () => {
+  const jsDirs = [
+    path.join(ROOT, 'profile/themes/footuner/js'),
+    path.join(ROOT, 'profile/themes/footuner/js/pro'),
+  ];
+  const offenders = [];
+  for (const dir of jsDirs) {
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith('.js')) continue;
+      const content = fs.readFileSync(path.join(dir, f), 'utf8');
+      if (/\/run_main:/i.test(content)) offenders.push(f);
+    }
+  }
+  assert.deepEqual(offenders, [], `Legacy x86 /run_main: found in: ${offenders.join(', ')}`);
+
+  const tagsPath = path.join(ROOT, 'user-data\\mtags\\Test Radio - 1234567890\\Test Radio - 1234567890.tags');
+  const m3uPath = tagsPath.replace(/\.tags$/i, '.m3u8');
+  const notifications = [];
+  const env = createProSandbox({
+    width: 1480,
+    height: 54,
+    readFileOverride: (p) => (path.resolve(p) === path.resolve(tagsPath)
+      ? JSON.stringify([{ '@': 'https://example.com/live.mp3', STREAM_CRB_NAME: 'Test Radio FM', STREAM_CRB_GENRE: 'Jazz', STREAM_CRB_BITRATE: '192' }])
+      : undefined),
+  });
+  env.sandbox.utils.FileTest = (p) => path.resolve(p) === path.resolve(tagsPath) || env.writtenFiles.has(p) || fs.existsSync(p);
+  env.sandbox.window.NotifyOthers = (n, info) => notifications.push({ n, info });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+
+  const ok = env.sandbox._ftOpenAddedStation(tagsPath);
+  assert.equal(ok, true, '_ftOpenAddedStation must succeed');
+  assert.equal(env.metrics.wshRunCalls.length, 0, 'Must add/play natively without spawning foobar2000.exe');
+  assert.ok(env.writtenFiles.has(m3uPath), 'Must generate native x64 .m3u8 sibling file');
+  assert.ok(String(env.writtenFiles.get(m3uPath)).includes('https://example.com/live.mp3'), 'Generated .m3u8 must contain stream URL');
+  assert.ok(notifications.some((x) => x.n === 'footuner_reload_stations'), 'Must notify Station Directory sidebar to reload');
+});

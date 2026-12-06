@@ -418,6 +418,99 @@ const FT_PRO = (function () {
         return false;
     }
 
+    function openAddedStation(filePath, playlistName) {
+        if (!filePath) return false;
+        let target = String(filePath);
+        let parsedStation = null;
+
+        // If a legacy .tags file was created, generate its native x64 .m3u8 sibling and register it in the catalog
+        if (/\.tags$/i.test(target) && utils.FileTest(target, 'e')) {
+            try {
+                const raw = String(utils.ReadTextFile(target) || '').replace(/^\uFEFF/, '');
+                const parsed = JSON.parse(raw);
+                const rec = Array.isArray(parsed) ? parsed[0] : parsed;
+                if (rec && rec['@']) {
+                    const url = String(rec['@']).trim();
+                    const folderPath = target.replace(/[\\/][^\\/]+$/, '');
+                    const folderBase = folderPath.replace(/^.*[\\/]/, '').replace(/\s*-\s*\d+$/, '').trim();
+                    const name = String(rec.STREAM_TUNEIN_NAME || rec.STREAM_CRB_NAME || folderBase || rec.STREAM_FFPROBE_NAME || 'Radio Station').trim();
+                    const m3uPath = target.replace(/\.tags$/i, '.m3u8');
+                    utils.WriteTextFile(m3uPath, '#EXTM3U\r\n#EXTINF:-1,' + name + '\r\n' + url + '\r\n', true);
+                    target = m3uPath;
+
+                    let logo = '';
+                    try {
+                        const fso = new ActiveXObject('Scripting.FileSystemObject');
+                        if (fso.FolderExists(folderPath)) {
+                            const files = new Enumerator(fso.GetFolder(folderPath).Files);
+                            for (; !files.atEnd(); files.moveNext()) {
+                                const fn = String(files.item().Name || '');
+                                if (/\.(jpg|jpeg|png|webp|bmp)$/i.test(fn) && !/^temp/i.test(fn)) {
+                                    logo = folderPath + '\\' + fn;
+                                    break;
+                                }
+                            }
+                        }
+                    } catch (e) {}
+
+                    parsedStation = {
+                        id: String(rec.STREAM_ID_CRC32 || name),
+                        name: name,
+                        url: url,
+                        genre: String(rec.STREAM_FFPROBE_GENRE || rec.STREAM_CRB_GENRE || rec.GENRE || 'Internet Radio').trim(),
+                        format: String(rec.STREAM_FFPROBE_FORMAT || '').trim(),
+                        bitrate: String(rec.STREAM_FFPROBE_BITRATE || rec.STREAM_CRB_BITRATE || '').trim(),
+                        tuneinId: String(rec.STREAM_TUNEIN_ID || '').trim(),
+                        reverse: String(rec.STREAM_REVERSE || '0') === '1' ? 1 : 0,
+                        online: true,
+                        folder: folderPath,
+                        m3u8: m3uPath,
+                        logo: logo,
+                    };
+                }
+            } catch (e) {}
+        }
+
+        if (parsedStation) {
+            try {
+                const list = loadCatalog(true).slice();
+                const key = parsedStation.name.toLowerCase();
+                const idx = list.findIndex((s) => s && (String(s.name || '').toLowerCase() === key || normUrl(s.url) === normUrl(parsedStation.url)));
+                if (idx >= 0) list[idx] = parsedStation;
+                else list.unshift(parsedStation);
+                saveCatalog(list);
+                window.NotifyOthers('footuner_reload_stations', '1');
+            } catch (e) {}
+        }
+
+        let plIdx = -1;
+        const targetPl = playlistName || 'New Stations';
+        try {
+            if (typeof plman.FindOrCreatePlaylist === 'function') {
+                plIdx = plman.FindOrCreatePlaylist(targetPl, true);
+            } else {
+                plIdx = plman.FindPlaylist(targetPl);
+                if (plIdx === -1) plIdx = resolveRadioPlaylist();
+            }
+        } catch (e) {
+            plIdx = resolveRadioPlaylist();
+        }
+
+        try {
+            if (plIdx >= 0 && dispatchAddLocations([target], { plIdx: plIdx, playOnAdd: true, replace: false })) {
+                return true;
+            }
+        } catch (e) {}
+
+        // Valid native x64 CLI fallback (no legacy x86 foo_runcmd flags)
+        try {
+            const WshShell = new ActiveXObject('WScript.Shell');
+            WshShell.Run('"' + fb.FoobarPath + 'foobar2000.exe" /immediate "' + target + '"', 0, false);
+            return true;
+        } catch (e) {}
+        return false;
+    }
+
     function handleLocationsAdded(taskId, handles) {
         if (_activeAddReq) {
             return _activeAddReq.consume(handles);
@@ -542,7 +635,7 @@ const FT_PRO = (function () {
         makeFont, makeMonoFont, extractAccentColor, drawRoundedCard, drawBadgePill, drawBevelButton, stationFrequency,
         safePushClip, safePopClip, createFittedBitmap, getCachedLogo, drawBitmapFit,
         evalTF, CATALOG_PATH, MASTER_M3U_PATH, LYRICS_DIR,
-        loadCatalog, saveCatalog, findStation, playStation, addPlaylistFileNative, handleLocationsAdded,
+        loadCatalog, saveCatalog, findStation, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
     };
 })();

@@ -413,9 +413,11 @@ function live3652mtag(station) {
 
             }
             function add_mtag() {
-
-                cmd = "\"" + fb.FoobarPath + "foobar2000.exe" + "\"" + " /run_main:\"View/Switch to playlist/New Stations\" /add /immediate " + "\"" + filename + "\"";
-                WshShell.Run(cmd, 0, false);
+                if (typeof _ftOpenAddedStation === 'function') {
+                    _ftOpenAddedStation(filename);
+                } else {
+                    WshShell.Run('"' + fb.FoobarPath + 'foobar2000.exe" /immediate "' + filename + '"', 0, false);
+                }
                 statustext = "Completed... " + station.url + "\n";
                 statustext5 = " (add) \u221A ";
                 window.NotifyOthers("tunein", statustext + statustext2 + statustext3 + statustext4 + statustext5);

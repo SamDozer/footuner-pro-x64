@@ -65,16 +65,8 @@ function buttonss() {
 function play(filename) {
     if (filename) {
         let mfilename = userdata_folder + "mtags\\" + filename;
-        let cmd;
-        if (utils.FileTest(mfilename, "e")) {
-            cmd = "\"" + fb.FoobarPath + "foobar2000.exe\" /run_main:\"View/Switch to playlist/Presets\" /run_main:Edit/Clear /add /immediate \"" + userdata_folder + "mtags\\" + filename + "\"";
-        } else {
-            cmd = "\"" + fb.FoobarPath + "foobar2000.exe\" /run_main:\"View/Switch to playlist/Presets\" /run_main:Edit/Clear /add /immediate \"" + filename + "\"";
-        }
-
-        WshShell.Run(cmd, 0, true);
-        cmd = "\"" + fb.FoobarPath + "foobar2000.exe\" /play ";
-        WshShell.Run(cmd, 0, true);
+        let target = utils.FileTest(mfilename, "e") ? mfilename : filename;
+        WshShell.Run('"' + fb.FoobarPath + 'foobar2000.exe" /immediate "' + target + '"', 0, false);
     }
 }
 
