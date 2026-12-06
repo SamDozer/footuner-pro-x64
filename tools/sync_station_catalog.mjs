@@ -3,14 +3,16 @@
 
 // FooTuner Pro x64 — Station Catalog & M3U8 Synchronizer
 // Scans user-data/mtags/*/*.tags, generates native x64 .m3u8 per station,
-// deduplicates by station name (preferring HTTPS + logo + highest bitrate),
-// and refreshes user-data/stations/stations_catalog.json & Internet Radio.m3u8.
+// deduplicates by station name (preferring live audio streams when --check is passed,
+// plus HTTPS, logo, and highest bitrate), and refreshes stations_catalog.json & Internet Radio.m3u8.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = process.argv[2] || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const args = process.argv.slice(2);
+const CHECK_LIVE = args.includes('--check');
+const ROOT = args.find((a) => !a.startsWith('--')) || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mtagsDir = path.join(ROOT, 'user-data', 'mtags');
 const stationsDir = path.join(ROOT, 'user-data', 'stations');
 
@@ -27,8 +29,30 @@ function findLogo(dir) {
     return '';
 }
 
+async function probeStream(url) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4500);
+    try {
+        const res = await fetch(url, {
+            method: 'GET',
+            redirect: 'follow',
+            signal: ctrl.signal,
+            headers: { 'User-Agent': 'foobar2000/2.26.3', 'Icy-MetaData': '1' },
+        });
+        const ct = String(res.headers.get('content-type') || '');
+        try { await res.body?.cancel(); } catch {}
+        const isAudio = res.ok && /audio|mpeg|aac|ogg|opus|octet-stream|flac/i.test(ct);
+        return { online: isAudio, status: res.status, contentType: ct };
+    } catch {
+        return { online: false, status: 0, contentType: '' };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 function stationScore(s) {
     let sc = 0;
+    if (s.online === true) sc += 100;
     if (/^https:/i.test(s.url)) sc += 20;
     if (s.logo) sc += 15;
     if (s.bitrate) sc += Math.min(10, Number(s.bitrate) / 32);
@@ -49,7 +73,8 @@ if (fs.existsSync(mtagsDir)) {
             const rec = Array.isArray(parsed) ? parsed[0] : parsed;
             if (!rec || !rec['@']) continue;
             const url = String(rec['@']).trim();
-            const name = String(rec.STREAM_FFPROBE_NAME || rec.STREAM_TUNEIN_NAME || rec.STREAM_CRB_NAME || entry.name.replace(/\s*-\s*\d+$/, '')).trim();
+            const folderName = entry.name.replace(/\s*-\s*\d+$/, '').trim();
+            const name = String(rec.STREAM_TUNEIN_NAME || rec.STREAM_CRB_NAME || folderName || rec.STREAM_FFPROBE_NAME).trim();
             const genre = String(rec.STREAM_FFPROBE_GENRE || rec.STREAM_CRB_GENRE || rec.GENRE || 'Internet Radio').trim();
             const format = String(rec.STREAM_FFPROBE_FORMAT || '').trim();
             const bitrate = String(rec.STREAM_FFPROBE_BITRATE || rec.STREAM_CRB_BITRATE || '').trim();
@@ -70,11 +95,19 @@ if (fs.existsSync(mtagsDir)) {
                 bitrate,
                 tuneinId,
                 reverse,
+                online: true,
                 folder: sub.replace(/\//g, '\\'),
                 m3u8: m3uPath.replace(/\//g, '\\'),
                 logo: logo ? logo.replace(/\//g, '\\') : '',
             });
         } catch {}
+    }
+}
+
+if (CHECK_LIVE && rawList.length) {
+    const probes = await Promise.all(rawList.map((s) => probeStream(s.url)));
+    for (let i = 0; i < rawList.length; i++) {
+        rawList[i].online = probes[i].online;
     }
 }
 
@@ -87,7 +120,11 @@ for (const s of rawList) {
     }
 }
 
-const clean = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+const clean = [...byName.values()].sort((a, b) => {
+    if (a.online !== b.online) return a.online ? -1 : 1;
+    return a.name.localeCompare(b.name);
+});
+
 fs.writeFileSync(
     path.join(stationsDir, 'stations_catalog.json'),
     JSON.stringify({ version: 2, updatedAt: new Date().toISOString(), count: clean.length, stations: clean }, null, 2),
@@ -96,8 +133,11 @@ fs.writeFileSync(
 
 const m3uLines = ['#EXTM3U'];
 for (const s of clean) {
+    if (CHECK_LIVE && s.online === false) continue;
     m3uLines.push(`#EXTINF:-1,${s.name}`);
     m3uLines.push(s.url);
 }
 fs.writeFileSync(path.join(stationsDir, 'Internet Radio.m3u8'), m3uLines.join('\r\n') + '\r\n', 'utf8');
-console.log(`Synced ${rawList.length} .tags -> ${clean.length} unique x64 stations.`);
+
+const liveCount = clean.filter((s) => s.online !== false).length;
+console.log(`Synced ${rawList.length} .tags -> ${clean.length} unique x64 stations (${liveCount} online${CHECK_LIVE ? ', verified' : ''}).`);

@@ -12,12 +12,52 @@ function createProSandbox(overrides = {}) {
   const writtenFiles = new Map();
   const drawnTexts = [];
   const drawnRects = [];
+  const drawnImages = [];
+  const gradRects = [];
+  const metrics = {
+    repaintCount: 0,
+    repaintRectCalls: [],
+    readIniCalls: 0,
+    titleFormatCalls: 0,
+    wshRunCalls: [],
+    httpXhrCalls: [],
+    httpAsyncCalls: [],
+    downloadAsyncCalls: [],
+    loadImageAsyncCalls: [],
+    addLocationsAsyncCalls: [],
+    execDefaultActionCalls: [],
+    resizeCalls: 0,
+    gdiImageCalls: 0,
+    gdiCreateImageCalls: 0,
+    fillRoundRectCalls: 0,
+    gdiDrawTextCalls: 0,
+    setCursorCalls: [],
+    inputBoxCalls: 0,
+    clipboardCalls: [],
+    contextCmdCalls: [],
+    popupTrackCalls: [],
+    includedFiles: [],
+    interpMode7DuringPaint: 0,
+    createPopupMenuCount: 0,
+    getFileInfoCalls: 0,
+    pushClipCount: 0,
+    popClipCount: 0,
+    activeIntervals: new Map(),
+    activeTimeouts: new Map(),
+    nextTimerId: 1,
+    nextTaskId: overrides.startTaskId ?? 100,
+    inPaint: false,
+  };
   let volume = -6;
+  let lastInterpMode = 0;
 
   function MockBmp(w = 100, h = 100) {
     this.Width = w;
     this.Height = h;
-    this.Resize = (nw, nh) => new MockBmp(nw, nh);
+    this.Resize = (nw, nh) => {
+      metrics.resizeCalls++;
+      return new MockBmp(Math.max(1, Math.round(nw)), Math.max(1, Math.round(nh)));
+    };
     this.GetColourSchemeJSON = () => JSON.stringify([{ col: 0xFF22C55E, freq: 0.5 }]);
   }
 
@@ -28,23 +68,28 @@ function createProSandbox(overrides = {}) {
 
   const mockGr = {
     FillSolidRect: (x, y, w, h, col) => drawnRects.push({ x, y, w, h, col }),
-    FillGradRect: () => {},
-    FillRoundRect: (x, y, w, h, aw, ah) => { assertRoundArc(w, h, aw, ah, 'FillRoundRect'); drawnRects.push({ x, y, w, h, r: aw }); },
+    FillGradRect: (x, y, w, h, angle, c1, c2) => { gradRects.push({ x, y, w, h, angle, c1, c2 }); },
+    FillRoundRect: (x, y, w, h, aw, ah) => { assertRoundArc(w, h, aw, ah, 'FillRoundRect'); metrics.fillRoundRectCalls++; drawnRects.push({ x, y, w, h, r: aw }); },
     DrawRoundRect: (x, y, w, h, aw, ah) => { assertRoundArc(w, h, aw, ah, 'DrawRoundRect'); },
     DrawRect: () => {},
     DrawLine: () => {},
     FillEllipse: () => {},
     FillPolygon: () => {},
-    DrawImage: () => {},
+    DrawImage: (img, dx, dy, dw, dh, sx, sy, sw, sh) => {
+      if (metrics.inPaint && lastInterpMode === 7) metrics.interpMode7DuringPaint++;
+      drawnImages.push({ img, dx, dy, dw, dh, sx, sy, sw, sh, interp: lastInterpMode });
+    },
     SetSmoothingMode: () => {},
-    SetInterpolationMode: () => {},
+    SetInterpolationMode: (m) => { lastInterpMode = m; },
+    PushClip: () => { metrics.pushClipCount++; },
+    PopClip: () => { metrics.popClipCount++; },
     CalcTextWidth: (s) => String(s ?? '').length * 7,
-    GdiDrawText: (txt) => drawnTexts.push(String(txt ?? '')),
+    GdiDrawText: (txt, _f, _c, x, y, w, h) => { metrics.gdiDrawTextCalls++; drawnTexts.push(String(txt ?? '')); },
   };
 
   let httpHandler = overrides.httpHandler || (() => ({ status: 200, responseText: '[]' }));
   class MockXMLHTTP {
-    open(_m, url) { this._url = url; }
+    open(_m, url) { this._url = url; metrics.httpXhrCalls.push(url); }
     setRequestHeader() {}
     send() {
       const r = httpHandler(this._url);
@@ -67,21 +112,36 @@ function createProSandbox(overrides = {}) {
     ...(overrides.tfMap || {}),
   };
 
+  const playlists = overrides.playlists || [{ name: 'Default', items: [] }];
+  let activePlaylist = 0;
+  let playingPlaylist = 0;
+
+  const libraryCount = overrides.libraryCount ?? 0;
+
   const sandbox = {
     console: { log: () => {} },
-    setTimeout,
-    clearTimeout,
-    setInterval: () => 1,
-    clearInterval: () => {},
+    setTimeout: (fn, ms) => {
+      const id = metrics.nextTimerId++;
+      metrics.activeTimeouts.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout: (id) => { metrics.activeTimeouts.delete(id); },
+    setInterval: (fn, ms) => {
+      const id = metrics.nextTimerId++;
+      metrics.activeIntervals.set(id, { fn, ms });
+      return id;
+    },
+    clearInterval: (id) => { metrics.activeIntervals.delete(id); },
     ActiveXObject: function (id) {
       const low = id.toLowerCase();
       if (low.includes('xmlhttp')) return new MockXMLHTTP();
-      if (low === 'wscript.shell') return { Run: () => 0 };
+      if (low === 'wscript.shell') return { Run: (cmd) => { metrics.wshRunCalls.push(cmd); return 0; } };
       if (low === 'scripting.filesystemobject') {
         return {
           FolderExists: () => true,
           CreateFolder: () => {},
-          FileExists: (p) => writtenFiles.has(p),
+          FileExists: (p) => writtenFiles.has(p) || (overrides.fsoFilesExist ? fs.existsSync(p) : false),
+          GetFile: () => ({ DateLastModified: new Date(Date.now() - (overrides.fileAgeMs ?? 0)).toUTCString() }),
           DeleteFile: (p) => writtenFiles.delete(p),
         };
       }
@@ -94,29 +154,39 @@ function createProSandbox(overrides = {}) {
       ID: 1,
       Width: overrides.width ?? 1480,
       Height: overrides.height ?? 180,
+      IsVisible: overrides.isVisible ?? true,
+      EraseOnRepaint: true,
       DefinePanel: () => {},
-      Repaint: () => {},
-      SetCursor: () => {},
+      Repaint: () => { metrics.repaintCount++; },
+      RepaintRect: (x, y, w, h) => { metrics.repaintRectCalls.push({ x, y, w, h }); },
+      SetCursor: (id) => { metrics.setCursorCalls.push(id); },
       NotifyOthers: () => {},
       ShowConfigure: () => {},
       GetProperty: (_k, def) => def,
       SetProperty: () => {},
       Tooltip: { Text: '', SetFont: () => {}, SetMaxWidth: () => {}, SetDelayTime: () => {}, Activate: () => {}, Deactivate: () => {} },
       CreateTooltip: () => ({ Text: '', SetFont: () => {}, SetMaxWidth: () => {}, SetDelayTime: () => {}, Activate: () => {}, Deactivate: () => {} }),
-      CreatePopupMenu: () => ({
-        AppendMenuItem: () => {},
-        AppendMenuSeparator: () => {},
-        AppendTo: () => {},
-        CheckMenuRadioItem: () => {},
-        TrackPopupMenu: () => 0,
-      }),
+      CreatePopupMenu: () => {
+        metrics.createPopupMenuCount++;
+        const items = [];
+        return {
+          AppendMenuItem: (flags, id, text) => { items.push({ flags, id, text }); },
+          AppendMenuSeparator: () => {},
+          AppendTo: () => {},
+          CheckMenuRadioItem: () => {},
+          TrackPopupMenu: (x, y) => {
+            metrics.popupTrackCalls.push({ x, y, items });
+            return typeof overrides.popupTrackHandler === 'function' ? overrides.popupTrackHandler({ x, y, items }) : 0;
+          },
+        };
+      },
     },
     fb: {
       FoobarPath: ROOT + '\\',
       ProfilePath: PROFILE,
       ComponentPath: PROFILE,
-      IsPlaying: true,
-      IsPaused: false,
+      IsPlaying: overrides.isPlaying ?? true,
+      IsPaused: overrides.isPaused ?? false,
       get Volume() { return volume; },
       set Volume(v) { volume = v; },
       PlayOrPause: () => {},
@@ -128,44 +198,142 @@ function createProSandbox(overrides = {}) {
       VolumeMute: () => {},
       ShowPreferences: () => {},
       ShowConsole: () => {},
-      RunContextCommandWithMetadb: () => {},
-      GetLibraryItems: () => ({ Sort: () => {}, Convert: () => [] }),
-      GetNowPlaying: () => ({ Path: tfMap['[%path%]'] }),
-      TitleFormat: (expr) => ({
-        Eval: () => tfMap[expr] ?? '',
-        EvalWithMetadb: () => tfMap[expr] ?? '',
+      RunContextCommandWithMetadb: (cmd) => { metrics.contextCmdCalls.push(cmd); },
+      GetLibraryItems: () => ({
+        Sort: () => {},
+        Convert: () => Array.from({ length: libraryCount }, () => ({
+          GetFileInfo: () => {
+            metrics.getFileInfoCalls++;
+            return { MetaFind: () => -1, MetaValue: () => '' };
+          },
+        })),
       }),
+      GetNowPlaying: () => (overrides.nowPlaying === null ? null : (overrides.nowPlaying || { Path: tfMap['[%path%]'] })),
+      AddLocationsAsync: (paths) => {
+        const taskId = metrics.nextTaskId++;
+        metrics.addLocationsAsyncCalls.push({ taskId, paths });
+        if (typeof sandbox.on_locations_added === 'function') {
+          const list = paths.map((p) => ({ Path: p }));
+          list.Count = list.length;
+          sandbox.on_locations_added(taskId, list);
+        }
+        return taskId;
+      },
+      TitleFormat: (expr) => {
+        metrics.titleFormatCalls++;
+        return {
+          Eval: () => tfMap[expr] ?? '',
+          EvalWithMetadb: () => tfMap[expr] ?? '',
+        };
+      },
     },
     plman: {
-      ActivePlaylist: 0,
-      PlayingPlaylist: 0,
-      FindPlaylist: () => 0,
-      GetPlaylistItems: () => ({ Count: 0 }),
+      get ActivePlaylist() { return activePlaylist; },
+      set ActivePlaylist(v) { activePlaylist = v; },
+      get PlayingPlaylist() { return playingPlaylist; },
+      set PlayingPlaylist(v) { playingPlaylist = v; },
+      get PlaylistCount() { return playlists.length; },
+      FindPlaylist: (name) => playlists.findIndex((p) => p.name.toLowerCase() === String(name).toLowerCase()),
+      FindOrCreatePlaylist: (name) => {
+        let idx = playlists.findIndex((p) => p.name.toLowerCase() === String(name).toLowerCase());
+        if (idx === -1) {
+          idx = playlists.length;
+          playlists.push({ name, items: [] });
+        }
+        return idx;
+      },
+      PlaylistItemCount: (idx) => (playlists[idx] ? playlists[idx].items.length : 0),
+      GetPlaylistItems: (idx) => {
+        const arr = playlists[idx] ? playlists[idx].items.slice() : [];
+        arr.Count = arr.length;
+        return arr;
+      },
+      InsertPlaylistItems: (idx, base, handleList) => {
+        if (!playlists[idx]) return;
+        const arr = Array.isArray(handleList) ? handleList : [];
+        playlists[idx].items.splice(base, 0, ...arr);
+      },
       ClearPlaylistSelection: () => {},
       SetPlaylistSelectionSingle: () => {},
       SetPlaylistFocusItem: () => {},
-      ExecutePlaylistDefaultAction: () => {},
+      ExecutePlaylistDefaultAction: (plIdx, itemIdx) => {
+        metrics.execDefaultActionCalls.push({ plIdx, itemIdx });
+        return true;
+      },
     },
     gdi: {
       Font: (name, size, style) => ({ Name: name, Size: size, Style: style }),
-      Image: () => new MockBmp(200, 200),
-      CreateImage: (w, h) => ({
-        Width: w,
-        Height: h,
-        GetGraphics: () => mockGr,
-        ReleaseGraphics: () => {},
-      }),
+      Image: (p) => {
+        metrics.gdiImageCalls++;
+        if (overrides.imageFactory) return overrides.imageFactory(p);
+        return new MockBmp(200, 200);
+      },
+      LoadImageAsync: (_winId, p) => {
+        const cookie = metrics.nextTaskId++;
+        metrics.loadImageAsyncCalls.push({ cookie, path: p });
+        if (typeof sandbox.on_load_image_done === 'function') {
+          const bmp = overrides.imageFactory ? overrides.imageFactory(p) : new MockBmp(200, 200);
+          sandbox.on_load_image_done(cookie, bmp, p);
+        }
+        return cookie;
+      },
+      CreateImage: (w, h) => {
+        metrics.gdiCreateImageCalls++;
+        return {
+          Width: w,
+          Height: h,
+          GetGraphics: () => mockGr,
+          ReleaseGraphics: () => {},
+        };
+      },
     },
     utils: {
-      FileTest: (p) => writtenFiles.has(p) || fs.existsSync(p),
+      FileTest: (p, mode) => {
+        if (overrides.fileTestOverride) {
+          const r = overrides.fileTestOverride(p, mode);
+          if (r !== undefined) return r;
+        }
+        if (mode === 'e') return writtenFiles.has(p) || fs.existsSync(p);
+        return writtenFiles.has(p) || fs.existsSync(p);
+      },
       GetFileSize: () => 100,
       CheckFont: () => true,
-      ReadTextFile: (p) => writtenFiles.has(p) ? String(writtenFiles.get(p)) : (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : ''),
+      ReadTextFile: (p) => {
+        if (overrides.readFileOverride) {
+          const r = overrides.readFileOverride(p);
+          if (r !== undefined) return r;
+        }
+        return writtenFiles.has(p) ? String(writtenFiles.get(p)) : (fs.existsSync(p) ? fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '') : '');
+      },
       WriteTextFile: (p, txt) => { writtenFiles.set(p, String(txt)); return true; },
-      ReadINI: () => '',
+      ReadINI: () => { metrics.readIniCalls++; return ''; },
       WriteINI: () => true,
-      SetClipboardText: () => {},
-      InputBox: () => '',
+      SetClipboardText: (t) => { metrics.clipboardCalls.push(String(t)); },
+      InputBox: (_winId, prompt, caption, defVal, errOnCancel) => {
+        metrics.inputBoxCalls++;
+        if (typeof overrides.inputBoxHandler === 'function') {
+          return overrides.inputBoxHandler({ prompt, caption, defVal, errOnCancel });
+        }
+        return '';
+      },
+      HTTPRequestAsync: (type, url, headers, postData) => {
+        const taskId = metrics.nextTaskId++;
+        metrics.httpAsyncCalls.push({ taskId, type, url, headers, postData });
+        if (!overrides.deferAsyncCallbacks) {
+          const r = httpHandler(url);
+          if (typeof sandbox.on_http_request_done === 'function') {
+            sandbox.on_http_request_done(taskId, (r.status ?? 200) === 200, r.responseText ?? '', r.status ?? 200, '{}');
+          }
+        }
+        return taskId;
+      },
+      DownloadFileAsync: (url, dest) => {
+        metrics.downloadAsyncCalls.push({ url, dest });
+        writtenFiles.set(dest, 'img');
+        if (typeof sandbox.on_download_file_done === 'function') {
+          sandbox.on_download_file_done(dest, true, '');
+        }
+      },
     },
   };
 
@@ -175,11 +343,21 @@ function createProSandbox(overrides = {}) {
     const norm = path.resolve(fp.replace(/\\/g, '/'));
     if (included.has(norm)) return;
     included.add(norm);
+    metrics.includedFiles.push(path.basename(norm));
     const code = fs.readFileSync(norm, 'utf8');
     vm.runInContext(code, ctx, { filename: norm });
   };
 
-  return { ctx, sandbox, mockGr, writtenFiles, drawnTexts, drawnRects };
+  function runPaint() {
+    metrics.inPaint = true;
+    try {
+      sandbox.on_paint(mockGr);
+    } finally {
+      metrics.inPaint = false;
+    }
+  }
+
+  return { ctx, sandbox, mockGr, writtenFiles, drawnTexts, drawnRects, drawnImages, gradRects, metrics, tfMap, playlists, runPaint };
 }
 
 test('1. Native x64 architecture: foobar2000.exe & all required x64 components have PE Machine 0x8664', () => {
@@ -280,4 +458,724 @@ test('6. Header directory modules load cleanly with zero const collisions and ev
   env.sandbox.crb_main_menu();
   env.sandbox.live365_main_menu();
   env.sandbox.icecast_main_menu();
+});
+
+test('7. Hero performance guard: EraseOnRepaint=false, zero repaints when hidden/minimized, targeted RepaintRect for viz, zero TitleFormat churn on dynamic_info', () => {
+  const panels = [
+    'profile/themes/footuner/js/pro/footuner_pro_header.js',
+    'profile/themes/footuner/js/pro/footuner_pro_hero.js',
+    'profile/themes/footuner/js/pro/footuner_pro_stations.js',
+    'profile/themes/footuner/js/pro/footuner_pro_presets.js',
+    'profile/themes/footuner/js/pro/footuner_pro_history.js',
+  ];
+  for (const rel of panels) {
+    const e = createProSandbox({ width: 1200, height: 180 });
+    e.sandbox.include(path.join(ROOT, rel));
+    assert.equal(e.sandbox.window.EraseOnRepaint, false, `${rel} must set window.EraseOnRepaint = false to eliminate GDI flicker`);
+  }
+
+  const env = createProSandbox({ width: 900, height: 178, isVisible: false });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  env.sandbox.on_size(900, 178);
+  env.runPaint();
+
+  // Hidden/minimized panel must NEVER burn CPU repainting on interval ticks
+  env.metrics.repaintCount = 0;
+  env.metrics.repaintRectCalls.length = 0;
+  for (const { fn } of env.metrics.activeIntervals.values()) {
+    for (let i = 0; i < 10; i++) fn();
+  }
+  assert.equal(env.metrics.repaintCount, 0, 'Hidden hero panel must perform 0 full repaints');
+  assert.equal(env.metrics.repaintRectCalls.length, 0, 'Hidden hero panel must perform 0 RepaintRect calls');
+
+  // Visible wide panel animation must use targeted RepaintRect (never full-panel Repaint)
+  env.sandbox.window.IsVisible = true;
+  for (const { fn } of env.metrics.activeIntervals.values()) fn();
+  assert.equal(env.metrics.repaintCount, 0, 'Hero visualizer tick must NOT trigger full-panel window.Repaint()');
+  assert.ok(env.metrics.repaintRectCalls.length >= 1, 'Hero visualizer tick must use targeted window.RepaintRect()');
+
+  // Visible narrow panel (viz hidden) must perform 0 repaints on timer tick
+  env.sandbox.on_size(460, 178);
+  env.runPaint();
+  env.metrics.repaintCount = 0;
+  env.metrics.repaintRectCalls.length = 0;
+  for (const { fn } of env.metrics.activeIntervals.values()) fn();
+  assert.equal(env.metrics.repaintCount, 0, 'Narrow hero panel with hidden viz must not full-repaint');
+  assert.equal(env.metrics.repaintRectCalls.length, 0, 'Narrow hero panel with hidden viz must not RepaintRect');
+
+  // Repeated on_playback_dynamic_info with unchanged codec/bitrate must allocate 0 TitleFormat objects and cause 0 repaints
+  env.metrics.repaintCount = 0;
+  env.metrics.titleFormatCalls = 0;
+  for (let i = 0; i < 30; i++) env.sandbox.on_playback_dynamic_info();
+  assert.equal(env.metrics.titleFormatCalls, 0, 'on_playback_dynamic_info must reuse cached TitleFormat objects');
+  assert.equal(env.metrics.repaintCount, 0, 'on_playback_dynamic_info must not repaint when codec/bitrate unchanged');
+});
+
+test('8. Hero duplicate ICY metadata guard & non-blocking native HTTPRequestAsync / DownloadFileAsync', () => {
+  const env = createProSandbox({
+    width: 900,
+    height: 178,
+    httpHandler: (url) => {
+      if (url.includes('itunes.apple.com')) {
+        return { status: 200, responseText: JSON.stringify({ results: [{ artworkUrl100: 'https://example.com/100x100bb.jpg' }] }) };
+      }
+      if (url.includes('lrclib.net')) {
+        return { status: 200, responseText: JSON.stringify([{ plainLyrics: 'Back in black' }]) };
+      }
+      return { status: 200, responseText: '{}' };
+    },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  env.sandbox.on_size(900, 178);
+
+  assert.equal(env.metrics.httpXhrCalls.length, 0, 'Hero must use native utils.HTTPRequestAsync instead of blocking ActiveX XMLHTTP');
+  assert.ok(env.metrics.httpAsyncCalls.length >= 1, 'Hero must call native utils.HTTPRequestAsync');
+  assert.ok(env.metrics.downloadAsyncCalls.length >= 1, 'Hero must use native utils.DownloadFileAsync for cover artwork');
+
+  const reqsBefore = env.metrics.httpAsyncCalls.length;
+  const dlBefore = env.metrics.downloadAsyncCalls.length;
+  // Simulate duplicate ICY metadata packet with identical artist/title
+  env.sandbox.on_playback_dynamic_info_track();
+  env.sandbox.on_playback_dynamic_info_track();
+  assert.equal(env.metrics.httpAsyncCalls.length, reqsBefore, 'Duplicate dynamic_info_track with same track must NOT re-fetch APIs or flash cover art');
+  assert.equal(env.metrics.downloadAsyncCalls.length, dlBefore, 'Duplicate dynamic_info_track must NOT re-download cover art');
+});
+
+test('9. Header zero disk I/O (ReadINI) & zero TitleFormat allocations during on_paint and unchanged dynamic_info', () => {
+  const env = createProSandbox({ width: 1480, height: 54 });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  env.sandbox.on_size(1480, 54);
+  env.runPaint();
+
+  env.metrics.readIniCalls = 0;
+  env.metrics.titleFormatCalls = 0;
+  env.metrics.repaintCount = 0;
+  for (let i = 0; i < 30; i++) env.runPaint();
+  assert.equal(env.metrics.readIniCalls, 0, 'Header on_paint must NEVER call utils.ReadINI synchronously on every frame');
+  assert.equal(env.metrics.titleFormatCalls, 0, 'Header on_paint must reuse cached TitleFormat objects');
+
+  for (let i = 0; i < 20; i++) env.sandbox.on_playback_dynamic_info();
+  assert.equal(env.metrics.repaintCount, 0, 'Header on_playback_dynamic_info must not repaint when badge text is unchanged');
+});
+
+test('10. Header volume drag resets on mouse leave & zero overlapping hit zones across all widths (320px..1920px)', () => {
+  const env = createProSandbox({ width: 1480, height: 54 });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  env.sandbox.on_size(1480, 54);
+  env.runPaint();
+
+  // Start dragging volume near right side (volRect is roughly 1480 - 14 - 28 - 10 - 104 = 1324..1428)
+  env.sandbox.on_mouse_lbtn_down(1370, 27);
+  const volAfterDown = env.sandbox.fb.Volume;
+  env.sandbox.on_mouse_leave();
+  // Move back into header WITHOUT mouse button pressed (mask=0)
+  env.sandbox.on_mouse_move(1330, 27, 0);
+  assert.equal(env.sandbox.fb.Volume, volAfterDown, 'Volume drag must cancel on mouse leave / unpressed move (never stuck dragging)');
+
+  // Verify layout geometry at all widths: zero overlap between interactive zones and volRect
+  for (const w of [320, 480, 720, 900, 1024, 1200, 1480, 1920]) {
+    env.sandbox.on_size(w, 54);
+    const layout = env.sandbox.FT_HEADER.getLayoutDebug ? env.sandbox.FT_HEADER.getLayoutDebug() : null;
+    assert.ok(layout, 'FT_HEADER must expose getLayoutDebug() for deterministic layout verification');
+    const boxes = layout.hitZones.slice();
+    if (layout.volRect && layout.volRect.w > 0) boxes.push({ id: 'volRect', ...layout.volRect });
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], b = boxes[j];
+        const overlapX = a.x < b.x + b.w && b.x < a.x + a.w;
+        const overlapY = a.y < b.y + b.h && b.y < a.y + a.h;
+        assert.ok(!(overlapX && overlapY), `Header overlap at width ${w}px between ${a.id} (${a.x}..${a.x + a.w}) and ${b.id} (${b.x}..${b.x + b.w})`);
+      }
+    }
+    if (w >= 1200) {
+      const dirIds = layout.hitZones.filter((z) => z.kind === 'dir').map((z) => z.id);
+      assert.equal(dirIds.length, 5, `All 5 directory buttons must be visible at ${w}px, got: ${dirIds.join(',')}`);
+    }
+  }
+});
+
+test('11. Native in-process station playback (zero foobar2000.exe process spawns) & click debounce', () => {
+  const env = createProSandbox({ width: 310, height: 520, playlists: [{ name: 'Default', items: [] }] });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+  env.sandbox.on_size(310, 520);
+  env.runPaint();
+
+  // Click first station row (HEADER_H=74 -> y=100)
+  env.sandbox.on_mouse_lbtn_down(100, 100);
+  env.sandbox.on_mouse_lbtn_up(100, 100);
+
+  assert.equal(env.metrics.wshRunCalls.length, 0, 'playStation must NEVER spawn foobar2000.exe via WScript.Shell when native AddLocationsAsync is available');
+  assert.equal(env.metrics.addLocationsAsyncCalls.length, 1, 'playStation must resolve missing station natively via fb.AddLocationsAsync');
+  assert.equal(env.metrics.execDefaultActionCalls.length, 1, 'on_locations_added must start playback via plman.ExecutePlaylistDefaultAction');
+
+  // Immediate rapid double-click on same station must be debounced
+  env.sandbox.on_mouse_lbtn_down(100, 100);
+  env.sandbox.on_mouse_lbtn_up(100, 100);
+  assert.equal(env.metrics.execDefaultActionCalls.length, 1, 'Rapid double-click on same station must be debounced');
+});
+
+test('12. Pre-scaled bitmap caching: zero HighQualityBicubic resampling in on_paint & aspect-ratio preservation in Hero', () => {
+  // Stations sidebar: paint 6 times -> logos resized once, never bicubic-scaled inside on_paint
+  const stEnv = createProSandbox({ width: 310, height: 520 });
+  stEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+  stEnv.sandbox.on_size(310, 520);
+  stEnv.runPaint();
+  const resizesAfterFirst = stEnv.metrics.resizeCalls;
+  assert.ok(resizesAfterFirst > 0, 'Stations must pre-scale logos once via Resize()');
+  stEnv.metrics.interpMode7DuringPaint = 0;
+  for (let i = 0; i < 5; i++) stEnv.runPaint();
+  assert.equal(stEnv.metrics.resizeCalls, resizesAfterFirst, 'Subsequent station paints must hit pre-scaled cache (0 extra Resize calls)');
+  assert.equal(stEnv.metrics.interpMode7DuringPaint, 0, 'Stations on_paint must NOT run SetInterpolationMode(7) bicubic scaling per frame');
+
+  // Hero panel: non-square 400x200 artwork must preserve 2:1 aspect ratio
+  const heroEnv = createProSandbox({
+    width: 900,
+    height: 178,
+    imageFactory: () => {
+      const b = { Width: 400, Height: 200, GetColourSchemeJSON: () => '[]' };
+      b.Resize = (nw, nh) => ({ Width: Math.round(nw), Height: Math.round(nh), GetColourSchemeJSON: () => '[]', Resize: b.Resize });
+      return b;
+    },
+    tfMap: { '[%path%]': 'https://stream.zeno.fm/hm25xdd8mg0uv' },
+  });
+  heroEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  heroEnv.sandbox.on_size(900, 178);
+  heroEnv.runPaint();
+  assert.ok(heroEnv.drawnImages.length > 0, 'Hero must draw station artwork');
+  const drawn = heroEnv.drawnImages[0];
+  const ratio = drawn.dw / drawn.dh;
+  assert.ok(Math.abs(ratio - 2.0) < 0.15, `Hero must preserve aspect ratio (~2.0), got ${drawn.dw}x${drawn.dh} (ratio=${ratio.toFixed(2)})`);
+});
+
+test('13. No double-header overdraw, safe GDI+ arcs at extreme tiny dimensions, and no buggy angle=0 FillGradRect on Hero', () => {
+  const panels = [
+    'profile/themes/footuner/js/pro/footuner_pro_header.js',
+    'profile/themes/footuner/js/pro/footuner_pro_hero.js',
+    'profile/themes/footuner/js/pro/footuner_pro_stations.js',
+    'profile/themes/footuner/js/pro/footuner_pro_presets.js',
+    'profile/themes/footuner/js/pro/footuner_pro_history.js',
+  ];
+  for (const rel of panels) {
+    for (const [w, h] of [[40, 22], [120, 48], [260, 70], [320, 90]]) {
+      const e = createProSandbox({ width: w, height: h });
+      e.sandbox.include(path.join(ROOT, rel));
+      e.sandbox.on_size(w, h);
+      e.runPaint();
+    }
+  }
+
+  // Stations header must be drawn ONCE per paint (using PushClip/PopClip), not twice
+  const st = createProSandbox({ width: 310, height: 520 });
+  st.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+  st.sandbox.on_size(310, 520);
+  st.runPaint();
+  const headerDraws = st.drawnTexts.filter((t) => t === 'RADIO STATIONS').length;
+  assert.equal(headerDraws, 1, `Stations header should be drawn once per paint (found ${headerDraws})`);
+  assert.equal(st.metrics.pushClipCount, st.metrics.popClipCount, 'PushClip/PopClip must be balanced');
+
+  // History header must be drawn ONCE per paint
+  const hi = createProSandbox({ width: 340, height: 420 });
+  hi.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_history.js'));
+  hi.sandbox.on_size(340, 420);
+  hi.runPaint();
+  const histDraws = hi.drawnTexts.filter((t) => t === 'RECENTLY PLAYED').length;
+  assert.equal(histDraws, 1, `History header should be drawn once per paint (found ${histDraws})`);
+  assert.equal(hi.metrics.pushClipCount, hi.metrics.popClipCount, 'History PushClip/PopClip must be balanced');
+
+  // Hero must not use buggy GDI+ angle=0 FillGradRect overwriting rounded card corners
+  const he = createProSandbox({ width: 900, height: 178 });
+  he.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  he.sandbox.on_size(900, 178);
+  he.runPaint();
+  const badGrads = he.gradRects.filter((g) => g.angle === 0);
+  assert.equal(badGrads.length, 0, 'Hero must not use buggy GDI+ FillGradRect with angle=0 over rounded card');
+});
+
+test('14. Startup non-blocking: no 15MB Icecast yp.xml download at init, no synchronous full-library GetFileInfo scan, resilient fast CRB menu', () => {
+  const env = createProSandbox({
+    width: 1480,
+    height: 54,
+    libraryCount: 500,
+    fileTestOverride: (p) => {
+      if (String(p).endsWith('yp.xml')) return false;
+      return undefined;
+    },
+    readFileOverride: (p) => {
+      if (String(p).endsWith('crb_tags.json')) {
+        return JSON.stringify([null, { name: 'rock', stationcount: 100 }, { name: 'jazz', stationcount: 50 }, { bad: true }]);
+      }
+      if (String(p).endsWith('crb_countries.json')) {
+        return JSON.stringify([{ name: 'Egypt' }, { name: 'Germany' }]);
+      }
+      return undefined;
+    },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+
+  const ypDownloads = env.metrics.httpXhrCalls.filter((u) => String(u).includes('yp.xml'));
+  assert.equal(ypDownloads.length, 0, 'Startup must NOT download 15MB dir.xiph.org/yp.xml automatically');
+  assert.equal(env.metrics.getFileInfoCalls, 0, 'Startup must NOT synchronously scan all library GetFileInfo() items on the UI thread');
+
+  // Calling crb_main_menu with malformed entries must not throw AND must skip empty letter submenus (only 2 countries + 2 tags -> far fewer than 67 menus)
+  env.metrics.createPopupMenuCount = 0;
+  env.sandbox.crb_main_menu();
+  assert.ok(env.metrics.createPopupMenuCount < 15, `crb_main_menu must skip empty letter submenus (created ${env.metrics.createPopupMenuCount} menus)`);
+});
+
+test('15. History filters station-name-only placeholders and deduplicates across reconnect flickers', () => {
+  const histPath = path.join(ROOT, 'user-data\\stations\\session_history.json');
+  const env = createProSandbox({
+    width: 340,
+    height: 420,
+    readFileOverride: (p) => (path.resolve(p) === path.resolve(histPath) ? '[]' : undefined),
+    tfMap: {
+      '[%path%]': 'https://cast5.asurahosting.com/proxy/bear',
+      '[%artist%]': '',
+      '[%title%]': 'Bear Metal Radio',
+    },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_history.js'));
+  // Initial connect only has station name and no artist -> must NOT pollute history
+  let saved = env.writtenFiles.has(histPath) ? JSON.parse(env.writtenFiles.get(histPath)) : [];
+  assert.equal(saved.length, 0, 'Station-name-only placeholder with empty artist must not pollute history');
+
+  // Real song arrives
+  env.tfMap['[%artist%]'] = 'Orphaned Land';
+  env.tfMap['[%title%]'] = 'Birth Of The Three';
+  env.sandbox.on_playback_dynamic_info_track();
+  saved = JSON.parse(env.writtenFiles.get(histPath));
+  assert.equal(saved.length, 1);
+
+  // Brief reconnect sends station name, then same song again -> must NOT duplicate
+  env.tfMap['[%artist%]'] = '';
+  env.tfMap['[%title%]'] = 'Bear Metal Radio';
+  env.sandbox.on_playback_dynamic_info_track();
+  env.tfMap['[%artist%]'] = 'Orphaned Land';
+  env.tfMap['[%title%]'] = 'Birth Of The Three';
+  env.sandbox.on_playback_dynamic_info_track();
+  saved = JSON.parse(env.writtenFiles.get(histPath));
+  assert.equal(saved.length, 1, 'Reconnect flicker must NOT create duplicate back-to-back track history entries');
+});
+
+test('16. Clean on_script_unload resource teardown clears active timers', () => {
+  const heroEnv = createProSandbox({ width: 900, height: 178 });
+  heroEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  assert.ok(heroEnv.metrics.activeIntervals.size >= 1, 'Hero starts animation interval when playing');
+  assert.equal(typeof heroEnv.sandbox.on_script_unload, 'function', 'Hero must define on_script_unload');
+  heroEnv.sandbox.on_script_unload();
+  assert.equal(heroEnv.metrics.activeIntervals.size, 0, 'Hero on_script_unload must clear all intervals');
+
+  const hdrEnv = createProSandbox({ width: 1480, height: 54 });
+  hdrEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  hdrEnv.sandbox.FT_HEADER.setTempStatus('Test status');
+  assert.ok(hdrEnv.metrics.activeTimeouts.size >= 1, 'Header schedules status timeout');
+  assert.equal(typeof hdrEnv.sandbox.on_script_unload, 'function', 'Header must define on_script_unload');
+  hdrEnv.sandbox.on_script_unload();
+  assert.equal(hdrEnv.metrics.activeTimeouts.size, 0, 'Header on_script_unload must clear status timeout');
+});
+
+test('17. Zero startup ActiveX network storm from directory modules & Icecast duplicate download guard', () => {
+  const env = createProSandbox({
+    width: 1480,
+    height: 54,
+    fsoFilesExist: true,
+    fileAgeMs: 2 * 86400000, // 2 days old -> expired
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  assert.equal(
+    env.metrics.httpXhrCalls.length,
+    0,
+    `Header startup must fire 0 ActiveX XMLHTTP requests even when directory caches are >24h old (fired: ${env.metrics.httpXhrCalls.join(', ')})`
+  );
+
+  // Calling icecast_main_menu twice when ic_stations.json is empty/missing must NOT launch duplicate 15MB yp.xml downloads
+  const icEnv = createProSandbox({
+    width: 1480,
+    height: 54,
+    httpHandler: () => ({ status: 0, responseText: '' }),
+    readFileOverride: (p) => (String(p).endsWith('ic_stations.json') ? '[]' : undefined),
+  });
+  // Override MockXMLHTTP to stay in-flight (not finish synchronously)
+  icEnv.sandbox.ActiveXObject = function (id) {
+    if (String(id).toLowerCase().includes('xmlhttp')) {
+      return {
+        open(_m, url) { icEnv.metrics.httpXhrCalls.push(url); },
+        setRequestHeader() {},
+        send() {},
+      };
+    }
+    return { FolderExists: () => true, CreateFolder: () => {}, FileExists: () => true, GetFile: () => ({ DateLastModified: new Date().toUTCString() }), Run: () => 0 };
+  };
+  icEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  icEnv.metrics.httpXhrCalls.length = 0;
+  icEnv.sandbox.icecast_main_menu();
+  icEnv.sandbox.icecast_main_menu();
+  const ypCalls = icEnv.metrics.httpXhrCalls.filter((u) => String(u).includes('yp.xml'));
+  assert.equal(ypCalls.length, 1, `Repeated Icecast clicks while downloading must not spawn duplicate yp.xml downloads (got ${ypCalls.length})`);
+});
+
+test('18. Track-switch on_playback_stop(2) must NOT flash Hero/Header/Stations/Presets to Standby/Idle', () => {
+  // Hero
+  const hero = createProSandbox({ width: 900, height: 178, isPlaying: true });
+  hero.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  hero.sandbox.on_size(900, 178);
+  hero.runPaint();
+  hero.metrics.repaintCount = 0;
+  hero.sandbox.fb.IsPlaying = false;
+  hero.sandbox.fb.GetNowPlaying = () => null;
+  hero.sandbox.on_playback_stop(2); // reason 2 = starting another track
+  assert.equal(hero.metrics.repaintCount, 0, 'Hero must ignore on_playback_stop(2) so station switches never flash STANDBY');
+
+  // Header
+  const hdr = createProSandbox({ width: 1480, height: 54, isPlaying: true });
+  hdr.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  hdr.sandbox.on_size(1480, 54);
+  hdr.metrics.repaintCount = 0;
+  hdr.sandbox.fb.IsPlaying = false;
+  hdr.sandbox.on_playback_stop(2);
+  assert.equal(hdr.metrics.repaintCount, 0, 'Header must ignore on_playback_stop(2) so station switches never flash Idle');
+
+  // Real user stop (reason 0) MUST still update and repaint
+  hdr.sandbox.on_playback_stop(0);
+  assert.ok(hdr.metrics.repaintCount >= 1, 'Header must repaint on real user stop (reason 0)');
+
+  // Stations & Presets
+  const st = createProSandbox({ width: 310, height: 520, isPlaying: true });
+  st.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+  st.metrics.repaintCount = 0;
+  st.sandbox.on_playback_stop(2);
+  assert.equal(st.metrics.repaintCount, 0, 'Stations must ignore on_playback_stop(2)');
+
+  const pr = createProSandbox({ width: 1480, height: 108, isPlaying: true });
+  pr.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_presets.js'));
+  pr.metrics.repaintCount = 0;
+  pr.sandbox.on_playback_stop(2);
+  assert.equal(pr.metrics.repaintCount, 0, 'Presets must ignore on_playback_stop(2)');
+});
+
+test('19. Hero visualizer resumes after pause->unpause, stops timer when narrow, and uses fast solid bars instead of 18 GDI+ FillRoundRect paths', () => {
+  const env = createProSandbox({ width: 900, height: 178, isPlaying: true, isPaused: false });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  env.sandbox.on_size(900, 178);
+  env.runPaint();
+
+  // Check FillRoundRect count during wide Hero paint: card(1) + accent(1) + art(1) + LIVE(1) + codec(1) + tag(<=3) + swap(1) + vizCard(1) <= 10 (NOT +18 for spectrum bars!)
+  assert.ok(env.metrics.fillRoundRectCalls <= 12, `Hero paint should use fast FillSolidRect for thin spectrum bars, not 18 FillRoundRect paths (got ${env.metrics.fillRoundRectCalls})`);
+
+  // Pause -> let bars decay until timer stops -> Resume -> timer MUST restart!
+  env.sandbox.fb.IsPaused = true;
+  env.sandbox.on_playback_pause(true);
+  for (let i = 0; i < 30; i++) {
+    for (const { fn } of [...env.metrics.activeIntervals.values()]) fn();
+  }
+  assert.equal(env.metrics.activeIntervals.size, 0, 'Paused hero must stop interval once bars finish decaying');
+
+  env.sandbox.fb.IsPaused = false;
+  env.sandbox.on_playback_pause(false);
+  assert.ok(env.metrics.activeIntervals.size >= 1, 'Resuming playback via on_playback_pause(false) must restart Hero visualizer interval');
+
+  // Resizing narrow (viz hidden) must stop the animation timer completely; resizing back wide restarts it
+  env.sandbox.on_size(460, 178);
+  assert.equal(env.metrics.activeIntervals.size, 0, 'Resizing Hero narrow (viz hidden) must stop animation timer');
+  env.sandbox.on_size(900, 178);
+  assert.ok(env.metrics.activeIntervals.size >= 1, 'Resizing Hero back wide while playing must restart animation timer');
+});
+
+test('20. Resize cache stability: resizing QuickPresets across 15 widths performs ZERO extra gdi.Image() disk reads', () => {
+  const env = createProSandbox({ width: 1480, height: 108 });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_presets.js'));
+  env.sandbox.on_size(1480, 108);
+  env.runPaint();
+
+  const initialReads = env.metrics.gdiImageCalls;
+  assert.ok(initialReads > 0, 'Initial QuickPresets paint loads station logos');
+
+  // Simulate live window drag across 15 widths & heights where iconSz changes pixel-by-pixel
+  for (let step = 0; step < 15; step++) {
+    const w = 1480 - step * 35;
+    const h = 108 - (step % 12);
+    env.sandbox.on_size(w, h);
+    env.runPaint();
+  }
+  assert.equal(env.metrics.gdiImageCalls, initialReads, `Resizing QuickPresets must NOT re-read logos from disk on every pixel (initial=${initialReads}, after=${env.metrics.gdiImageCalls})`);
+});
+
+test('21. History filters station-name-prefix placeholders (e.g. "VMFM 91.7 - Your Alternative") and raw URLs', () => {
+  const histPath = path.join(ROOT, 'user-data\\stations\\session_history.json');
+  const env = createProSandbox({
+    width: 340,
+    height: 420,
+    readFileOverride: (p) => (path.resolve(p) === path.resolve(histPath) ? '[]' : undefined),
+    tfMap: {
+      '[%path%]': 'https://wvmw.streamguys1.com/live',
+      '[%artist%]': 'Vanessa Williams',
+      '[%title%]': 'What Child is This',
+    },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_history.js'));
+  let saved = JSON.parse(env.writtenFiles.get(histPath));
+  assert.equal(saved.length, 1);
+
+  // Stream sends tagline placeholder "VMFM 91.7 - Your Alternative" with empty artist
+  env.tfMap['[%artist%]'] = '';
+  env.tfMap['[%title%]'] = 'VMFM 91.7 - Your Alternative';
+  env.sandbox.on_playback_dynamic_info_track();
+
+  // Stream sends raw URL as title with empty artist
+  env.tfMap['[%title%]'] = 'https://wvmw.streamguys1.com/live';
+  env.sandbox.on_playback_dynamic_info_track();
+
+  // Real song resumes -> must NOT create duplicate entry
+  env.tfMap['[%artist%]'] = 'Vanessa Williams';
+  env.tfMap['[%title%]'] = 'What Child is This';
+  env.sandbox.on_playback_dynamic_info_track();
+
+  saved = JSON.parse(env.writtenFiles.get(histPath));
+  assert.equal(saved.length, 1, `Station tagline/URL placeholders must not pollute or duplicate history (got: ${JSON.stringify(saved)})`);
+});
+
+test('22. Input & async edge cases: Header cursor resets off volRect, Stations/Presets ignore stray mouseup, and Hero handles taskId=0', () => {
+  // 1) Header cursor resets to IDC_ARROW (32512) when leaving volRect to empty space
+  const hdr = createProSandbox({ width: 1480, height: 54 });
+  hdr.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  hdr.sandbox.on_size(1480, 54);
+  const lay = hdr.sandbox.FT_HEADER.getLayoutDebug();
+  const vx = lay.volRect.x + 10;
+  const vy = lay.volRect.y + 5;
+  hdr.sandbox.on_mouse_move(vx, vy, 0);
+  assert.equal(hdr.metrics.setCursorCalls.at(-1), 32649, 'Hovering volume slider sets IDC_HAND');
+  hdr.sandbox.on_mouse_move(lay.volRect.x - 80, 27, 0); // empty space left of mute
+  assert.equal(hdr.metrics.setCursorCalls.at(-1), 32512, 'Moving off volume slider onto empty header space must reset cursor to IDC_ARROW');
+
+  // 2) Stations must NOT play a station on stray lbtn_up without matching lbtn_down on that row
+  const st = createProSandbox({ width: 310, height: 520, playlists: [{ name: 'Default', items: [] }] });
+  st.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+  st.sandbox.on_size(310, 520);
+  st.sandbox.on_mouse_lbtn_up(100, 100); // no prior lbtn_down on row 0
+  assert.equal(st.metrics.addLocationsAsyncCalls.length, 0, 'Stations must ignore stray lbtn_up without matching lbtn_down');
+  assert.equal(st.metrics.execDefaultActionCalls.length, 0);
+
+  // 3) Presets must NOT play a preset on stray lbtn_up without matching lbtn_down on that slot
+  const pr = createProSandbox({ width: 1480, height: 108, playlists: [{ name: 'Default', items: [] }] });
+  pr.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_presets.js'));
+  pr.sandbox.on_size(1480, 108);
+  pr.sandbox.on_mouse_lbtn_up(150, 54, 0); // no prior lbtn_down on slot 0
+  assert.equal(pr.metrics.addLocationsAsyncCalls.length, 0, 'Presets must ignore stray lbtn_up without matching lbtn_down');
+
+  // 4) Hero must accept async taskId === 0 without dropping callback or falling back to ActiveX XMLHTTP
+  const hero = createProSandbox({
+    width: 900,
+    height: 178,
+    startTaskId: 0,
+    deferAsyncCallbacks: true,
+    tfMap: { '[%artist%]': 'Pink Floyd', '[%title%]': 'Time' },
+  });
+  hero.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  // Flush any deferred init timeout if present
+  for (const { fn } of [...hero.metrics.activeTimeouts.values()]) fn();
+  assert.equal(hero.metrics.httpXhrCalls.length, 0, 'Hero must NOT fall back to ActiveX XMLHTTP when HTTPRequestAsync returns taskId 0');
+  const firstTask = hero.metrics.httpAsyncCalls.find((c) => c.taskId === 0);
+  assert.ok(firstTask, 'Expected a task with taskId === 0');
+  // Deliver response for taskId 0 (iTunes or lrclib) and verify it does not drop
+  if (firstTask.url.includes('lrclib')) {
+    hero.sandbox.on_http_request_done(0, true, JSON.stringify([{ plainLyrics: 'Ticking away the moments' }]), 200, '{}');
+    const txtKey = [...hero.writtenFiles.keys()].find((k) => k.endsWith('.txt') && k.includes('Pink Floyd'));
+    assert.ok(txtKey, 'Callback for taskId === 0 must be invoked and write lyrics');
+  } else {
+    hero.sandbox.on_http_request_done(0, true, JSON.stringify({ results: [{ artworkUrl100: 'https://example.com/100x100bb.jpg' }] }), 200, '{}');
+    assert.ok(hero.metrics.downloadAsyncCalls.length >= 1, 'Callback for taskId === 0 must be invoked and download artwork');
+  }
+});
+
+test('23. Hero static card cache: visualizer animation repaints execute ZERO GDI+ FillRoundRect/GdiDrawText calls after initial build', () => {
+  const env = createProSandbox({ width: 900, height: 178, isPlaying: true, isPaused: false });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  env.sandbox.on_size(900, 178);
+  env.runPaint(); // Builds static card cache once
+
+  // Subsequent 10 animation ticks + paints must reuse cached static card bitmap (0 FillRoundRect, 0 GdiDrawText)
+  env.metrics.fillRoundRectCalls = 0;
+  env.metrics.gdiDrawTextCalls = 0;
+  for (let i = 0; i < 10; i++) {
+    for (const { fn } of env.metrics.activeIntervals.values()) fn();
+    env.runPaint();
+  }
+  assert.equal(env.metrics.fillRoundRectCalls, 0, `Hero viz animation paints must reuse cached static card (0 FillRoundRect), got ${env.metrics.fillRoundRectCalls}`);
+  assert.equal(env.metrics.gdiDrawTextCalls, 0, `Hero viz animation paints must reuse cached static card (0 GdiDrawText), got ${env.metrics.gdiDrawTextCalls}`);
+});
+
+test('24. Hero must NOT fire Last.fm/iTunes/LRCLIB API queries using fallback station genre when stream %artist% is empty', () => {
+  const env = createProSandbox({
+    width: 900,
+    height: 178,
+    tfMap: {
+      '[%path%]': 'https://wvmw.streamguys1.com/live',
+      '[%artist%]': '',
+      '[%title%]': 'VMFM 91.7 - Your Alternative',
+      '[%codec%]': 'aac',
+      '[%bitrate%]': '96',
+    },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  env.sandbox.on_size(900, 178);
+  env.runPaint();
+  assert.equal(
+    env.metrics.httpAsyncCalls.length,
+    0,
+    `Hero must NOT query Last.fm/iTunes/LRCLIB when stream %artist% is empty (fired: ${env.metrics.httpAsyncCalls.map((c) => c.url).join(', ')})`
+  );
+  assert.equal(env.metrics.httpXhrCalls.length, 0);
+});
+
+test('25. Hero cursor reset on mouse leave & stray mouseup guard on rating stars and Swap A/T', () => {
+  const env = createProSandbox({ width: 900, height: 178, isPlaying: true });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  env.sandbox.on_size(900, 178);
+  env.runPaint();
+
+  // Hover first star (infoX ~= 10 + 14 + 148 + 18 = 190, rowY ~= 8 + 170 - 28 = 150)
+  env.sandbox.on_mouse_move(196, 156);
+  assert.equal(env.metrics.setCursorCalls.at(-1), 32649, 'Hovering Hero star sets IDC_HAND');
+
+  // Leaving Hero must reset cursor back to IDC_ARROW (32512)
+  env.sandbox.on_mouse_leave();
+  assert.equal(env.metrics.setCursorCalls.at(-1), 32512, 'Hero on_mouse_leave must reset cursor to IDC_ARROW');
+
+  // Re-hover first star then release mouse WITHOUT prior on_mouse_lbtn_down -> must NOT rate track!
+  env.sandbox.on_mouse_move(196, 156);
+  env.sandbox.on_mouse_lbtn_up(196, 156);
+  assert.equal(env.metrics.contextCmdCalls.length, 0, 'Hero must ignore stray lbtn_up on rating stars without matching lbtn_down');
+});
+
+test('26. Header startup lazy-loads legacy directory libs, + Stream passes all 5 url2mtag.bat args, and directory status surfaces in Header UI', () => {
+  const env = createProSandbox({
+    width: 1480,
+    height: 54,
+    inputBoxHandler: () => 'https://stream.example.com/radio.mp3',
+    readFileOverride: (p) => (String(p).endsWith('ic_stations.json') ? '[' : undefined),
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  env.sandbox.on_size(1480, 54);
+  env.runPaint();
+
+  // 1) Startup must NOT eagerly include heavy legacy directory scripts (lodash/helpers/he/crb/tunein/live365/icecast)
+  const eagerLegacy = env.metrics.includedFiles.filter((f) => ['lodash.min.js', 'helpers.js', 'he.js', 'crb.js', 'tunein.js', 'live365.js', 'icecast.js'].includes(f));
+  assert.deepEqual(eagerLegacy, [], `Header must lazy-load legacy directory scripts on demand instead of parsing at startup: ${eagerLegacy.join(', ')}`);
+
+  // 2) Clicking Icecast when ic_stations.json is broken must update Header's own visible status pill (not just NotifyOthers)
+  const lay = env.sandbox.FT_HEADER.getLayoutDebug();
+  const iceBtn = lay.hitZones.find((z) => z.id === 'dir_icecast');
+  assert.ok(iceBtn, 'Icecast button must exist at 1480px');
+  env.sandbox.on_mouse_lbtn_down(iceBtn.x + 5, iceBtn.y + 5);
+  env.sandbox.on_mouse_lbtn_up(iceBtn.x + 5, iceBtn.y + 5);
+  env.drawnTexts.length = 0;
+  env.runPaint();
+  const hasIceStatus = env.drawnTexts.some((t) => /icecast/i.test(t));
+  assert.ok(hasIceStatus, `Header status pill must display Icecast directory status locally, drew: ${env.drawnTexts.join(' | ')}`);
+
+  // 3) Clicking + Stream must pass all 5 required args (url, tempfilename, streamid, ffprobe_exe, jq_exe) to url2mtag.bat
+  const urlBtn = lay.hitZones.find((z) => z.id === 'dir_url');
+  assert.ok(urlBtn, '+ Stream button must exist at 1480px');
+  env.metrics.wshRunCalls.length = 0;
+  env.sandbox.on_mouse_lbtn_down(urlBtn.x + 5, urlBtn.y + 5);
+  env.sandbox.on_mouse_lbtn_up(urlBtn.x + 5, urlBtn.y + 5);
+  const batCall = env.metrics.wshRunCalls.find((c) => String(c).includes('url2mtag.bat'));
+  assert.ok(batCall, '+ Stream must launch url2mtag.bat');
+  assert.ok(String(batCall).includes('ffprobe.exe') && String(batCall).includes('jq.exe'), `+ Stream must pass ffprobe_exe and jq_exe args to url2mtag.bat, got: ${batCall}`);
+});
+
+test('27. CRB URL-encodes country/tag queries, fixes Next-100 off-by-one pagination, and opens popup under clicked button', () => {
+  let trackCount = 0;
+  const env = createProSandbox({
+    width: 1480,
+    height: 54,
+    readFileOverride: (p) => {
+      if (String(p).endsWith('crb_countries.json')) return JSON.stringify([{ name: 'United States' }]);
+      if (String(p).endsWith('crb_tags.json')) return JSON.stringify([{ name: 'rock & roll', stationcount: 42 }]);
+      if (String(p).endsWith('crb_stats.json')) return JSON.stringify({ stations: 100 });
+      return undefined;
+    },
+    popupTrackHandler: ({ items }) => {
+      trackCount++;
+      // First TrackPopupMenu: select country "United States" (id 1000)
+      if (trackCount === 1) return 1000;
+      return 0;
+    },
+    httpHandler: () => ({
+      status: 200,
+      responseText: JSON.stringify(Array.from({ length: 100 }, (_, i) => ({
+        name: `Station ${i}`,
+        url_resolved: `https://example.com/s${i}`,
+        stationuuid: `uuid-${i}`,
+        clickcount: 10,
+        bitrate: 128,
+        codec: 'MP3',
+      }))),
+    }),
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  env.sandbox.on_size(1480, 54);
+  const lay = env.sandbox.FT_HEADER.getLayoutDebug();
+  const crbBtn = lay.hitZones.find((z) => z.id === 'dir_crb');
+  env.sandbox.on_mouse_lbtn_down(crbBtn.x + 5, crbBtn.y + 5);
+  env.sandbox.on_mouse_lbtn_up(crbBtn.x + 5, crbBtn.y + 5);
+
+  const countryReq = env.metrics.httpXhrCalls.find((u) => String(u).includes('country='));
+  assert.ok(countryReq, 'CRB must request country search');
+  assert.ok(String(countryReq).includes('country=United%20States'), `CRB must URL-encode country names, got: ${countryReq}`);
+  assert.equal(env.metrics.popupTrackCalls[0].x, crbBtn.x, `CRB popup must open under clicked button (x=${crbBtn.x}), got x=${env.metrics.popupTrackCalls[0].x}`);
+
+  // Verify crb_process_menu_next_prev off-by-one: 200 items on page 1 (counter=1 -> indices 100..199) must NOT offer "Next 100 stations"
+  env.sandbox.crb_stations_results = Array.from({ length: 200 }, (_, i) => ({
+    name: `S${i}`, url: `https://e/${i}`, stationuuid: `u${i}`, clickcount: 1, bitrate: 128, codec: 'MP3',
+  }));
+  env.metrics.popupTrackCalls.length = 0;
+  env.sandbox.crb_process_menu_next_prev(1, 'Test');
+  const nextItem = env.metrics.popupTrackCalls[0].items.find((it) => it.id === 10000);
+  assert.equal(nextItem, undefined, 'crb_process_menu_next_prev must NOT offer Next 100 stations when exactly on the last item (off-by-one bug)');
+});
+
+test('28. Stations/History stray mouseup guards & History filters live ICY stream station bumpers with empty artist', () => {
+  // 1) Stations: pressing down on row 0 and releasing over search bar must NOT open InputBox
+  const st = createProSandbox({ width: 310, height: 520 });
+  st.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+  st.sandbox.on_size(310, 520);
+  st.runPaint();
+  st.sandbox.on_mouse_lbtn_down(100, 100); // row 0
+  st.sandbox.on_mouse_lbtn_up(100, 48);    // searchRect (y=34..64)
+  assert.equal(st.metrics.inputBoxCalls, 0, 'Stations must NOT open search InputBox on stray mouseup from a station row');
+
+  // 2) History: stray lbtn_up without matching lbtn_down must NOT copy to clipboard
+  const histPath = path.join(ROOT, 'user-data\\stations\\session_history.json');
+  const hi = createProSandbox({
+    width: 340,
+    height: 420,
+    readFileOverride: (p) => (path.resolve(p) === path.resolve(histPath) ? JSON.stringify([{ time: '07:00', title: 'Time', artist: 'Pink Floyd', station: 'Rock' }]) : undefined),
+    tfMap: {
+      '[%path%]': 'https://stream.example.com/prog',
+      '[%artist%]': '',
+      '[%title%]': 'ISKC Rock Radio',
+    },
+  });
+  hi.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_history.js'));
+  hi.sandbox.on_size(340, 420);
+  hi.sandbox.on_mouse_lbtn_up(100, 60); // stray mouseup on row 0 without lbtn_down
+  assert.equal(hi.metrics.clipboardCalls.length, 0, 'History must ignore stray lbtn_up without matching lbtn_down');
+
+  // 3) History: live http(s) stream bumper with empty artist ("ISKC Rock Radio" / "Your Home For The Holidays") must NOT pollute history
+  hi.tfMap['[%title%]'] = 'Your Home For The Holidays';
+  hi.sandbox.on_playback_dynamic_info_track();
+  const saved = hi.writtenFiles.has(histPath) ? JSON.parse(hi.writtenFiles.get(histPath)) : [{ title: 'Time' }];
+  assert.equal(saved.length, 1, `Live stream empty-artist bumpers must NOT pollute Track History, got: ${JSON.stringify(saved)}`);
+});
+
+test('29. playStation fallback NEVER passes /add (which only enqueues without playing)', () => {
+  const env = createProSandbox({ width: 310, height: 520 });
+  delete env.sandbox.fb.AddLocationsAsync;
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  vm.runInContext("FT_PRO.playStation({ name: '48FM', url: 'https://stream.48fm.com:8000/public', m3u8: '' });", env.ctx);
+  assert.equal(env.metrics.wshRunCalls.length, 1, 'Fallback must invoke foobar2000.exe when AddLocationsAsync is absent');
+  const cmd = String(env.metrics.wshRunCalls[0]);
+  assert.ok(cmd.includes('/immediate'), `Fallback must use /immediate, got: ${cmd}`);
+  assert.ok(!cmd.includes('/add'), `Fallback must NOT use /add (prevents enqueuing without playing), got: ${cmd}`);
 });

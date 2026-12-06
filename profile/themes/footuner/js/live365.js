@@ -7,22 +7,30 @@ let live365_stations_results = [];
 
 let live365_genres_file = fb.ProfilePath + 'themes\\footuner\\live365_genres.json';
 
+let _live365GenresFetching = false;
 function live365_genres_get() {
-    let xmlhttp = new ActiveXObject("Microsoft.XMLHTTP");
-    let selection = 'https://api.live365.com/v2/genres';
-    xmlhttp.open('GET', selection);
-    xmlhttp.setRequestHeader('User-Agent', "spider_monkey_panel_footuner");
-    xmlhttp.onreadystatechange = () => {
-        if (xmlhttp.readyState == 4) {
-            if (xmlhttp.status == 200) {
-                let json_data = _jsonParse(xmlhttp.responseText);
-                if (Array.isArray(json_data) && json_data.length > 0) {
-                    utils.WriteTextFile(live365_genres_file, JSON.stringify(json_data, null, 2));
+    if (_live365GenresFetching) return;
+    _live365GenresFetching = true;
+    try {
+        let req = new ActiveXObject("Microsoft.XMLHTTP");
+        let selection = 'https://api.live365.com/v2/genres';
+        req.open('GET', selection, true);
+        req.setRequestHeader('User-Agent', "spider_monkey_panel_footuner");
+        req.onreadystatechange = () => {
+            if (req.readyState == 4) {
+                _live365GenresFetching = false;
+                if (req.status == 200) {
+                    let json_data = _jsonParse(req.responseText);
+                    if (Array.isArray(json_data) && json_data.length > 0) {
+                        utils.WriteTextFile(live365_genres_file, JSON.stringify(json_data, null, 2));
+                    }
                 }
             }
-        }
+        };
+        req.send("");
+    } catch (e) {
+        _live365GenresFetching = false;
     }
-    xmlhttp.send("");
 }
 
 function live365_main_menu() {
@@ -30,9 +38,13 @@ function live365_main_menu() {
     window.NotifyOthers("tunein", statustext);
 
     if (_isFile(live365_genres_file) == false) {
-        statustext = "Live365 Genre List Not Downloaded, try again later...";
+        statustext = "Live365 Genre List downloading - try again shortly...";
         window.NotifyOthers("tunein", statustext);
+        try { live365_genres_get(); } catch (e) {}
         return;
+    }
+    if (_fileExpired(live365_genres_file, ONE_DAY)) {
+        try { live365_genres_get(); } catch (e) {}
     }
 
     let json_data = _jsonParse(utils.ReadTextFile(live365_genres_file));
@@ -72,7 +84,7 @@ function live365_main_menu() {
     _menu.AppendMenuSeparator();
     _menu.AppendMenuItem(MF_STRING, 0, "<< Close Menu >>");
 
-    let idx = _menu.TrackPopupMenu(0, bs);
+    let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
 
     switch (true) {
     case idx == 0:
@@ -188,7 +200,7 @@ function live365_process_menu(selection, title) {
 
     window.SetCursor(32649);
 
-    let idx = _menu.TrackPopupMenu(0, bs);
+    let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
 
     switch (idx) {
 
@@ -421,5 +433,4 @@ function live3652mtag(station) {
     }
 }
 
-if (_isFile(live365_genres_file) == false || _fileExpired(live365_genres_file, ONE_DAY))
-    live365_genres_get();
+// Live365 genres cache is refreshed lazily on menu open rather than firing ActiveX HTTP at startup.

@@ -1,32 +1,36 @@
 // FooTuner Pro x64 — Top Command, Radio Directories, Transport & Volume Bar
-// Load shared theme + legacy FooTuner directory modules cleanly ONCE at script init (zero const collisions, zero click-time include crashes)
+// Load shared theme cleanly; legacy directory modules are lazy-loaded on first directory click (~5ms startup vs ~104ms eager).
 include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
-
-// Load directory dependencies in the exact order expected by smoralis/footuner (helpers.js declares WshShell, fso, MF_*, DT_*, IDC_*, _jsonParse, _isFile, ONE_DAY)
-(function loadLegacyDirLibs() {
-    const libs = [
-        'themes\\footuner\\js\\samples\\complete\\js\\lodash.min.js',
-        'themes\\footuner\\js\\samples\\complete\\js\\helpers.js',
-        'themes\\footuner\\bin\\he.js',
-    ];
-    for (let i = 0; i < libs.length; i++) {
-        const p = fb.ProfilePath + libs[i];
-        if (utils.FileTest(p, 'e')) include(p);
-    }
-})();
 
 // Shared globals required by tunein.js, crb.js, live365.js, and icecast.js
 let bs = 54;
+let dirMenuX = 0;
 let statustext = 'Idle';
-let xmlhttp = new ActiveXObject('Microsoft.XMLHTTP');
+let xmlhttp = null;
 let ml_arr = [];
+let ml_dirty = true;
+let _dirModulesLoaded = false;
 
 const ffprobe_exe = fb.ProfilePath + 'themes\\footuner\\bin\\ffprobe.exe';
 const jq_exe = fb.ProfilePath + 'themes\\footuner\\bin\\jq.exe';
 const download_vbs = fb.ProfilePath + 'themes\\footuner\\bin\\download.vbs';
 const temp_folder = fb.ProfilePath + 'themes\\footuner\\temp\\';
+const mtags_folder = fb.FoobarPath + 'user-data\\mtags\\';
+const recordings_folder = fb.FoobarPath + 'user-data\\recordings\\';
 
+function _ftReportStatus(msg) {
+    statustext = String(msg || '');
+    try {
+        if (typeof FT_HEADER !== 'undefined' && FT_HEADER && typeof FT_HEADER.setTempStatus === 'function') {
+            FT_HEADER.setTempStatus(statustext);
+        }
+    } catch (e) {}
+    try { window.NotifyOthers('tunein', statustext); } catch (e) {}
+}
+
+let _crcTableCache = null;
 function makeCRCTable() {
+    if (_crcTableCache) return _crcTableCache;
     const crcTable = [];
     for (let n = 0; n < 256; n++) {
         let c = n;
@@ -35,6 +39,7 @@ function makeCRCTable() {
         }
         crcTable[n] = c;
     }
+    _crcTableCache = crcTable;
     return crcTable;
 }
 
@@ -84,16 +89,21 @@ function compareValues(key, order) {
     };
 }
 
+// Deferred library scan: never blocks startup UI thread; refreshed lazily when opening a directory menu
 function ml_get_ids() {
     ml_arr = [];
+    ml_dirty = false;
     try {
         const media = fb.GetLibraryItems();
         if (!media) return;
         const arr = media.Convert();
-        for (let i = 0; i < arr.length; i++) {
+        const limit = Math.min(arr.length, 4000);
+        const tags = ['STREAM_TUNEIN_ID', 'STREAM_CRB_ID', 'STREAM_LIVE365_MOUNT_ID', 'STREAM_ID_CRC32'];
+        for (let i = 0; i < limit; i++) {
+            const p = arr[i] && arr[i].Path ? String(arr[i].Path) : '';
+            if (p && !/^https?:\/\//i.test(p) && !/\.tags?$/i.test(p) && !/\.m3u8?$/i.test(p)) continue;
             const f = arr[i].GetFileInfo();
             if (!f) continue;
-            const tags = ['STREAM_TUNEIN_ID', 'STREAM_CRB_ID', 'STREAM_LIVE365_MOUNT_ID', 'STREAM_ID_CRC32'];
             for (let t = 0; t < tags.length; t++) {
                 const idx = f.MetaFind(tags[t]);
                 if (idx !== -1) ml_arr.push(f.MetaValue(idx, 0));
@@ -102,8 +112,25 @@ function ml_get_ids() {
     } catch (e) {}
 }
 
-// Now include the 4 radio directory modules cleanly at startup (tunein.js declares userdata_folder & settings_file; icecast.js declares url2mtag_bat)
-(function loadDirectoryModules() {
+// Lazy loader for legacy directory libraries + 4 directory modules (zero startup parse overhead)
+function ensureDirModulesLoaded() {
+    if (_dirModulesLoaded) return true;
+    _dirModulesLoaded = true;
+    if (!xmlhttp) {
+        try { xmlhttp = new ActiveXObject('Microsoft.XMLHTTP'); } catch (e) {}
+    }
+    const libs = [
+        'themes\\footuner\\js\\samples\\complete\\js\\lodash.min.js',
+        'themes\\footuner\\js\\samples\\complete\\js\\helpers.js',
+        'themes\\footuner\\bin\\he.js',
+    ];
+    for (let i = 0; i < libs.length; i++) {
+        const p = fb.ProfilePath + libs[i];
+        if (utils.FileTest(p, 'e')) include(p);
+    }
+    // Re-bind Header's cleanup immediately so helpers.js's function on_script_unload() cannot clobber it
+    if (typeof _headerScriptUnload === 'function') on_script_unload = _headerScriptUnload;
+
     const mods = [
         'themes\\footuner\\js\\tunein.js',
         'themes\\footuner\\js\\crb.js',
@@ -118,20 +145,35 @@ function ml_get_ids() {
             console.log('FooTuner Pro dir module load warn:', mods[i], String(e));
         }
     }
-})();
+    try {
+        if (typeof fso !== 'undefined') {
+            if (!fso.FolderExists(mtags_folder)) fso.CreateFolder(mtags_folder);
+            if (!fso.FolderExists(temp_folder)) fso.CreateFolder(temp_folder);
+        }
+    } catch (e) {}
+    return true;
+}
 
-// Ensure folders exist after tunein.js defines userdata_folder
-const mtags_folder = (typeof userdata_folder !== 'undefined' ? userdata_folder : (fb.FoobarPath + 'user-data\\')) + 'mtags\\';
-const recordings_folder = (typeof userdata_folder !== 'undefined' ? userdata_folder : (fb.FoobarPath + 'user-data\\')) + 'recordings\\';
-try {
-    if (typeof fso !== 'undefined') {
-        if (!fso.FolderExists(mtags_folder)) fso.CreateFolder(mtags_folder);
-        if (!fso.FolderExists(temp_folder)) fso.CreateFolder(temp_folder);
-    }
-} catch (e) {}
+// Lazy global entry-point shims: calling any directory menu directly loads modules on first invocation
+var tunein_main_menu = function _lazyTunein() {
+    ensureDirModulesLoaded();
+    if (tunein_main_menu !== _lazyTunein) return tunein_main_menu();
+};
+var crb_main_menu = function _lazyCrb() {
+    ensureDirModulesLoaded();
+    if (crb_main_menu !== _lazyCrb) return crb_main_menu();
+};
+var live365_main_menu = function _lazyLive365() {
+    ensureDirModulesLoaded();
+    if (live365_main_menu !== _lazyLive365) return live365_main_menu();
+};
+var icecast_main_menu = function _lazyIcecast() {
+    ensureDirModulesLoaded();
+    if (icecast_main_menu !== _lazyIcecast) return icecast_main_menu();
+};
 
 // Encapsulate all Header UI state inside a strict closure so nothing collides with directory globals
-const FT_HEADER = (function () {
+var FT_HEADER = (function () {
     'use strict';
 
     const {
@@ -139,7 +181,7 @@ const FT_HEADER = (function () {
         DT_NOPREFIX: H_NOPREFIX, DT_END_ELLIPSIS: H_ELLIPSIS,
         IDC_ARROW: H_ARROW, IDC_HAND: H_HAND,
         THEME, blendCol, withAlpha, makeFont, drawRoundedCard, drawBadgePill,
-        MASTER_M3U_PATH,
+        evalTF, addPlaylistFileNative, MASTER_M3U_PATH,
     } = FT_PRO;
 
     const hdrSettingsFile = (typeof settings_file !== 'undefined') ? settings_file : (fb.FoobarPath + 'user-data\\settings.ini');
@@ -147,10 +189,19 @@ const FT_HEADER = (function () {
 
     let ww = 0, wh = 0;
     let hotId = '';
+    let hotVol = false;
     let downId = '';
     let dragVol = false;
     let statusNote = '';
     let statusTimer = null;
+    let recordingActive = false;
+    let cachedStreamBadge = 'Idle \u00B7 Ready';
+
+    try {
+        recordingActive = String(utils.ReadINI(hdrSettingsFile, 'streamwriter', 'recording') || '0') === '1';
+    } catch (e) {
+        recordingActive = false;
+    }
 
     const fBrand = makeFont(13, true);
     const fBadge = makeFont(9, true);
@@ -161,26 +212,45 @@ const FT_HEADER = (function () {
     let hitZones = [];
     let volRect = { x: 0, y: 0, w: 0, h: 0 };
 
+    function computeStreamBadge() {
+        if (statusNote) return statusNote;
+        if (!fb.IsPlaying) return 'Idle \u00B7 Ready';
+        if (fb.IsPaused) return 'Paused';
+        const codec = evalTF('[%codec%]');
+        const br = evalTF('[%bitrate%]');
+        if (codec && br) return 'LIVE \u00B7 ' + codec.toUpperCase() + ' ' + br + ' kbps';
+        if (codec) return 'LIVE \u00B7 ' + codec.toUpperCase();
+        return 'LIVE STREAM';
+    }
+
+    function refreshStreamBadge(repaintIfChanged) {
+        const next = computeStreamBadge();
+        if (next !== cachedStreamBadge) {
+            cachedStreamBadge = next;
+            if (repaintIfChanged) window.Repaint();
+            return true;
+        }
+        return false;
+    }
+
     function setTempStatus(msg) {
         statusNote = String(msg || '');
         if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
         if (statusNote) {
-            statusTimer = setTimeout(() => { statusNote = ''; window.Repaint(); }, 4500);
+            statusTimer = setTimeout(() => {
+                statusTimer = null;
+                statusNote = '';
+                cachedStreamBadge = computeStreamBadge();
+                window.Repaint();
+            }, 4500);
         }
+        cachedStreamBadge = computeStreamBadge();
         window.Repaint();
     }
 
-    function getStreamBadge() {
-        if (statusNote) return statusNote;
-        if (!fb.IsPlaying) return 'Idle \u00B7 Ready';
-        if (fb.IsPaused) return 'Paused';
-        try {
-            const codec = fb.TitleFormat('[%codec%]').Eval() || '';
-            const br = fb.TitleFormat('[%bitrate%]').Eval() || '';
-            if (codec && br) return 'LIVE \u00B7 ' + codec.toUpperCase() + ' ' + br + ' kbps';
-            if (codec) return 'LIVE \u00B7 ' + codec.toUpperCase();
-        } catch (e) {}
-        return 'LIVE STREAM';
+    function getShell() {
+        if (typeof WshShell !== 'undefined' && WshShell) return WshShell;
+        return new ActiveXObject('WScript.Shell');
     }
 
     function addStreamByUrl() {
@@ -189,14 +259,22 @@ const FT_HEADER = (function () {
             url = utils.InputBox(window.ID, 'Enter internet radio stream URL (http/https/m3u/pls):', 'FooTuner Pro - Add Radio Stream', '', true);
         } catch (e) { return; }
         if (!url || !String(url).trim()) return;
-        url = String(url).trim();
+        url = String(url).trim().replace(/"/g, '');
         if (!/^https?:\/\//i.test(url)) {
             setTempStatus('URL must start with http:// or https://');
             return;
         }
         setTempStatus('Probing stream...');
         try {
-            WshShell.Run(hdrUrlBat + ' "' + url.replace(/"/g, '') + '"', 0, false);
+            ensureDirModulesLoaded();
+            if (typeof ic2mtag === 'function') {
+                ic2mtag(url);
+                return;
+            }
+            const streamid = ('0000000000' + crc32(url)).slice(-10);
+            const tempfilename = temp_folder + '!temp' + streamid + '.tags';
+            const cmd = hdrUrlBat + ' "' + url + '" "' + tempfilename + '" ' + streamid + ' "' + ffprobe_exe + '" "' + jq_exe + '"';
+            getShell().Run(cmd, 0, false);
         } catch (e) {
             setTempStatus('Failed to run url2mtag');
         }
@@ -204,43 +282,49 @@ const FT_HEADER = (function () {
 
     function toggleRecording() {
         try {
-            const rec = String(utils.ReadINI(hdrSettingsFile, 'streamwriter', 'recording') || '0');
+            const sh = getShell();
             const swExe = '"' + fb.ProfilePath + 'themes\\footuner\\bin\\streamwriter\\streamwriter.exe"';
             const exitSw = '"' + fb.ProfilePath + 'themes\\footuner\\bin\\streamwriter\\ExitSW.exe"';
-            if (rec === '1') {
+            if (recordingActive) {
+                recordingActive = false;
                 utils.WriteINI(hdrSettingsFile, 'streamwriter', 'recording', 0);
-                WshShell.Run(exitSw, 0, false);
+                sh.Run(exitSw, 0, false);
                 setTempStatus('Recording stopped');
             } else {
                 const np = fb.GetNowPlaying();
                 if (!np) { setTempStatus('Play a station first to record'); return; }
-                const streamUrl = fb.TitleFormat('[%path%]').EvalWithMetadb(np);
+                const streamUrl = evalTF('[%path%]', np);
+                recordingActive = true;
                 utils.WriteINI(hdrSettingsFile, 'streamwriter', 'recording', 1);
                 utils.WriteINI(hdrSettingsFile, 'streamwriter', 'url', streamUrl);
-                WshShell.Run(swExe + ' "' + streamUrl + '"', 1, false);
+                sh.Run(swExe + ' "' + streamUrl + '"', 1, false);
                 setTempStatus('Recording started');
             }
         } catch (e) {
+            recordingActive = false;
             setTempStatus('Recorder unavailable');
         }
     }
 
-    function isRecording() {
-        try { return String(utils.ReadINI(hdrSettingsFile, 'streamwriter', 'recording') || '0') === '1'; } catch (e) { return false; }
-    }
-
     function loadAllRadioPlaylist() {
         try {
+            if (addPlaylistFileNative(MASTER_M3U_PATH, true)) {
+                setTempStatus('Loaded Internet Radio playlist');
+                return;
+            }
             if (utils.FileTest(MASTER_M3U_PATH, 'e')) {
-                WshShell.Run('"' + fb.FoobarPath + 'foobar2000.exe" "' + MASTER_M3U_PATH + '"', 0, false);
+                getShell().Run('"' + fb.FoobarPath + 'foobar2000.exe" "' + MASTER_M3U_PATH + '"', 0, false);
                 setTempStatus('Loaded Internet Radio playlist');
             }
         } catch (e) {}
     }
 
-    function runDirectoryMenu(name, fn) {
+    function runDirectoryMenu(name, fn, anchorX) {
         try {
             bs = Math.max(32, wh || 54);
+            dirMenuX = Math.max(0, Math.floor(anchorX || 0));
+            ensureDirModulesLoaded();
+            if (ml_dirty) ml_get_ids();
             if (typeof fn !== 'function') {
                 setTempStatus(name + ' module unavailable');
                 return;
@@ -254,61 +338,102 @@ const FT_HEADER = (function () {
 
     function layoutZones() {
         hitZones = [];
-        if (ww < 100 || wh < 24) return;
+        volRect = { x: 0, y: 0, w: 0, h: 0 };
+        if (ww < 100 || wh < 20) return;
+
         const compact = ww < 1180;
         const ultraCompact = ww < 900;
         const cy = Math.floor(wh / 2);
-        const pillH = Math.min(30, wh - 14);
+        const pillH = Math.max(18, Math.min(30, wh - 14));
         const pillY = cy - Math.floor(pillH / 2);
+        const playSz = Math.max(20, Math.min(36, wh - 10));
+        const smSz = Math.max(18, Math.min(28, wh - 14));
 
-        let lx = 14 + (ultraCompact ? 34 : 126);
+        // 1. Right cluster FIRST (guarantees zero overlap with transport at any width)
+        let rx = ww - 12;
+        const menuSz = smSz;
+        rx -= menuSz;
+        const rightZones = [];
+        rightZones.push({ id: 'act_menu', x: rx, y: cy - Math.floor(menuSz / 2), w: menuSz, h: menuSz, kind: 'icon', icon: 'menu', tip: 'FooTuner Menu & Preferences' });
+        rx -= 8;
 
+        const showVolSlider = ww >= 420;
+        if (showVolSlider) {
+            const volW = ww < 620 ? 54 : (compact ? 76 : 104);
+            rx -= volW;
+            volRect = { x: rx, y: cy - 10, w: volW, h: 20 };
+            rx -= 6;
+        }
+
+        const showMute = ww >= 340;
+        if (showMute) {
+            rx -= smSz;
+            rightZones.push({ id: 'act_mute', x: rx, y: cy - Math.floor(smSz / 2), w: smSz, h: smSz, kind: 'icon', icon: 'vol', tip: 'Mute / Unmute' });
+            rx -= 10;
+        }
+        const rightStartX = rx;
+
+        // 2. Left brand area
+        const brandEndX = 14 + (ultraCompact ? 20 : 122);
+
+        // 3. Center transport cluster (clamped strictly inside [brandEndX, rightStartX])
+        const showRec = ww >= 460;
+        const recW = compact ? 42 : 50;
+        const gapSm = ww < 400 ? 4 : 8;
+        const clusterW = smSz + gapSm + playSz + gapSm + smSz + gapSm + smSz + (showRec ? (10 + recW) : 0);
+
+        // Reserve directory buttons budget on wide/medium widths so all 5 buttons fit at >= 1200px
         const dirs = [
-            { id: 'dir_crb', label: compact ? 'CRB' : 'RadioBrowser', tip: 'Search Community Radio Browser' },
-            { id: 'dir_tunein', label: 'TuneIn', tip: 'Browse TuneIn Radio Directory' },
-            { id: 'dir_live365', label: compact ? 'L365' : 'Live365', tip: 'Browse Live365 Directory' },
-            { id: 'dir_icecast', label: compact ? 'Ice' : 'Icecast', tip: 'Search Icecast Directory' },
-            { id: 'dir_url', label: compact ? '+ URL' : '+ Stream', tip: 'Add custom radio URL' },
+            { id: 'dir_crb', label: compact ? 'CRB' : 'RadioBrowser', w: compact ? 42 : 94, tip: 'Search Community Radio Browser' },
+            { id: 'dir_tunein', label: 'TuneIn', w: compact ? 50 : 60, tip: 'Browse TuneIn Radio Directory' },
+            { id: 'dir_live365', label: compact ? 'L365' : 'Live365', w: compact ? 42 : 64, tip: 'Browse Live365 Directory' },
+            { id: 'dir_icecast', label: compact ? 'Ice' : 'Icecast', w: compact ? 38 : 62, tip: 'Browse Icecast Directory' },
+            { id: 'dir_url', label: compact ? '+ URL' : '+ Stream', w: compact ? 46 : 72, tip: 'Add custom radio URL' },
         ];
+        const totalDirW = dirs.reduce((s, d) => s + d.w, 0) + (dirs.length - 1) * 5;
+        const preferredCenterX = Math.floor((ww - clusterW) / 2);
+        const minTransportX = (ww >= 1180)
+            ? Math.min(brandEndX + totalDirW + 12, rightStartX - clusterW)
+            : brandEndX + 6;
+        let cx = Math.max(minTransportX, preferredCenterX);
+        if (cx + clusterW > rightStartX) {
+            cx = Math.max(brandEndX + 4, rightStartX - clusterW);
+        }
+
+        // 4. Directory buttons strictly to the left of transport (zero overlap guaranteed)
+        let lx = brandEndX;
+        const dirMaxRight = cx - 10;
         for (let i = 0; i < dirs.length; i++) {
             const d = dirs[i];
-            const w = compact ? 48 : (d.label.length * 7 + 22);
-            if (lx + w < ww * 0.44) {
-                hitZones.push({ id: d.id, x: lx, y: pillY, w: w, h: pillH, label: d.label, kind: 'dir', tip: d.tip });
-                lx += w + 6;
+            if (lx + d.w <= dirMaxRight) {
+                hitZones.push({ id: d.id, x: lx, y: pillY, w: d.w, h: pillH, label: d.label, kind: 'dir', tip: d.tip });
+                lx += d.w + 5;
             }
         }
 
-        const playSz = Math.min(36, wh - 10);
-        const smSz = Math.min(28, wh - 14);
-        const recW = compact ? 42 : 52;
-        const clusterW = smSz + 8 + playSz + 8 + smSz + 8 + smSz + 12 + recW;
-        let cx = Math.max(lx + 10, Math.floor((ww - clusterW) / 2));
+        // 5. Push transport buttons (only those that fit strictly left of rightStartX)
+        let tx = cx;
+        const trItems = [
+            { id: 'tr_prev', w: smSz, h: smSz, kind: 'icon', icon: 'prev', tip: 'Previous Station', gap: gapSm },
+            { id: 'tr_play', w: playSz, h: playSz, kind: 'play', tip: 'Play / Pause', gap: gapSm },
+            { id: 'tr_stop', w: smSz, h: smSz, kind: 'icon', icon: 'stop', tip: 'Stop Playback', gap: gapSm },
+            { id: 'tr_next', w: smSz, h: smSz, kind: 'icon', icon: 'next', tip: 'Next Station', gap: 10 },
+        ];
+        if (showRec) {
+            trItems.push({ id: 'tr_rec', w: recW, h: pillH, kind: 'rec', label: 'REC', tip: 'Record Stream with StreamWriter', gap: 0 });
+        }
+        for (let i = 0; i < trItems.length; i++) {
+            const item = trItems[i];
+            if (tx + item.w > rightStartX) break;
+            const iy = item.kind === 'rec' ? pillY : (cy - Math.floor(item.h / 2));
+            hitZones.push({ id: item.id, x: tx, y: iy, w: item.w, h: item.h, kind: item.kind, icon: item.icon, label: item.label, tip: item.tip });
+            tx += item.w + item.gap;
+        }
 
-        hitZones.push({ id: 'tr_prev', x: cx, y: cy - Math.floor(smSz / 2), w: smSz, h: smSz, kind: 'icon', icon: 'prev', tip: 'Previous Station' });
-        cx += smSz + 8;
-        hitZones.push({ id: 'tr_play', x: cx, y: cy - Math.floor(playSz / 2), w: playSz, h: playSz, kind: 'play', tip: 'Play / Pause' });
-        cx += playSz + 8;
-        hitZones.push({ id: 'tr_stop', x: cx, y: cy - Math.floor(smSz / 2), w: smSz, h: smSz, kind: 'icon', icon: 'stop', tip: 'Stop Playback' });
-        cx += smSz + 8;
-        hitZones.push({ id: 'tr_next', x: cx, y: cy - Math.floor(smSz / 2), w: smSz, h: smSz, kind: 'icon', icon: 'next', tip: 'Next Station' });
-        cx += smSz + 12;
-        hitZones.push({ id: 'tr_rec', x: cx, y: pillY, w: recW, h: pillH, kind: 'rec', label: 'REC', tip: 'Record Stream with StreamWriter' });
-
-        let rx = ww - 14;
-        const menuSz = smSz;
-        rx -= menuSz;
-        hitZones.push({ id: 'act_menu', x: rx, y: cy - Math.floor(menuSz / 2), w: menuSz, h: menuSz, kind: 'icon', icon: 'menu', tip: 'FooTuner Menu & Preferences' });
-        rx -= 10;
-
-        const volW = compact ? 76 : 104;
-        rx -= volW;
-        volRect = { x: rx, y: cy - 10, w: volW, h: 20 };
-        rx -= 6;
-
-        const muteSz = smSz;
-        rx -= muteSz;
-        hitZones.push({ id: 'act_mute', x: rx, y: cy - Math.floor(muteSz / 2), w: muteSz, h: muteSz, kind: 'icon', icon: 'vol', tip: 'Mute / Unmute' });
+        // 6. Append right cluster zones
+        for (let i = rightZones.length - 1; i >= 0; i--) {
+            hitZones.push(rightZones[i]);
+        }
     }
 
     function drawVectorIcon(gr, icon, x, y, w, h, col) {
@@ -321,7 +446,7 @@ const FT_HEADER = (function () {
             gr.FillSolidRect(cx - 5, cy - 6, 3.5, 12, col);
             gr.FillSolidRect(cx + 1.5, cy - 6, 3.5, 12, col);
         } else if (icon === 'stop') {
-            gr.FillRoundRect(cx - 5, cy - 5, 10, 10, 2, 2, col);
+            drawRoundedCard(gr, Math.round(cx - 5), Math.round(cy - 5), 10, 10, 2, col, null, 0);
         } else if (icon === 'prev') {
             gr.FillSolidRect(cx - 6, cy - 5, 2, 10, col);
             gr.FillPolygon(col, 0, [cx + 5, cy - 5, cx - 3, cy, cx + 5, cy + 5]);
@@ -363,13 +488,21 @@ const FT_HEADER = (function () {
     }
 
     function inVol(x, y) {
-        return x >= volRect.x - 4 && x <= volRect.x + volRect.w + 4 && y >= volRect.y && y <= volRect.y + volRect.h;
+        return volRect.w > 0 && x >= volRect.x - 4 && x <= volRect.x + volRect.w + 4 && y >= volRect.y && y <= volRect.y + volRect.h;
     }
 
     function applyVolAt(x) {
+        if (volRect.w <= 0) return;
         const norm = (x - volRect.x) / Math.max(1, volRect.w);
-        fb.Volume = normToVol(norm);
-        window.Repaint();
+        const nextVol = normToVol(norm);
+        if (Math.abs(fb.Volume - nextVol) >= 0.05) {
+            fb.Volume = nextVol;
+            if (typeof window.RepaintRect === 'function') {
+                window.RepaintRect(Math.max(0, volRect.x - 8), 0, volRect.w + 16, wh);
+            } else {
+                window.Repaint();
+            }
+        }
     }
 
     function showAppMenu(x, y) {
@@ -391,8 +524,18 @@ const FT_HEADER = (function () {
         } catch (e) {}
     }
 
+    refreshStreamBadge(false);
+
     return {
         setTempStatus,
+        refreshStreamBadge,
+        getLayoutDebug() {
+            return { hitZones: hitZones.slice(), volRect: { ...volRect }, ww, wh };
+        },
+        unload() {
+            if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
+            dragVol = false;
+        },
         on_size(w, h) {
             ww = w || window.Width;
             wh = h || window.Height;
@@ -409,13 +552,13 @@ const FT_HEADER = (function () {
 
             gr.SetSmoothingMode(4);
             const dotCol = fb.IsPlaying && !fb.IsPaused ? THEME.accent : THEME.textMuted;
-            gr.FillEllipse(14, cy - 5, 10, 10, dotCol);
+            gr.FillEllipse(12, cy - 5, 10, 10, dotCol);
             if (ww >= 900) {
-                gr.GdiDrawText('FooTuner', fBrand, THEME.textPrimary, 30, 0, 74, wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
-                drawBadgePill(gr, 'x64', fBadge, 100, cy - 8, 16, THEME.accentSoft, THEME.accent, withAlpha(THEME.accent, 90));
+                gr.GdiDrawText('FooTuner', fBrand, THEME.textPrimary, 28, 0, 70, wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
+                drawBadgePill(gr, 'x64', fBadge, 96, cy - 8, 16, THEME.accentSoft, THEME.accent, withAlpha(THEME.accent, 90));
             }
 
-            const recActive = isRecording();
+            const recActive = recordingActive;
             for (let i = 0; i < hitZones.length; i++) {
                 const z = hitZones[i];
                 const isHot = (hotId === z.id);
@@ -446,12 +589,19 @@ const FT_HEADER = (function () {
                 }
             }
 
-            const trRight = hitZones.reduce((m, z) => (z.id === 'tr_rec' ? z.x + z.w : m), 0);
-            const volLeft = hitZones.reduce((m, z) => (z.id === 'act_mute' ? z.x : m), ww);
+            // Stream status badge pill (uses cached string -> zero TitleFormat allocation during on_paint)
+            let trRight = 0;
+            let volLeft = ww;
+            for (let i = 0; i < hitZones.length; i++) {
+                const z = hitZones[i];
+                if (z.id === 'tr_rec' || z.id === 'tr_next') trRight = Math.max(trRight, z.x + z.w);
+                if (z.id === 'act_mute' || z.id === 'act_menu') volLeft = Math.min(volLeft, z.x);
+            }
+            if (volRect.w > 0) volLeft = Math.min(volLeft, volRect.x);
             const avail = volLeft - trRight - 24;
-            if (avail > 110) {
-                const badgeTxt = getStreamBadge();
-                const bw = Math.min(avail, gr.CalcTextWidth(badgeTxt, fSmall) + 20);
+            if (avail > 110 && wh >= 34) {
+                const badgeTxt = cachedStreamBadge;
+                const bw = Math.min(avail, Math.ceil(gr.CalcTextWidth(badgeTxt, fSmall)) + 20);
                 const bx = trRight + Math.floor((volLeft - trRight - bw) / 2);
                 const isLive = fb.IsPlaying && !fb.IsPaused;
                 drawRoundedCard(gr, bx, cy - 11, bw, 22, 11, THEME.canvas, isLive ? withAlpha(THEME.accent, 90) : THEME.borderSoft, 1);
@@ -468,20 +618,36 @@ const FT_HEADER = (function () {
                 gr.FillEllipse(knobX, cy - 5, 10, 10, THEME.textPrimary);
             }
         },
-        on_mouse_move(x, y) {
-            if (dragVol) { applyVolAt(x); return; }
+        on_mouse_move(x, y, mask) {
+            if (dragVol) {
+                if (typeof mask === 'number' && (mask & 1) === 0) {
+                    dragVol = false;
+                    window.Repaint();
+                } else {
+                    applyVolAt(x);
+                    return;
+                }
+            }
             const z = hitTest(x, y);
             const nextHot = z ? z.id : '';
-            if (nextHot !== hotId) {
+            const nextVol = !z && inVol(x, y);
+            if (nextHot !== hotId || nextVol !== hotVol) {
+                const buttonChanged = (nextHot !== hotId);
                 hotId = nextHot;
-                window.SetCursor((z || inVol(x, y)) ? H_HAND : H_ARROW);
-                window.Repaint();
-            } else if (inVol(x, y)) {
-                window.SetCursor(H_HAND);
+                hotVol = nextVol;
+                window.SetCursor((z || nextVol) ? H_HAND : H_ARROW);
+                if (buttonChanged) window.Repaint();
             }
         },
         on_mouse_leave() {
-            if (hotId || downId) { hotId = ''; downId = ''; window.Repaint(); }
+            const hadState = !!(hotId || downId || dragVol);
+            const hadCursor = !!(hotId || hotVol || dragVol);
+            hotId = '';
+            hotVol = false;
+            downId = '';
+            dragVol = false;
+            if (hadCursor) window.SetCursor(H_ARROW);
+            if (hadState) window.Repaint();
         },
         on_mouse_lbtn_down(x, y) {
             if (inVol(x, y)) { dragVol = true; applyVolAt(x); return; }
@@ -493,7 +659,7 @@ const FT_HEADER = (function () {
             const z = hitTest(x, y);
             const wasDown = downId;
             downId = '';
-            window.Repaint();
+            if (wasDown) window.Repaint();
             if (!z || z.id !== wasDown) return;
 
             try {
@@ -506,16 +672,16 @@ const FT_HEADER = (function () {
                     case 'act_mute': fb.VolumeMute(); break;
                     case 'dir_url': addStreamByUrl(); break;
                     case 'dir_crb':
-                        runDirectoryMenu('RadioBrowser', typeof crb_main_menu === 'function' ? crb_main_menu : null);
+                        runDirectoryMenu('RadioBrowser', () => crb_main_menu(), z.x);
                         break;
                     case 'dir_tunein':
-                        runDirectoryMenu('TuneIn', typeof tunein_main_menu === 'function' ? tunein_main_menu : null);
+                        runDirectoryMenu('TuneIn', () => tunein_main_menu(), z.x);
                         break;
                     case 'dir_live365':
-                        runDirectoryMenu('Live365', typeof live365_main_menu === 'function' ? live365_main_menu : null);
+                        runDirectoryMenu('Live365', () => live365_main_menu(), z.x);
                         break;
                     case 'dir_icecast':
-                        runDirectoryMenu('Icecast', typeof icecast_main_menu === 'function' ? icecast_main_menu : null);
+                        runDirectoryMenu('Icecast', () => icecast_main_menu(), z.x);
                         break;
                     case 'act_menu':
                         showAppMenu(z.x, z.y + z.h);
@@ -533,23 +699,33 @@ const FT_HEADER = (function () {
 
 function on_size(w, h) { FT_HEADER.on_size(w, h); }
 function on_paint(gr) { FT_HEADER.on_paint(gr); }
-function on_mouse_move(x, y) { FT_HEADER.on_mouse_move(x, y); }
+function on_mouse_move(x, y, mask) { FT_HEADER.on_mouse_move(x, y, mask); }
 function on_mouse_leave() { FT_HEADER.on_mouse_leave(); }
 function on_mouse_lbtn_down(x, y) { FT_HEADER.on_mouse_lbtn_down(x, y); }
 function on_mouse_lbtn_up(x, y) { FT_HEADER.on_mouse_lbtn_up(x, y); }
 function on_mouse_rbtn_up(x, y) { return FT_HEADER.on_mouse_rbtn_up(x, y); }
 function on_mouse_wheel(step) { FT_HEADER.on_mouse_wheel(step); }
 function on_volume_change() { window.Repaint(); }
-function on_playback_starting() { window.Repaint(); }
-function on_playback_new_track() { window.Repaint(); }
-function on_playback_pause() { window.Repaint(); }
-function on_playback_stop() { window.Repaint(); }
-function on_playback_dynamic_info() { window.Repaint(); }
-function on_playback_dynamic_info_track() { window.Repaint(); }
-function on_library_items_added() { ml_get_ids(); window.NotifyOthers('footuner_reload_stations', '1'); }
-function on_library_items_removed() { ml_get_ids(); window.NotifyOthers('footuner_reload_stations', '1'); }
+function on_playback_starting() { FT_HEADER.refreshStreamBadge(false); window.Repaint(); }
+function on_playback_new_track() { FT_HEADER.refreshStreamBadge(false); window.Repaint(); }
+function on_playback_pause() { FT_HEADER.refreshStreamBadge(false); window.Repaint(); }
+function on_playback_stop(reason) {
+    if (reason === 2) return; // starting another track -> avoid Idle flash
+    FT_HEADER.refreshStreamBadge(false);
+    window.Repaint();
+}
+function on_playback_dynamic_info() { FT_HEADER.refreshStreamBadge(true); }
+function on_playback_dynamic_info_track() { FT_HEADER.refreshStreamBadge(true); }
+function on_library_items_added() { ml_dirty = true; window.NotifyOthers('footuner_reload_stations', '1'); }
+function on_library_items_removed() { ml_dirty = true; window.NotifyOthers('footuner_reload_stations', '1'); }
+function on_locations_added(taskId, handles) { FT_PRO.handleLocationsAdded(taskId, handles); }
 function on_notify_data(name, info) {
     if ((name === 'notify' || name === 'tunein') && info) FT_HEADER.setTempStatus(String(info));
 }
-
-ml_get_ids();
+function _headerScriptUnload() {
+    FT_HEADER.unload();
+    try { if (typeof _tt === 'function') _tt(''); } catch (e) {}
+    try { if (typeof _bmp !== 'undefined' && _bmp && typeof _gr !== 'undefined' && _gr) _bmp.ReleaseGraphics(_gr); } catch (e) {}
+}
+// Assign after any helpers.js include so helpers.js's function declaration cannot overwrite our cleanup
+var on_script_unload = _headerScriptUnload;

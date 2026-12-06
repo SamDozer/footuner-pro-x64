@@ -5,8 +5,9 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 
 const {
     DT_CENTER, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
-    IDC_ARROW, IDC_HAND, THEME, withAlpha, makeFont, drawRoundedCard, drawBitmapFit,
-    loadCatalog, findStation, playStation, initialsFromName, colorFromString,
+    IDC_ARROW, IDC_HAND, THEME, withAlpha, makeFont, drawRoundedCard,
+    getCachedLogo, drawBitmapFit, evalTF,
+    loadCatalog, findStation, playStation, handleLocationsAdded, initialsFromName, colorFromString,
 } = FT_PRO;
 
 const PRESETS_PATH = fb.FoobarPath + 'user-data\\stations\\quickpresets_pro.json';
@@ -17,6 +18,7 @@ let bankIdx = 0;
 let pageSize = 13;
 let presets = new Array(TOTAL_SLOTS).fill(null);
 let hotZone = null;
+let downZoneKey = '';
 let activeUrl = '';
 
 const logoCache = new Map();
@@ -40,7 +42,7 @@ function loadPresets() {
         }
     } catch (e) {}
 
-    // Seed first bank with top stations from catalog if completely empty so dock looks rich out-of-the-box!
+    // Seed first bank with top stations from catalog if completely empty
     if (!loaded || !presets.some(Boolean)) {
         const cat = loadCatalog(false);
         for (let i = 0; i < Math.min(12, cat.length); i++) {
@@ -59,19 +61,6 @@ function savePresets() {
     try {
         utils.WriteTextFile(PRESETS_PATH, JSON.stringify(presets, null, 2), true);
     } catch (e) {}
-}
-
-function getLogo(p) {
-    if (!p || !p.logo) return null;
-    if (logoCache.has(p.logo)) return logoCache.get(p.logo);
-    let img = null;
-    try {
-        if (utils.FileTest(p.logo, 'e')) {
-            img = gdi.Image(p.logo);
-        }
-    } catch (e) { img = null; }
-    logoCache.set(p.logo, img);
-    return img;
 }
 
 function syncActive() {
@@ -99,7 +88,7 @@ function computeLayout() {
     const startSlot = bankIdx * pageSize;
     const endSlot = Math.min(TOTAL_SLOTS, startSlot + pageSize);
 
-    const bankH = Math.min(28, Math.floor((wh - 22) / 2));
+    const bankH = Math.max(12, Math.min(28, Math.floor((wh - 22) / 2)));
     const topY = Math.floor((wh - (bankH * 2 + 6)) / 2);
     bankZones.push({ kind: 'prev_bank', x: padX, y: topY, w: 32, h: bankH, label: '\u25C0' });
     bankZones.push({ kind: 'next_bank', x: padX + 36, y: topY, w: 32, h: bankH, label: '\u25B6' });
@@ -107,21 +96,28 @@ function computeLayout() {
 
     const gap = 8;
     const cardW = Math.max(48, Math.floor((availW - gap * (visibleCount - 1)) / visibleCount));
-    const cardH = Math.min(92, wh - 16);
+    const cardH = Math.max(20, Math.min(92, wh - 16));
     const cardY = Math.floor((wh - cardH) / 2);
 
     for (let i = 0; i < visibleCount; i++) {
         const slotIndex = startSlot + i;
         if (slotIndex >= TOTAL_SLOTS) break;
+        const x = startX + i * (cardW + gap);
+        if (x + cardW > ww - 4) break;
         slotZones.push({
             kind: 'slot',
             slotIndex: slotIndex,
-            x: startX + i * (cardW + gap),
+            x: x,
             y: cardY,
             w: cardW,
             h: cardH,
         });
     }
+}
+
+function zoneKey(z) {
+    if (!z) return '';
+    return z.kind === 'slot' ? ('slot:' + z.slotIndex) : z.kind;
 }
 
 function on_size(w, h) {
@@ -165,16 +161,17 @@ function on_paint(gr) {
             continue;
         }
 
-        const bmp = getLogo(p);
         const showLabel = z.h >= 48 && z.w >= 54;
         const labelH = showLabel ? 18 : 0;
-        const iconSz = Math.max(24, Math.min(58, z.h - labelH - 12, z.w - 14));
+        const iconSz = Math.max(16, Math.min(58, z.h - labelH - 12, z.w - 14));
         const ix = z.x + Math.floor((z.w - iconSz) / 2);
         const iy = showLabel ? z.y + 6 : z.y + Math.floor((z.h - iconSz) / 2);
+        const innerSz = Math.max(8, iconSz - 4);
+        const logoEntry = getCachedLogo(logoCache, p.logo, innerSz, innerSz);
 
-        if (bmp) {
+        if (logoEntry) {
             drawRoundedCard(gr, ix - 1, iy - 1, iconSz + 2, iconSz + 2, 8, THEME.canvas, isActive ? withAlpha(THEME.accent, 140) : THEME.borderSoft, 1);
-            drawBitmapFit(gr, bmp, ix + 2, iy + 2, iconSz - 4, iconSz - 4);
+            drawBitmapFit(gr, logoEntry, ix + 2, iy + 2, innerSz, innerSz);
         } else {
             const c = colorFromString(p.name);
             drawRoundedCard(gr, ix, iy, iconSz, iconSz, 8, withAlpha(c, 42), withAlpha(c, 110), 1);
@@ -183,7 +180,7 @@ function on_paint(gr) {
 
         if (showLabel) {
             gr.GdiDrawText(p.name, fLabel, isActive ? THEME.accent : (isHot ? THEME.textPrimary : THEME.textSecondary),
-                z.x + 4, iy + iconSz + 3, z.w - 8, z.h - (iconSz + 10), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                z.x + 4, iy + iconSz + 3, z.w - 8, Math.max(10, z.h - (iconSz + 10)), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
     }
 }
@@ -207,8 +204,8 @@ function pinCurrentToSlot(slotIndex) {
     if (st) {
         presets[slotIndex] = { name: st.name, url: st.url, m3u8: st.m3u8, logo: st.logo };
     } else {
-        const url = fb.TitleFormat('[%path%]').EvalWithMetadb(np);
-        const name = fb.TitleFormat('[%title%]').Eval() || 'Radio Station';
+        const url = evalTF('[%path%]', np);
+        const name = evalTF('[%title%]') || 'Radio Station';
         presets[slotIndex] = { name: name, url: url, m3u8: '', logo: '' };
     }
     savePresets();
@@ -217,8 +214,7 @@ function pinCurrentToSlot(slotIndex) {
 
 function on_mouse_move(x, y) {
     const h = hitAt(x, y);
-    const changed = (h && !hotZone) || (!h && hotZone) || (h && hotZone && (h.kind !== hotZone.kind || h.slotIndex !== hotZone.slotIndex));
-    if (changed) {
+    if (zoneKey(h) !== zoneKey(hotZone)) {
         hotZone = h;
         window.SetCursor(h ? IDC_HAND : IDC_ARROW);
         window.Repaint();
@@ -226,15 +222,24 @@ function on_mouse_move(x, y) {
 }
 
 function on_mouse_leave() {
+    downZoneKey = '';
     if (hotZone) {
         hotZone = null;
+        window.SetCursor(IDC_ARROW);
         window.Repaint();
     }
 }
 
+function on_mouse_lbtn_down(x, y) {
+    downZoneKey = zoneKey(hitAt(x, y));
+}
+
 function on_mouse_lbtn_up(x, y, mask) {
     const z = hitAt(x, y);
-    if (!z) return;
+    const wasKey = downZoneKey;
+    downZoneKey = '';
+    if (!z || !wasKey || zoneKey(z) !== wasKey) return;
+
     if (z.kind === 'prev_bank') {
         const maxPages = Math.max(1, Math.ceil(TOTAL_SLOTS / pageSize));
         bankIdx = (bankIdx + maxPages - 1) % maxPages;
@@ -250,7 +255,7 @@ function on_mouse_lbtn_up(x, y, mask) {
         return;
     }
     if (z.kind === 'slot') {
-        // Shift+Click (mask & 4) pins the currently playing station to this slot!
+        // Shift+Click (mask & 4) pins the currently playing station to this slot
         if ((mask & 4) || !presets[z.slotIndex]) {
             pinCurrentToSlot(z.slotIndex);
         } else {
@@ -302,7 +307,13 @@ function on_notify_data(name, info) {
 }
 
 function on_playback_new_track() { syncActive(); window.Repaint(); }
-function on_playback_stop() { syncActive(); window.Repaint(); }
+function on_playback_stop(reason) {
+    if (reason === 2) return;
+    syncActive();
+    window.Repaint();
+}
+function on_locations_added(taskId, handles) { handleLocationsAdded(taskId, handles); }
+function on_script_unload() { logoCache.clear(); }
 
 loadPresets();
 syncActive();

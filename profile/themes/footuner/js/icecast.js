@@ -9,31 +9,36 @@ let xidel_exe = fb.ProfilePath + "themes\\footuner\\bin\\xidel.exe";
 let ypxml2json_bat = fb.ProfilePath + "themes\\footuner\\bin\\ypxml2json.bat";
 
 let ic_stations_results = [];
-
-if (_isFile(icecast_xml) == false || _fileExpired(icecast_xml, ONE_DAY)) {
-    icecast_yp_get();
-}
+let _icecastDownloading = false;
 
 function icecast_yp_get() {
-    let request = new ActiveXObject("Microsoft.XMLHTTP");
-    request.open("GET", "http://dir.xiph.org/yp.xml", true);
-    request.onreadystatechange = function () {
-        if (request.readyState == 4) {
-            if (request.status == 200 || request.status == 0) {
-                utils.WriteTextFile(icecast_xml, request.responseText);
+    if (_icecastDownloading) return;
+    _icecastDownloading = true;
+    try {
+        let request = new ActiveXObject("Microsoft.XMLHTTP");
+        request.open("GET", "http://dir.xiph.org/yp.xml", true);
+        request.onreadystatechange = function () {
+            if (request.readyState == 4) {
+                _icecastDownloading = false;
+                if (request.status == 200 && request.responseText && request.responseText.length > 100) {
+                    utils.WriteTextFile(icecast_xml, request.responseText);
 
-                let cmd = "\"" + ypxml2json_bat + "\"" + " " + "\"" + xidel_exe + "\"" + " " + "\"" + icecast_xml + "\"" + " " + "\"" + ic_stations + "\"";
-                WshShell.Run(cmd, 0, false);
+                    let cmd = "\"" + ypxml2json_bat + "\"" + " " + "\"" + xidel_exe + "\"" + " " + "\"" + icecast_xml + "\"" + " " + "\"" + ic_stations + "\"";
+                    WshShell.Run(cmd, 0, false);
+                }
             }
-        }
+        };
+        request.send();
+    } catch (e) {
+        _icecastDownloading = false;
     }
-    request.send();
 }
 
 function icecast_main_menu() {
     if (_isFile(ic_stations) == false) {
-        statustext = "Icecast Directory Not Downloaded, try again later...";
+        statustext = "Icecast directory downloading - try again shortly...";
         window.NotifyOthers("tunein", statustext);
+        try { icecast_yp_get(); } catch (e) {}
         return;
     }
     statustext = "Icecast Main Menu....  ";
@@ -66,7 +71,7 @@ function icecast_main_menu() {
 
     window.SetCursor(32649);
 
-    let idx = _menu.TrackPopupMenu(0, bs);
+    let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
 
     switch (true) {
     case idx == 0:
@@ -175,7 +180,7 @@ function ic_process_menu(selection, title, method) {
 
     window.SetCursor(32649);
 
-    let idx = _menu.TrackPopupMenu(0, bs);
+    let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
 
     switch (idx) {
 

@@ -61,7 +61,7 @@ function tunein_main_menu() {
     _menu.AppendMenuSeparator();
     _menu.AppendMenuItem(MF_STRING, 0, "<< Close Menu >>");
 
-    let idx = _menu.TrackPopupMenu(0, bs);
+    let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
 
     switch (idx) {
     case 0:
@@ -223,27 +223,38 @@ function tunein_main_menu() {
     }
 }
 
+let _tuneinGenresFetching = false;
 function tunein_genres_get() {
-    let xmlhttp = new ActiveXObject("Microsoft.XMLHTTP");
-    let selection = "http://opml.radiotime.com/Describe.ashx?c=genres&partnerId=1&render=json";
-    xmlhttp.open('GET', selection);
-    xmlhttp.setRequestHeader('User-Agent', "spider_monkey_panel_footuner");
-    xmlhttp.onreadystatechange = () => {
-        if (xmlhttp.readyState == 4) {
-            if (xmlhttp.status == 200) {
-                let json_data = _jsonParse(xmlhttp.responseText);
-                if (json_data && Array.isArray(json_data.body) && json_data.body.length > 0) {
-                    utils.WriteTextFile(tunein_genres_file, JSON.stringify(json_data, null, 2));
+    if (_tuneinGenresFetching) return;
+    _tuneinGenresFetching = true;
+    try {
+        let req = new ActiveXObject("Microsoft.XMLHTTP");
+        let selection = "http://opml.radiotime.com/Describe.ashx?c=genres&partnerId=1&render=json";
+        req.open('GET', selection, true);
+        req.setRequestHeader('User-Agent', "spider_monkey_panel_footuner");
+        req.onreadystatechange = () => {
+            if (req.readyState == 4) {
+                _tuneinGenresFetching = false;
+                if (req.status == 200) {
+                    let json_data = _jsonParse(req.responseText);
+                    if (json_data && Array.isArray(json_data.body) && json_data.body.length > 0) {
+                        utils.WriteTextFile(tunein_genres_file, JSON.stringify(json_data, null, 2));
+                    }
                 }
             }
-        }
+        };
+        req.send("");
+    } catch (e) {
+        _tuneinGenresFetching = false;
     }
-    xmlhttp.send("");
 }
 
 function tunein_process_genres() {
     statustext = "Menu of .... Genres";
     window.NotifyOthers("tunein", statustext);
+    if (_isFile(tunein_genres_file) == false || _fileExpired(tunein_genres_file, ONE_DAY)) {
+        try { tunein_genres_get(); } catch (e) {}
+    }
     let json_data = _jsonParse(utils.ReadTextFile(tunein_genres_file));
     let bodyArr = (json_data && Array.isArray(json_data.body)) ? json_data.body : [];
     let items = bodyArr.length;
@@ -291,7 +302,7 @@ function tunein_process_genres() {
 
     window.SetCursor(32649);
 
-    let idx = _menu.TrackPopupMenu(0, bs);
+    let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
 
     switch (idx) {
 
@@ -410,7 +421,7 @@ function tunein_process_menu(selection) {
 
                 window.SetCursor(32649);
 
-                let idx = _menu.TrackPopupMenu(0, bs);
+                let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
 
                 switch (idx) {
                 case 0:
@@ -718,5 +729,4 @@ function tunein2mtag(i, url, name, logo, guideid, item) {
     })
 }
 
-if (_isFile(tunein_genres_file) == false || _fileExpired(tunein_genres_file, ONE_DAY))
-    tunein_genres_get();
+// Genres cache is refreshed lazily on menu open rather than firing ActiveX HTTP at startup.

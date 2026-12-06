@@ -12,9 +12,40 @@ let crb_back;
 let crb_selection;
 let crb_stations_results = [];
 
+let _crbCountriesBuckets = null;
+let _crbTagsBuckets = null;
+let _crbStatsCache = null;
+let _crbRefreshChecked = false;
+
+function _crbMaybeRefreshCaches() {
+    if (_crbRefreshChecked) return;
+    _crbRefreshChecked = true;
+    try {
+        if (_isFile(crb_countries_file) == false || _fileExpired(crb_countries_file, ONE_DAY)) crb_countries_get();
+        if (_isFile(crb_tags_file) == false || _fileExpired(crb_tags_file, ONE_DAY)) crb_tags_get();
+        if (_isFile(crb_stats_file) == false || _fileExpired(crb_stats_file, ONE_DAY)) crb_stats_get();
+    } catch (e) {}
+}
+
+function _crbLoadBuckets(filePath, alphabet, upperCase) {
+    let json_data = _jsonParse(utils.ReadTextFile(filePath));
+    if (!Array.isArray(json_data)) json_data = [];
+    const buckets = new Map();
+    for (let i = 0; i < alphabet.length; i++) buckets.set(alphabet[i], []);
+    for (let j = 0; j < json_data.length; j++) {
+        const item = json_data[j];
+        if (!item || typeof item.name !== 'string' || !item.name.length) continue;
+        const ch = upperCase ? item.name.charAt(0).toUpperCase() : item.name.charAt(0).toLowerCase();
+        const arr = buckets.get(ch);
+        if (arr) arr.push(item);
+    }
+    return buckets;
+}
+
 function crb_main_menu() {
     statustext = "CRB Main Menu....  ";
     window.NotifyOthers("tunein", statustext);
+    _crbMaybeRefreshCaches();
     let _menu = window.CreatePopupMenu();
     let _csubmenu = window.CreatePopupMenu();
     let _tsubmenu = window.CreatePopupMenu();
@@ -32,60 +63,48 @@ function crb_main_menu() {
     _csubmenu.AppendTo(_menu, MF_STRING, "Search by Country");
     _tsubmenu.AppendTo(_menu, MF_STRING, "Search by Tag");
 
-    let json_data = _jsonParse(utils.ReadTextFile(crb_countries_file));
-    if (!Array.isArray(json_data)) json_data = [];
-    let items = json_data.length;
-
-    let index = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+    const countryLetters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+    if (!_crbCountriesBuckets) _crbCountriesBuckets = _crbLoadBuckets(crb_countries_file, countryLetters, true);
     let results_countries_idx = [];
     let idz = -1;
 
     _csubmenu.AppendMenuItem(MF_STRING, 999, "Input Country...");
     _csubmenu.AppendMenuSeparator();
 
-    for (let i = 0; i < index.length; i++) {
-        let submenuname = "_subletter" + i;
-        submenuname = window.CreatePopupMenu();
-        submenuname.AppendTo(_csubmenu, MF_STRING, index[i]);
-        let letter = index[i].toString();
+    for (let i = 0; i < countryLetters.length; i++) {
+        const letter = countryLetters[i];
+        const list = _crbCountriesBuckets.get(letter);
+        if (!list || !list.length) continue;
+        const submenuname = window.CreatePopupMenu();
+        submenuname.AppendTo(_csubmenu, MF_STRING, letter);
         submenuname.AppendMenuItem(MF_GRAYED | MF_MENUBARBREAK, i + 10000, letter);
         submenuname.AppendMenuSeparator();
-        let q = -1;
-        let n;
-
-        for (let j = 0; j < json_data.length; j++) {
-            if (json_data[j] && json_data[j].name && json_data[j].name.substr(0).indexOf(letter) == 0) {
-                idz++;
-                submenuname.AppendMenuItem(MF_STRING, idz + 1000, json_data[j].name);
-                results_countries_idx.push(json_data[j].name);
-            }
+        for (let j = 0; j < list.length; j++) {
+            idz++;
+            submenuname.AppendMenuItem(MF_STRING, idz + 1000, list[j].name);
+            results_countries_idx.push(list[j].name);
         }
     }
 
-    json_data = _jsonParse(utils.ReadTextFile(crb_tags_file));
-    if (!Array.isArray(json_data)) json_data = [];
-    items = json_data.length;
-
-    index = '#1234567890abcdefghijklmnopqrstuvwxyz'.split('');
+    const tagLetters = '#1234567890abcdefghijklmnopqrstuvwxyz'.split('');
+    if (!_crbTagsBuckets) _crbTagsBuckets = _crbLoadBuckets(crb_tags_file, tagLetters, false);
     let results_tags_idx = [];
     idz = -1;
 
     _tsubmenu.AppendMenuItem(MF_STRING, 1999, "Input Tag...");
     _tsubmenu.AppendMenuSeparator();
-    for (let i = 0; i < index.length; i++) {
-        let submenuname = "_subletter" + i;
-        submenuname = window.CreatePopupMenu();
-        submenuname.AppendTo(_tsubmenu, MF_STRING, index[i]);
-        let letter = index[i].toString();
+    for (let i = 0; i < tagLetters.length; i++) {
+        const letter = tagLetters[i];
+        const list = _crbTagsBuckets.get(letter);
+        if (!list || !list.length) continue;
+        const submenuname = window.CreatePopupMenu();
+        submenuname.AppendTo(_tsubmenu, MF_STRING, letter);
         submenuname.AppendMenuItem(MF_GRAYED, i + 10000, letter);
         submenuname.AppendMenuSeparator();
-
-        for (let j = 0; j < json_data.length; j++) {
-            if (json_data[j].name.substr(0).indexOf(letter) == 0) {
-                idz++;
-                submenuname.AppendMenuItem(MF_STRING, idz + 2000, json_data[j].name + ' (' + json_data[j].stationcount + ')');
-                results_tags_idx.push(json_data[j].name);
-            }
+        for (let j = 0; j < list.length; j++) {
+            idz++;
+            submenuname.AppendMenuItem(MF_STRING, idz + 2000, list[j].name + ' (' + (list[j].stationcount || 0) + ')');
+            results_tags_idx.push(list[j].name);
         }
     }
     _menu.AppendMenuSeparator();
@@ -97,13 +116,13 @@ function crb_main_menu() {
 
     _menu.AppendMenuSeparator();
 
-    json_data = _jsonParse(utils.ReadTextFile(crb_stats_file));
-    _menu.AppendMenuItem(MF_GRAYED, 0, "Total Stations: " + (json_data && json_data.stations != null ? json_data.stations : 0));
+    if (!_crbStatsCache) _crbStatsCache = _jsonParse(utils.ReadTextFile(crb_stats_file)) || {};
+    _menu.AppendMenuItem(MF_GRAYED, 0, "Total Stations: " + (_crbStatsCache.stations != null ? _crbStatsCache.stations : 0));
     _menu.AppendMenuSeparator();
 
     _menu.AppendMenuItem(MF_STRING, 0, "<< Close Menu >>");
 
-    let idx = _menu.TrackPopupMenu(0, bs);
+    let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
 
     switch (true) {
     case idx == 0:
@@ -177,7 +196,7 @@ function crb_main_menu() {
         }
         break;
     case idx >= 1000 && idx < 1999:
-        crb_selection = crb_servers[crb_server] + 'json/stations/search?country=' + results_countries_idx[idx - 1000] + "&order=name";
+        crb_selection = crb_servers[crb_server] + 'json/stations/search?country=' + encodeURIComponent(results_countries_idx[idx - 1000]) + "&order=name";
         crb_back = crb_selection;
         crb_process_menu(crb_selection, results_countries_idx[idx - 1000]);
         break;
@@ -196,7 +215,7 @@ function crb_main_menu() {
         }
         break;
     case idx >= 2000:
-        crb_selection = crb_servers[crb_server] + 'json/stations/search?tag=' + results_tags_idx[idx - 2000] + "&order=name";
+        crb_selection = crb_servers[crb_server] + 'json/stations/search?tag=' + encodeURIComponent(results_tags_idx[idx - 2000]) + "&order=name";
         crb_back = crb_selection;
         crb_process_menu(crb_selection, results_tags_idx[idx - 2000]);
         break;
@@ -217,14 +236,16 @@ function crb_process_menu(selection, title) {
                 statustext = "Menu of .... " + selection;
                 window.NotifyOthers("tunein", statustext);
                 let json_data = _jsonParse(xmlhttp.responseText);
+                if (!Array.isArray(json_data)) json_data = [];
 
                 let counter = 0;
 
                 crb_stations_results = [];
 
                 for (let i = 0; i < json_data.length; i++) {
+                    if (!json_data[i] || !json_data[i].url_resolved) continue;
                     crb_stations_results.push({
-                        name: json_data[i].name.substring(0, 50),
+                        name: String(json_data[i].name || 'Unknown').substring(0, 50),
                         url: json_data[i].url_resolved,
                         stationuuid: json_data[i].stationuuid,
                         clickcount: json_data[i].clickcount,
@@ -263,7 +284,7 @@ function crb_process_menu(selection, title) {
 
                 window.SetCursor(32649);
 
-                let idx = _menu.TrackPopupMenu(0, bs);
+                let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
 
                 switch (idx) {
 
@@ -310,7 +331,7 @@ function crb_process_menu_next_prev(counter, title) {
         }
     }
 
-    if (crb_stations_results.length > x) {
+    if (crb_stations_results.length > (counter + 1) * 100) {
         _pmenu.AppendMenuSeparator();
         _pmenu.AppendMenuItem(MF_STRING, 10000, 'Next 100 stations');
 
@@ -325,7 +346,7 @@ function crb_process_menu_next_prev(counter, title) {
 
     window.SetCursor(32649);
 
-    let idx = _pmenu.TrackPopupMenu(0, bs);
+    let idx = _pmenu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
 
     switch (idx) {
 
@@ -369,57 +390,60 @@ function crb_count(stationuuid) {
 }
 
 function crb_countries_get() {
-    let xmlhttp = new ActiveXObject("Microsoft.XMLHTTP");
+    let req = new ActiveXObject("Microsoft.XMLHTTP");
     let selection = crb_servers[crb_server] + 'json/countries';
-    xmlhttp.open('GET', selection);
-    xmlhttp.setRequestHeader('User-Agent', "spider_monkey_panel_footuner");
-    xmlhttp.onreadystatechange = () => {
-        if (xmlhttp.readyState == 4) {
-            if (xmlhttp.status == 200) {
-                let json_data = _jsonParse(xmlhttp.responseText);
+    req.open('GET', selection, true);
+    req.setRequestHeader('User-Agent', "spider_monkey_panel_footuner");
+    req.onreadystatechange = () => {
+        if (req.readyState == 4) {
+            if (req.status == 200) {
+                let json_data = _jsonParse(req.responseText);
                 if (Array.isArray(json_data) && json_data.length > 0) {
                     utils.WriteTextFile(crb_countries_file, JSON.stringify(json_data, null, 2));
+                    _crbCountriesBuckets = null;
                 }
             }
         }
-    }
-    xmlhttp.send("");
+    };
+    req.send("");
 }
 
 function crb_tags_get() {
-    let xmlhttp = new ActiveXObject("Microsoft.XMLHTTP");
+    let req = new ActiveXObject("Microsoft.XMLHTTP");
     let selection = crb_servers[crb_server] + 'json/tags';
-    xmlhttp.open('GET', selection);
-    xmlhttp.setRequestHeader('User-Agent', "spider_monkey_panel_footuner");
-    xmlhttp.onreadystatechange = () => {
-        if (xmlhttp.readyState == 4) {
-            if (xmlhttp.status == 200) {
-                let json_data = _jsonParse(xmlhttp.responseText);
+    req.open('GET', selection, true);
+    req.setRequestHeader('User-Agent', "spider_monkey_panel_footuner");
+    req.onreadystatechange = () => {
+        if (req.readyState == 4) {
+            if (req.status == 200) {
+                let json_data = _jsonParse(req.responseText);
                 if (Array.isArray(json_data) && json_data.length > 0) {
                     utils.WriteTextFile(crb_tags_file, JSON.stringify(json_data, null, 2));
+                    _crbTagsBuckets = null;
                 }
             }
         }
-    }
-    xmlhttp.send("");
+    };
+    req.send("");
 }
 
 function crb_stats_get() {
-    let xmlhttp = new ActiveXObject("Microsoft.XMLHTTP");
+    let req = new ActiveXObject("Microsoft.XMLHTTP");
     let selection = crb_servers[crb_server] + 'json/stats';
-    xmlhttp.open('GET', selection);
-    xmlhttp.setRequestHeader('User-Agent', "spider_monkey_panel_footuner");
-    xmlhttp.onreadystatechange = () => {
-        if (xmlhttp.readyState == 4) {
-            if (xmlhttp.status == 200) {
-                let json_data = _jsonParse(xmlhttp.responseText);
+    req.open('GET', selection, true);
+    req.setRequestHeader('User-Agent', "spider_monkey_panel_footuner");
+    req.onreadystatechange = () => {
+        if (req.readyState == 4) {
+            if (req.status == 200) {
+                let json_data = _jsonParse(req.responseText);
                 if (json_data && typeof json_data.stations !== 'undefined') {
                     utils.WriteTextFile(crb_stats_file, JSON.stringify(json_data, null, 2));
+                    _crbStatsCache = json_data;
                 }
             }
         }
-    }
-    xmlhttp.send("");
+    };
+    req.send("");
 }
 
 function crb2mtag(station) {
@@ -577,11 +601,4 @@ function crb2mtag(station) {
     }
 }
 
-if (_isFile(crb_countries_file) == false || _fileExpired(crb_countries_file, ONE_DAY))
-    crb_countries_get();
-
-if (_isFile(crb_tags_file) == false || _fileExpired(crb_tags_file, ONE_DAY))
-    crb_tags_get();
-
-if (_isFile(crb_stats_file) == false || _fileExpired(crb_stats_file, ONE_DAY))
-    crb_stats_get();
+// CRB caches are refreshed lazily on menu open rather than firing ActiveX HTTP at startup.

@@ -5,8 +5,9 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 
 const {
     DT_LEFT, DT_CENTER, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
-    IDC_ARROW, IDC_HAND, THEME, RGB, RGBA, blendCol, withAlpha, makeFont,
+    IDC_ARROW, IDC_HAND, THEME, blendCol, withAlpha, makeFont,
     extractAccentColor, drawRoundedCard, drawBadgePill,
+    createFittedBitmap, drawBitmapFit, evalTF,
     findStation, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
     LYRICS_DIR,
 } = FT_PRO;
@@ -14,7 +15,6 @@ const {
 const userdata_folder = fb.FoobarPath + 'user-data\\';
 const settings_file = userdata_folder + 'settings.ini';
 const cover_cache_dir = userdata_folder + 'lastfm_cover\\';
-const genius_token_file = userdata_folder + 'GeniusClientAccessToken.txt';
 ensureDir(cover_cache_dir);
 ensureDir(LYRICS_DIR);
 
@@ -29,18 +29,46 @@ let curBitrate = '';
 let curCodec = '';
 let coverImg = null;
 let logoImg = null;
+let coverScaled = null;
+let logoScaled = null;
+let logoBadgeScaled = null;
+let scaledArtSz = 0;
 let accentCol = THEME.accent;
 let reqToken = 0;
+let lastTrackKey = '';
+let lastStationUrl = '';
 let lyricsStatus = '';
 let hotStar = 0;
 let hotSwap = false;
+let downStar = 0;
+let downSwap = false;
 let starRects = [];
 let swapRect = { x: 0, y: 0, w: 0, h: 0 };
+let vizRect = { x: 0, y: 0, w: 0, h: 0 };
+let showViz = false;
+let staticCardBmp = null;
+let staticCardDirty = true;
+let staticCardW = 0;
+let staticCardH = 0;
+let staticCardIsLive = false;
 
-// Subtle animated stereo spectrum visualizer bars (visual pulse when playing)
+// Native async request tracking maps (keeps COM STA off the UI thread)
+const pendingHttp = new Map();
+const pendingDownloads = new Map();
+const pendingImageLoads = new Map();
+let activeSyncHttpCb = null;
+let activeSyncImageInfo = null;
+let coverFileSeq = 0;
+let initRetryTimer = null;
+let inStartupInit = true;
+
+// Cached Last.fm API key (read once, avoids INI disk I/O per track)
+let cachedLastFmKey = null;
+
+// Subtle animated stereo visualizer bars (repaints ONLY vizRect, paused when hidden/narrow)
 const BAR_COUNT = 18;
-const barLevels = new Array(BAR_COUNT).fill(0.12);
-const barTargets = new Array(BAR_COUNT).fill(0.12);
+const barLevels = new Array(BAR_COUNT).fill(0.08);
+const barTargets = new Array(BAR_COUNT).fill(0.08);
 let animTimer = null;
 
 const fEyebrow = makeFont(10, true);
@@ -52,10 +80,115 @@ const fStar = makeFont(15, false);
 const fInitial = makeFont(28, true);
 
 function getLastFmKey() {
-    try { return String(utils.ReadINI(settings_file, 'lastfm', 'apikey') || '').trim(); } catch (e) { return ''; }
+    if (cachedLastFmKey !== null) return cachedLastFmKey;
+    try { cachedLastFmKey = String(utils.ReadINI(settings_file, 'lastfm', 'apikey') || '').trim(); } catch (e) { cachedLastFmKey = ''; }
+    return cachedLastFmKey;
+}
+
+function invalidateStaticCard() {
+    staticCardDirty = true;
+}
+
+function pruneMap(m, maxSize) {
+    while (m.size > maxSize) {
+        const firstKey = m.keys().next().value;
+        m.delete(firstKey);
+    }
+}
+
+function invalidateScaledArt() {
+    coverScaled = null;
+    logoScaled = null;
+    logoBadgeScaled = null;
+    scaledArtSz = 0;
+    invalidateStaticCard();
+}
+
+function ensureScaledArt(innerSz) {
+    if (innerSz <= 4) return;
+    if (scaledArtSz !== innerSz) {
+        scaledArtSz = innerSz;
+        coverScaled = coverImg ? createFittedBitmap(coverImg, innerSz, innerSz) : null;
+        logoScaled = logoImg ? createFittedBitmap(logoImg, innerSz, innerSz) : null;
+        logoBadgeScaled = logoImg ? createFittedBitmap(logoImg, 32, 32) : null;
+    } else {
+        if (coverImg && !coverScaled) coverScaled = createFittedBitmap(coverImg, innerSz, innerSz);
+        if (logoImg && !logoScaled) logoScaled = createFittedBitmap(logoImg, innerSz, innerSz);
+        if (logoImg && !logoBadgeScaled) logoBadgeScaled = createFittedBitmap(logoImg, 32, 32);
+    }
+}
+
+function computeVizLayout() {
+    if (ww < 120 || wh < 60) {
+        showViz = false;
+        vizRect = { x: 0, y: 0, w: 0, h: 0 };
+        return;
+    }
+    const pad = 10;
+    const cardX = pad, cardY = pad - 2;
+    const cardW = ww - pad * 2, cardH = wh - pad * 2 + 2;
+    showViz = cardW > 560 && cardH >= 80;
+    if (!showViz) {
+        vizRect = { x: 0, y: 0, w: 0, h: 0 };
+        return;
+    }
+    const vizW = Math.min(200, Math.floor(cardW * 0.24));
+    if (vizW < 110) {
+        showViz = false;
+        vizRect = { x: 0, y: 0, w: 0, h: 0 };
+        return;
+    }
+    const vizX = cardX + cardW - vizW - 16;
+    const vY = cardY + 18;
+    const vH = cardH - 36;
+    vizRect = { x: vizX, y: vY, w: vizW, h: vH };
+}
+
+function nextCoverDest(tag) {
+    coverFileSeq = (coverFileSeq + 1) % 16;
+    return cover_cache_dir + 'hero_cover_' + tag + '_' + coverFileSeq + '.jpg';
+}
+
+function scheduleInitRetry() {
+    if (initRetryTimer) return;
+    initRetryTimer = setTimeout(() => {
+        initRetryTimer = null;
+        inStartupInit = false;
+        refreshNowPlaying(true);
+    }, 80);
 }
 
 function httpGetAsync(url, headers, cb) {
+    try {
+        if (typeof utils.HTTPRequestAsync === 'function') {
+            const hdrStr = headers ? JSON.stringify(headers) : 'FooTunerPro-x64/2.26';
+            let handledSync = false;
+            const prevSync = activeSyncHttpCb;
+            activeSyncHttpCb = (st, body) => {
+                handledSync = true;
+                cb(st, body);
+            };
+            let taskId = -1;
+            try {
+                taskId = utils.HTTPRequestAsync(0, url, hdrStr);
+            } finally {
+                activeSyncHttpCb = prevSync;
+            }
+            if (handledSync) return;
+            if (typeof taskId === 'number' && taskId >= 0) {
+                pruneMap(pendingHttp, 32);
+                pendingHttp.set(taskId, cb);
+                return;
+            }
+        }
+    } catch (e) {
+        if (inStartupInit) {
+            scheduleInitRetry();
+            return;
+        }
+    }
+
+    // Fallback for hosts without utils.HTTPRequestAsync
     try {
         const xhr = new ActiveXObject('Microsoft.XMLHTTP');
         xhr.open('GET', url, true);
@@ -80,8 +213,63 @@ function httpGetAsync(url, headers, cb) {
     }
 }
 
+function applyLoadedCover(bmp, token) {
+    if (token !== reqToken || !bmp || bmp.Width <= 20) return;
+    coverImg = bmp;
+    coverScaled = null;
+    accentCol = extractAccentColor(bmp);
+    invalidateStaticCard();
+    window.Repaint();
+}
+
+function loadCoverFromDiskAsync(destPath, token) {
+    try {
+        if (typeof gdi.LoadImageAsync === 'function') {
+            let handledSync = false;
+            const info = { token: token, kind: 'cover' };
+            const prevSync = activeSyncImageInfo;
+            activeSyncImageInfo = (img) => {
+                handledSync = true;
+                applyLoadedCover(img, info.token);
+            };
+            let cookie = -1;
+            try {
+                cookie = gdi.LoadImageAsync(window.ID, destPath);
+            } finally {
+                activeSyncImageInfo = prevSync;
+            }
+            if (handledSync) return;
+            if (typeof cookie === 'number' && cookie >= 0) {
+                pruneMap(pendingImageLoads, 32);
+                pendingImageLoads.set(cookie, info);
+                return;
+            }
+        }
+    } catch (e) {}
+    try {
+        const bmp = gdi.Image(destPath);
+        applyLoadedCover(bmp, token);
+    } catch (e) {}
+}
+
 function downloadImageAsync(url, destPath, token) {
     if (!url || !/^https?:\/\//i.test(url)) return;
+    try {
+        if (typeof utils.DownloadFileAsync === 'function') {
+            pruneMap(pendingDownloads, 32);
+            pendingDownloads.set(destPath.toLowerCase(), { token: token, destPath: destPath });
+            utils.DownloadFileAsync(url, destPath);
+            return;
+        }
+    } catch (e) {
+        pendingDownloads.delete(destPath.toLowerCase());
+        if (inStartupInit) {
+            scheduleInitRetry();
+            return;
+        }
+    }
+
+    // Fallback when DownloadFileAsync is unavailable
     try {
         const xhr = new ActiveXObject('Microsoft.XMLHTTP');
         xhr.open('GET', url, true);
@@ -99,12 +287,7 @@ function downloadImageAsync(url, destPath, token) {
                         stm.Position = 0;
                         stm.SaveToFile(destPath, 2);
                         stm.Close();
-                        const bmp = gdi.Image(destPath);
-                        if (bmp && bmp.Width > 20) {
-                            coverImg = bmp;
-                            accentCol = extractAccentColor(bmp);
-                            window.Repaint();
-                        }
+                        loadCoverFromDiskAsync(destPath, token);
                     } catch (e) {}
                 }
             }
@@ -123,8 +306,7 @@ function fetchItunesArtwork(artist, title, token) {
             const j = JSON.parse(body);
             if (j && j.results && j.results[0] && j.results[0].artworkUrl100) {
                 const hiRes = String(j.results[0].artworkUrl100).replace('100x100bb', '600x600bb');
-                const dest = cover_cache_dir + 'hero_cover_' + (token % 4) + '.jpg';
-                downloadImageAsync(hiRes, dest, token);
+                downloadImageAsync(hiRes, nextCoverDest('itunes'), token);
             }
         } catch (e) {}
     });
@@ -152,7 +334,6 @@ function fetchLastFmMeta(artist, title, token) {
                 const data = JSON.parse(body);
                 const tr = data && data.track;
                 if (tr) {
-                    // Extract genre tags (handles array or single-object Last.fm response)
                     const rawTag = tr.toptags && tr.toptags.tag;
                     const arr = Array.isArray(rawTag) ? rawTag : (rawTag ? [rawTag] : []);
                     const tags = [];
@@ -161,15 +342,15 @@ function fetchLastFmMeta(artist, title, token) {
                     }
                     if (tags.length) {
                         curTags = tags;
+                        invalidateStaticCard();
                         window.Repaint();
                     }
-                    // Extract album artwork if non-blank
                     const imgs = tr.album && Array.isArray(tr.album.image) ? tr.album.image : [];
                     for (let k = imgs.length - 1; k >= 0; k--) {
                         const u = imgs[k] && imgs[k]['#text'];
                         if (u && /^https?:\/\//i.test(u) && !u.includes('2a96cbd8b46e442fc41c2b86b821562f')) {
                             foundArt = true;
-                            downloadImageAsync(u, cover_cache_dir + 'hero_cover_' + (token % 4) + '.jpg', token);
+                            downloadImageAsync(u, nextCoverDest('lfm'), token);
                             break;
                         }
                     }
@@ -199,14 +380,19 @@ function cacheCleanRadioLyrics(artist, title, token) {
     const txtPath = LYRICS_DIR + stem + '.txt';
     const lrcPath = LYRICS_DIR + stem + '.lrc';
 
-    // Remove any stale timed .lrc for radio streams so it never displays out of sync!
+    // Remove any stale timed .lrc for radio streams so it never displays out of sync
     try {
-        const fso = new ActiveXObject('Scripting.FileSystemObject');
-        if (fso.FileExists(lrcPath)) fso.DeleteFile(lrcPath);
+        if (typeof utils.RemovePath === 'function' && utils.FileTest(lrcPath, 'e')) {
+            utils.RemovePath(lrcPath);
+        } else {
+            const fso = new ActiveXObject('Scripting.FileSystemObject');
+            if (fso.FileExists(lrcPath)) fso.DeleteFile(lrcPath);
+        }
     } catch (e) {}
 
     if (utils.FileTest(txtPath, 'e')) {
         lyricsStatus = 'Lyrics Cached';
+        invalidateStaticCard();
         window.Repaint();
         return;
     }
@@ -229,23 +415,45 @@ function cacheCleanRadioLyrics(artist, title, token) {
             if (text) {
                 utils.WriteTextFile(txtPath, text, true);
                 lyricsStatus = 'Lyrics Ready';
+                invalidateStaticCard();
                 window.Repaint();
             }
         } catch (e) {}
     });
 }
 
-function refreshNowPlaying() {
+function refreshNowPlaying(force) {
     const np = fb.GetNowPlaying();
+    const rawPath = np ? (String(np.Path || '') || evalTF('[%path%]', np)) : '';
+    const rawArtist = np ? evalTF('[%artist%]') : '';
+    const rawTitle = np ? evalTF('[%title%]') : '';
+    const trackKey = [rawPath.toLowerCase(), rawArtist, rawTitle, String(curReverse)].join('|');
+
+    // Prevent cover flicker & redundant network fetches on duplicate ICY metadata updates
+    if (!force && trackKey === lastTrackKey) {
+        return;
+    }
+    lastTrackKey = trackKey;
+
     const token = ++reqToken;
     curStation = findStation(np);
+    const stationUrl = curStation ? String(curStation.url || '').toLowerCase() : '';
+    const sameStation = !force && stationUrl && stationUrl === lastStationUrl;
+    lastStationUrl = stationUrl;
+
     coverImg = null;
-    logoImg = null;
+    coverScaled = null;
     lyricsStatus = '';
 
-    if (curStation && curStation.logo && utils.FileTest(curStation.logo, 'e')) {
-        try { logoImg = gdi.Image(curStation.logo); } catch (e) { logoImg = null; }
+    if (!sameStation) {
+        logoImg = null;
+        logoScaled = null;
+        logoBadgeScaled = null;
+        if (curStation && curStation.logo && utils.FileTest(curStation.logo, 'e')) {
+            try { logoImg = gdi.Image(curStation.logo); } catch (e) { logoImg = null; }
+        }
     }
+
     if (logoImg) {
         accentCol = extractAccentColor(logoImg);
     } else {
@@ -259,103 +467,127 @@ function refreshNowPlaying() {
         curRating = 0;
         curBitrate = '';
         curCodec = '';
+        invalidateStaticCard();
         window.Repaint();
         return;
     }
 
-    const rawArtist = fb.TitleFormat('[%artist%]').Eval() || '';
-    const rawTitle = fb.TitleFormat('[%title%]').Eval() || '';
     const rev = curReverse || (curStation ? curStation.reverse : 0);
+    const hasRealTrack = !!(rawArtist.trim() && rawTitle.trim());
     curArtist = rev ? rawTitle : rawArtist;
     curTitle = rev ? rawArtist : rawTitle;
     if (!curTitle && curStation) curTitle = curStation.name;
     if (!curArtist && curStation) curArtist = curStation.genre || 'Internet Radio';
 
-    curCodec = (fb.TitleFormat('[%codec%]').Eval() || (curStation ? curStation.format : '') || '').toUpperCase();
-    curBitrate = fb.TitleFormat('[%bitrate%]').Eval() || (curStation ? curStation.bitrate : '') || '';
-    const rVal = parseInt(fb.TitleFormat('[%rating%]').EvalWithMetadb(np) || '0', 10);
+    curCodec = (evalTF('[%codec%]') || (curStation ? curStation.format : '') || '').toUpperCase();
+    curBitrate = evalTF('[%bitrate%]') || (curStation ? curStation.bitrate : '') || '';
+    const rVal = parseInt(evalTF('[%rating%]', np) || '0', 10);
     curRating = isNaN(rVal) ? 0 : Math.max(0, Math.min(5, rVal));
 
-    // Seed genre tags from station catalog until Last.fm updates them
     if (curStation && curStation.genre) {
         curTags = curStation.genre.split(/[\/,;]+/).map(s => s.trim()).filter(Boolean).slice(0, 3);
     } else {
         curTags = [];
     }
 
-    // Check embedded/stream cover_url first
-    const streamCover = fb.TitleFormat('[$info(cover_url)]').Eval() || '';
+    const streamCover = evalTF('[$info(cover_url)]');
     if (streamCover && /^https?:\/\//i.test(streamCover)) {
-        downloadImageAsync(streamCover, cover_cache_dir + 'hero_cover_' + (token % 4) + '.jpg', token);
+        downloadImageAsync(streamCover, nextCoverDest('stream'), token);
     }
-    if (curArtist && curTitle && curTitle !== (curStation && curStation.name)) {
+    if (hasRealTrack && curArtist && curTitle && curTitle !== (curStation && curStation.name)) {
         fetchLastFmMeta(curArtist, curTitle, token);
-        const p = fb.TitleFormat('[%path%]').EvalWithMetadb(np) || '';
-        if (/^https?:\/\//i.test(p)) {
+        if (/^https?:\/\//i.test(rawPath)) {
             cacheCleanRadioLyrics(curArtist, curTitle, token);
         }
     }
+    invalidateStaticCard();
     window.Repaint();
+}
+
+function stopAnim() {
+    if (animTimer) {
+        clearInterval(animTimer);
+        animTimer = null;
+    }
+}
+
+function repaintVizOnly() {
+    if (!showViz || vizRect.w <= 0 || vizRect.h <= 0) return;
+    if (typeof window.RepaintRect === 'function') {
+        window.RepaintRect(vizRect.x, vizRect.y, vizRect.w, vizRect.h);
+    } else {
+        window.Repaint();
+    }
 }
 
 function startAnim() {
     if (animTimer) return;
     animTimer = setInterval(() => {
+        // Zero CPU when minimized to tray, hidden, or narrow layout without visualizer
+        if (window.IsVisible === false) return;
+        if (!showViz || vizRect.w < 40 || vizRect.h < 20) return;
+
         if (!fb.IsPlaying || fb.IsPaused) {
             let any = false;
             for (let i = 0; i < BAR_COUNT; i++) {
-                barLevels[i] *= 0.78;
+                barLevels[i] *= 0.72;
                 if (barLevels[i] > 0.04) any = true;
                 else barLevels[i] = 0.04;
             }
-            if (!any) {
-                clearInterval(animTimer);
-                animTimer = null;
-            }
-            window.Repaint();
+            if (!any) stopAnim();
+            repaintVizOnly();
             return;
         }
         const t = Date.now() * 0.004;
         for (let i = 0; i < BAR_COUNT; i++) {
             const wave = 0.35 + 0.32 * Math.sin(t + i * 0.55) + 0.25 * Math.cos(t * 1.7 + i * 1.15);
-            barTargets[i] = Math.max(0.10, Math.min(0.95, wave * (0.65 + 0.35 * Math.random())));
-            barLevels[i] += (barTargets[i] - barLevels[i]) * 0.32;
+            barTargets[i] = Math.max(0.10, Math.min(0.95, wave * (0.68 + 0.32 * Math.random())));
+            barLevels[i] += (barTargets[i] - barLevels[i]) * 0.35;
         }
-        window.Repaint();
-    }, 85);
+        repaintVizOnly();
+    }, 150);
 }
 
 function on_size(w, h) {
     ww = w || window.Width;
     wh = h || window.Height;
+    computeVizLayout();
+    invalidateStaticCard();
+    if (!showViz) {
+        stopAnim();
+    } else if (fb.IsPlaying && !fb.IsPaused) {
+        startAnim();
+    }
 }
 
-function on_paint(gr) {
+function drawStaticHero(gr) {
     gr.FillSolidRect(0, 0, ww, wh, THEME.canvas);
     if (ww < 120 || wh < 60) return;
 
     const pad = 10;
     const cardX = pad, cardY = pad - 2;
     const cardW = ww - pad * 2, cardH = wh - pad * 2 + 2;
+    if (cardW <= 4 || cardH <= 4) return;
 
-    // 1. Dynamic dominant-color ambient hero card
-    const tintLeft = blendCol(THEME.surface1, accentCol, fb.IsPlaying ? 0.16 : 0.04);
-    gr.SetSmoothingMode(4);
-    gr.FillRoundRect(cardX, cardY, cardW, cardH, 12, 12, THEME.surface1);
-    gr.FillGradRect(cardX + 1, cardY + 1, Math.min(cardW - 2, 420), cardH - 2, 0, withAlpha(tintLeft, 210), withAlpha(THEME.surface1, 0));
-    gr.DrawRoundRect(cardX, cardY, cardW - 1, cardH - 1, 12, 12, 1, THEME.border);
+    // 1. Clean rounded OLED hero card with subtle ambient left accent bar (no square corner bleed or angle=0 gradient bug)
+    const cardSurface = blendCol(THEME.surface1, accentCol, fb.IsPlaying ? 0.04 : 0.01);
+    drawRoundedCard(gr, cardX, cardY, cardW, cardH, 12, cardSurface, THEME.border, 1);
+    if (cardH > 28) {
+        drawRoundedCard(gr, cardX + 2, cardY + 12, 3, cardH - 24, 1, fb.IsPlaying ? accentCol : THEME.border, null, 0);
+    }
 
-    // 2. Cover artwork box on left
-    const artSize = Math.max(64, Math.min(cardH - 24, 148));
+    // 2. Cover artwork box on left (aspect-ratio safe + pre-scaled 1:1 blit)
+    const artSize = Math.max(40, Math.min(cardH - 20, 148));
     const artX = cardX + 14;
     const artY = cardY + Math.floor((cardH - artSize) / 2);
-    const activeArt = coverImg || logoImg;
+    const activeRaw = coverImg || logoImg;
+    const innerArt = Math.max(8, artSize - 6);
+    ensureScaledArt(innerArt);
+    const activeEntry = coverScaled || logoScaled || activeRaw;
 
-    drawRoundedCard(gr, artX, artY, artSize, artSize, 10, THEME.surface2, THEME.border, 1);
-    if (activeArt) {
-        gr.SetInterpolationMode(7);
-        gr.DrawImage(activeArt, artX + 2, artY + 2, artSize - 4, artSize - 4, 0, 0, activeArt.Width, activeArt.Height, 0, 255);
-        gr.DrawRoundRect(artX, artY, artSize - 1, artSize - 1, 10, 10, 1, withAlpha(accentCol, 120));
+    drawRoundedCard(gr, artX, artY, artSize, artSize, 10, THEME.surface2, activeRaw ? withAlpha(accentCol, 120) : THEME.border, 1);
+    if (activeEntry) {
+        drawBitmapFit(gr, activeEntry, artX + 3, artY + 3, innerArt, innerArt);
     } else {
         const initTxt = initialsFromName(curStation ? curStation.name : 'FM');
         gr.GdiDrawText(initTxt, fInitial, accentCol, artX, artY, artSize, artSize, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -367,18 +599,14 @@ function on_paint(gr) {
         const bx = artX + artSize - bSz - 6;
         const by = artY + artSize - bSz - 6;
         drawRoundedCard(gr, bx - 2, by - 2, bSz + 4, bSz + 4, 8, THEME.canvas, THEME.border, 1);
-        gr.DrawImage(logoImg, bx, by, bSz, bSz, 0, 0, logoImg.Width, logoImg.Height);
+        drawBitmapFit(gr, logoBadgeScaled || logoImg, bx + 1, by + 1, bSz - 2, bSz - 2);
     }
 
-    // 3. Right-hand animated audio level meter (only when wide enough)
-    const showViz = cardW > 560;
-    const vizW = showViz ? Math.min(200, Math.floor(cardW * 0.24)) : 0;
-    const vizX = cardX + cardW - vizW - 16;
-
-    // 4. Center metadata block
+    // 3. Center metadata block
     const infoX = artX + artSize + 18;
-    const infoW = Math.max(80, (showViz ? vizX - 16 : cardX + cardW - 16) - infoX);
-    let cy = cardY + 14;
+    const rightBound = showViz ? (vizRect.x - 16) : (cardX + cardW - 16);
+    const infoW = Math.max(60, rightBound - infoX);
+    let cy = cardY + 12;
 
     // Eyebrow row: LIVE badge + Station Name + Codec/Bitrate pill
     let ex = infoX;
@@ -391,130 +619,247 @@ function on_paint(gr) {
 
     const stName = curStation ? curStation.name : (fb.IsPlaying ? 'Internet Stream' : 'Select a station to listen');
     const metaRight = (curCodec || curBitrate) ? ((curCodec ? curCodec + ' ' : '') + (curBitrate ? curBitrate + ' kbps' : '')).trim() : '';
-    const stMaxW = Math.max(40, infoW - (ex - infoX) - (metaRight ? 96 : 0));
+    const mw = (metaRight && infoW > 240) ? Math.max(24, Math.ceil(gr.CalcTextWidth(metaRight, fMeta)) + 14) : 0;
+    const stMaxW = Math.max(24, infoW - (ex - infoX) - (mw ? mw + 8 : 0));
     gr.GdiDrawText(stName, fMeta, THEME.textSecondary, ex, cy, stMaxW, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-    if (metaRight && infoW > 240) {
-        const mw = gr.CalcTextWidth(metaRight, fMeta) + 14;
+    if (mw > 0) {
         drawBadgePill(gr, metaRight, fMeta, infoX + infoW - mw, cy, 20, THEME.surface2, THEME.info, THEME.border);
     }
-    cy += 26;
+    cy += 24;
+
+    // Bottom interactive row reserved height so content above never collides with it
+    const rowY = Math.max(cy + 22, cardY + cardH - 28);
 
     // Track Title
     const titleStr = curTitle || (fb.IsPlaying ? stName : 'FooTuner Pro x64');
-    gr.GdiDrawText(titleStr, fTitle, THEME.textPrimary, infoX, cy, infoW, 28, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-    cy += 28;
+    gr.GdiDrawText(titleStr, fTitle, THEME.textPrimary, infoX, cy, infoW, 26, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    cy += 26;
 
     // Artist Subtitle
-    const artistStr = curArtist || (fb.IsPlaying ? '' : '64-bit Modern Internet Radio Console');
-    gr.GdiDrawText(artistStr, fArtist, THEME.textSecondary, infoX, cy, infoW, 22, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-    cy += 28;
+    if (cy + 20 <= rowY - 2) {
+        const artistStr = curArtist || (fb.IsPlaying ? '' : '64-bit Modern Internet Radio Console');
+        gr.GdiDrawText(artistStr, fArtist, THEME.textSecondary, infoX, cy, infoW, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        cy += 24;
+    }
 
-    // Genre Tag Chips row
-    if (cy + 22 < cardY + cardH - 26 && curTags.length) {
+    // Genre Tag Chips row (only if room above bottom row)
+    if (cy + 20 <= rowY - 4 && curTags.length) {
         let tx = infoX;
         for (let i = 0; i < curTags.length; i++) {
             const tagTxt = curTags[i];
-            const tw = Math.min(120, gr.CalcTextWidth(tagTxt, fTag) + 16);
+            const tw = Math.min(120, Math.ceil(gr.CalcTextWidth(tagTxt, fTag)) + 16);
             if (tx + tw > infoX + infoW) break;
             drawRoundedCard(gr, tx, cy, tw, 20, 10, THEME.surface2, THEME.borderSoft, 1);
             gr.GdiDrawText(tagTxt, fTag, THEME.textSecondary, tx + 6, cy, tw - 12, 20, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             tx += tw + 6;
         }
-        cy += 26;
     }
 
-    // Bottom interactive row: 5-star Rating + Swap A<->T pill + Lyrics status
-    const rowY = Math.min(cy + 2, cardY + cardH - 30);
+    // Bottom interactive row: 5-star Rating + Swap A/T pill + Lyrics status
     starRects = [];
-    let sx = infoX;
-    for (let s = 1; s <= 5; s++) {
-        const r = { idx: s, x: sx, y: rowY, w: 20, h: 22 };
-        starRects.push(r);
-        const filled = (hotStar > 0 ? s <= hotStar : s <= curRating);
-        gr.GdiDrawText(filled ? '\u2605' : '\u2606', fStar, filled ? THEME.amber : THEME.textMuted, r.x, r.y, r.w, r.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        sx += 20;
-    }
-
-    sx += 12;
-    const swapLabel = curReverse ? 'A\u21C4T Swapped' : 'Swap A/T';
-    const swW = gr.CalcTextWidth(swapLabel, fTag) + 16;
-    swapRect = { x: sx, y: rowY + 1, w: swW, h: 20 };
-    if (sx + swW < infoX + infoW) {
-        drawRoundedCard(gr, swapRect.x, swapRect.y, swapRect.w, swapRect.h, 6,
-            curReverse ? withAlpha(THEME.info, 40) : (hotSwap ? THEME.surface3 : THEME.surface2),
-            curReverse || hotSwap ? THEME.info : THEME.border, 1);
-        gr.GdiDrawText(swapLabel, fTag, curReverse || hotSwap ? THEME.textPrimary : THEME.textSecondary, swapRect.x, swapRect.y, swapRect.w, swapRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        sx += swW + 10;
-    }
-
-    if (lyricsStatus && sx + 80 < infoX + infoW) {
-        gr.GdiDrawText('\u266B ' + lyricsStatus, fTag, THEME.accent, sx, rowY + 1, infoX + infoW - sx, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-    }
-
-    // 5. Right Stereo Spectrum Meter Card
-    if (showViz && vizW >= 110) {
-        const vY = cardY + 18;
-        const vH = cardH - 36;
-        drawRoundedCard(gr, vizX, vY, vizW, vH, 10, THEME.canvas, THEME.borderSoft, 1);
-        gr.GdiDrawText(isLive ? 'STEREO SIGNAL' : 'AUDIO MONITOR', fEyebrow, THEME.textMuted, vizX + 10, vY + 6, vizW - 20, 16, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-
-        const innerX = vizX + 12;
-        const innerW = vizW - 24;
-        const innerBottom = vY + vH - 12;
-        const maxBarH = Math.max(20, vH - 38);
-        const gap = 3;
-        const barW = Math.max(3, Math.floor((innerW - gap * (BAR_COUNT - 1)) / BAR_COUNT));
-        for (let b = 0; b < BAR_COUNT; b++) {
-            const bh = Math.max(4, Math.round(maxBarH * barLevels[b]));
-            const bx = innerX + b * (barW + gap);
-            const by = innerBottom - bh;
-            const col = barLevels[b] > 0.78 ? THEME.amber : (barLevels[b] > 0.45 ? accentCol : blendCol(THEME.surface3, accentCol, 0.55));
-            const br = Math.max(0, Math.min(2, Math.floor((Math.min(barW, bh) - 2) / 2)));
-            if (br >= 1) gr.FillRoundRect(bx, by, barW, bh, br, br, col);
-            else gr.FillSolidRect(bx, by, barW, bh, col);
+    if (rowY + 20 <= cardY + cardH - 2) {
+        let sx = infoX;
+        for (let s = 1; s <= 5; s++) {
+            const r = { idx: s, x: sx, y: rowY, w: 20, h: 22 };
+            starRects.push(r);
+            const filled = (hotStar > 0 ? s <= hotStar : s <= curRating);
+            gr.GdiDrawText(filled ? '\u2605' : '\u2606', fStar, filled ? THEME.amber : THEME.textMuted, r.x, r.y, r.w, r.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            sx += 20;
         }
+
+        sx += 10;
+        const swapLabel = curReverse ? 'A/T Swapped' : 'Swap A/T';
+        const swW = Math.ceil(gr.CalcTextWidth(swapLabel, fTag)) + 16;
+        swapRect = { x: sx, y: rowY + 1, w: swW, h: 20 };
+        if (sx + swW < infoX + infoW) {
+            drawRoundedCard(gr, swapRect.x, swapRect.y, swapRect.w, swapRect.h, 6,
+                curReverse ? withAlpha(THEME.info, 40) : (hotSwap ? THEME.surface3 : THEME.surface2),
+                curReverse || hotSwap ? THEME.info : THEME.border, 1);
+            gr.GdiDrawText(swapLabel, fTag, curReverse || hotSwap ? THEME.textPrimary : THEME.textSecondary, swapRect.x, swapRect.y, swapRect.w, swapRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            sx += swW + 10;
+        } else {
+            swapRect = { x: 0, y: 0, w: 0, h: 0 };
+        }
+
+        if (lyricsStatus && sx + 70 < infoX + infoW) {
+            gr.GdiDrawText('\u266B ' + lyricsStatus, fTag, THEME.accent, sx, rowY + 1, infoX + infoW - sx, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        }
+    } else {
+        swapRect = { x: 0, y: 0, w: 0, h: 0 };
+    }
+
+    // 4. Right Stereo Spectrum Meter Card static frame (bars are drawn dynamically in on_paint)
+    if (showViz && vizRect.w >= 110 && vizRect.h >= 40) {
+        const vx = vizRect.x, vy = vizRect.y, vw = vizRect.w, vh = vizRect.h;
+        drawRoundedCard(gr, vx, vy, vw, vh, 10, THEME.canvas, THEME.borderSoft, 1);
+        gr.GdiDrawText(isLive ? 'STEREO SIGNAL' : 'AUDIO MONITOR', fEyebrow, THEME.textMuted, vx + 10, vy + 6, vw - 20, 16, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
 }
 
-function on_mouse_move(x, y) {
-    let nextStar = 0;
+function drawVizBars(gr) {
+    if (!showViz || vizRect.w < 110 || vizRect.h < 40) return;
+    const vx = vizRect.x, vy = vizRect.y, vw = vizRect.w, vh = vizRect.h;
+    const innerX = vx + 12;
+    const innerW = vw - 24;
+    const innerBottom = vy + vh - 12;
+    const maxBarH = Math.max(16, vh - 38);
+    const gap = 3;
+    const barW = Math.max(3, Math.floor((innerW - gap * (BAR_COUNT - 1)) / BAR_COUNT));
+    // Fast non-AA solid LED bars (zero GDI+ path allocations per animation tick)
+    gr.SetSmoothingMode(0);
+    for (let b = 0; b < BAR_COUNT; b++) {
+        const bh = Math.max(4, Math.round(maxBarH * barLevels[b]));
+        const bx = innerX + b * (barW + gap);
+        const by = innerBottom - bh;
+        const col = barLevels[b] > 0.78 ? THEME.amber : (barLevels[b] > 0.45 ? accentCol : blendCol(THEME.surface3, accentCol, 0.55));
+        gr.FillSolidRect(bx, by, barW, bh, col);
+    }
+}
+
+function on_paint(gr) {
+    if (ww < 120 || wh < 60) {
+        gr.FillSolidRect(0, 0, ww, wh, THEME.canvas);
+        return;
+    }
+    const isLiveNow = !!(fb.IsPlaying && !fb.IsPaused);
+    if (staticCardIsLive !== isLiveNow) {
+        staticCardIsLive = isLiveNow;
+        staticCardDirty = true;
+    }
+
+    if (typeof gdi.CreateImage === 'function') {
+        if (!staticCardBmp || staticCardDirty || staticCardW !== ww || staticCardH !== wh) {
+            try {
+                const bmp = gdi.CreateImage(ww, wh);
+                if (bmp && typeof bmp.GetGraphics === 'function') {
+                    const sg = bmp.GetGraphics();
+                    try {
+                        drawStaticHero(sg);
+                    } finally {
+                        bmp.ReleaseGraphics(sg);
+                    }
+                    staticCardBmp = bmp;
+                    staticCardW = ww;
+                    staticCardH = wh;
+                    staticCardDirty = false;
+                } else {
+                    staticCardBmp = null;
+                }
+            } catch (e) {
+                staticCardBmp = null;
+            }
+        }
+    }
+
+    if (staticCardBmp) {
+        gr.SetInterpolationMode(0);
+        gr.DrawImage(staticCardBmp, 0, 0, ww, wh, 0, 0, ww, wh);
+    } else {
+        drawStaticHero(gr);
+    }
+    drawVizBars(gr);
+}
+
+function on_http_request_done(taskId, success, responseText, status) {
+    const st = success ? (status || 200) : (status || 0);
+    const body = String(responseText || '');
+    if (activeSyncHttpCb) {
+        const fn = activeSyncHttpCb;
+        activeSyncHttpCb = null;
+        try { fn(st, body); } catch (e) {}
+        return;
+    }
+    const cb = pendingHttp.get(taskId);
+    if (!cb) return;
+    pendingHttp.delete(taskId);
+    try { cb(st, body); } catch (e) {}
+}
+
+function on_download_file_done(filePath, success) {
+    const key = String(filePath || '').toLowerCase();
+    const info = pendingDownloads.get(key);
+    if (!info) return;
+    pendingDownloads.delete(key);
+    if (!success || info.token !== reqToken) return;
+    loadCoverFromDiskAsync(info.destPath, info.token);
+}
+
+function on_load_image_done(cookie, image) {
+    if (activeSyncImageInfo) {
+        const fn = activeSyncImageInfo;
+        activeSyncImageInfo = null;
+        try { fn(image); } catch (e) {}
+        return;
+    }
+    const info = pendingImageLoads.get(cookie);
+    if (!info) return;
+    pendingImageLoads.delete(cookie);
+    if (info.kind === 'cover') applyLoadedCover(image, info.token);
+}
+
+function starAt(x, y) {
     for (let i = 0; i < starRects.length; i++) {
         const r = starRects[i];
-        if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) { nextStar = r.idx; break; }
+        if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r.idx;
     }
-    const nextSwap = (x >= swapRect.x && x <= swapRect.x + swapRect.w && y >= swapRect.y && y <= swapRect.y + swapRect.h);
+    return 0;
+}
+
+function inSwap(x, y) {
+    return swapRect.w > 0 && x >= swapRect.x && x <= swapRect.x + swapRect.w && y >= swapRect.y && y <= swapRect.y + swapRect.h;
+}
+
+function on_mouse_move(x, y) {
+    const nextStar = starAt(x, y);
+    const nextSwap = inSwap(x, y);
     if (nextStar !== hotStar || nextSwap !== hotSwap) {
         hotStar = nextStar;
         hotSwap = nextSwap;
         window.SetCursor((hotStar || hotSwap) ? IDC_HAND : IDC_ARROW);
+        invalidateStaticCard();
         window.Repaint();
     }
 }
 
 function on_mouse_leave() {
+    downStar = 0;
+    downSwap = false;
     if (hotStar || hotSwap) {
         hotStar = 0;
         hotSwap = false;
+        window.SetCursor(IDC_ARROW);
+        invalidateStaticCard();
         window.Repaint();
     }
 }
 
+function on_mouse_lbtn_down(x, y) {
+    downStar = starAt(x, y);
+    downSwap = inSwap(x, y);
+}
+
 function on_mouse_lbtn_up(x, y) {
-    if (hotStar > 0) {
+    const wasStar = downStar;
+    const wasSwap = downSwap;
+    downStar = 0;
+    downSwap = false;
+    const curStar = starAt(x, y);
+    if (curStar > 0 && curStar === wasStar) {
         const np = fb.GetNowPlaying();
         if (np) {
-            const nextVal = (hotStar === curRating) ? 0 : hotStar;
+            const nextVal = (curStar === curRating) ? 0 : curStar;
             curRating = nextVal;
             try {
                 fb.RunContextCommandWithMetadb('Playback Statistics/Rating/' + (nextVal ? String(nextVal) : '<not set>'), np);
             } catch (e) {}
+            invalidateStaticCard();
             window.Repaint();
         }
         return;
     }
-    if (hotSwap) {
+    if (wasSwap && inSwap(x, y)) {
         curReverse = curReverse ? 0 : 1;
-        refreshNowPlaying();
+        refreshNowPlaying(true);
     }
 }
 
@@ -525,33 +870,54 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 3, 'Configure Hero Panel...');
     const idx = m.TrackPopupMenu(x, y);
-    if (idx === 1) refreshNowPlaying();
-    else if (idx === 2) { curReverse = curReverse ? 0 : 1; refreshNowPlaying(); }
+    if (idx === 1) refreshNowPlaying(true);
+    else if (idx === 2) { curReverse = curReverse ? 0 : 1; refreshNowPlaying(true); }
     else if (idx === 3) window.ShowConfigure();
     return true;
 }
 
 function on_playback_new_track() {
     curReverse = 0;
-    refreshNowPlaying();
+    refreshNowPlaying(false);
     startAnim();
 }
 
 function on_playback_dynamic_info_track() {
-    refreshNowPlaying();
+    refreshNowPlaying(false);
 }
 
 function on_playback_dynamic_info() {
     const np = fb.GetNowPlaying();
-    if (np) {
-        curCodec = (fb.TitleFormat('[%codec%]').Eval() || curCodec).toUpperCase();
-        curBitrate = fb.TitleFormat('[%bitrate%]').Eval() || curBitrate;
+    if (!np) return;
+    const nextCodec = (evalTF('[%codec%]') || curCodec).toUpperCase();
+    const nextBitrate = evalTF('[%bitrate%]') || curBitrate;
+    if (nextCodec !== curCodec || nextBitrate !== curBitrate) {
+        curCodec = nextCodec;
+        curBitrate = nextBitrate;
+        invalidateStaticCard();
         window.Repaint();
     }
 }
 
-function on_playback_pause() { window.Repaint(); }
-function on_playback_stop() { refreshNowPlaying(); }
+function on_playback_pause(state) {
+    if (!state && fb.IsPlaying && showViz) startAnim();
+    invalidateStaticCard();
+    window.Repaint();
+}
+function on_playback_stop(reason) {
+    if (reason === 2) return; // starting another track -> avoid STANDBY flash
+    refreshNowPlaying(false);
+}
+function on_script_unload() {
+    stopAnim();
+    if (initRetryTimer) { clearTimeout(initRetryTimer); initRetryTimer = null; }
+    staticCardBmp = null;
+    staticCardDirty = true;
+    pendingHttp.clear();
+    pendingDownloads.clear();
+    pendingImageLoads.clear();
+}
 
-refreshNowPlaying();
+refreshNowPlaying(true);
+inStartupInit = false;
 if (fb.IsPlaying && !fb.IsPaused) startAnim();
