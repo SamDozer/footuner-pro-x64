@@ -1,6 +1,7 @@
 # FooTuner Pro x64 — High-Visibility Dark Internet Radio Console for foobar2000 v2 (64-bit)
 
 [![Latest Release](https://img.shields.io/github/v/release/SamDozer/footuner-pro-x64?color=22c55e&label=Download%20Release)](https://github.com/SamDozer/footuner-pro-x64/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/SamDozer/footuner-pro-x64/total?color=38bdf8&label=Downloads)](https://github.com/SamDozer/footuner-pro-x64/releases)
 [![CI](https://github.com/SamDozer/footuner-pro-x64/actions/workflows/ci.yml/badge.svg)](https://github.com/SamDozer/footuner-pro-x64/actions/workflows/ci.yml)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows)](https://www.foobar2000.org/download)
 [![foobar2000 v2.26+ x64](https://img.shields.io/badge/foobar2000-v2.26%2B%20x64-22c55e)](https://www.foobar2000.org/)
@@ -8,7 +9,7 @@
 [![Tests: 44 Passing](https://img.shields.io/badge/Tests-44%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
 
-> **Quick Download:** Grab **[FooTuner-Pro-x64-v2.0.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** from Releases, extract into your portable `foobar2000 x64` folder, and run `.\install.ps1`. See [CHANGELOG.md](CHANGELOG.md) for release notes and [CONTRIBUTING.md](CONTRIBUTING.md) to help improve it.
+> **Quick Download:** Grab **[FooTuner-Pro-x64-v2.1.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** from Releases, extract into your portable `foobar2000 x64` folder, and run `.\install.ps1`. See [CHANGELOG.md](CHANGELOG.md) for release notes, [CONTRIBUTING.md](CONTRIBUTING.md) to help improve it, or share station packs in [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
 
 > **Upstream Attribution:** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** project by **[smoralis / zeremy](https://github.com/smoralis/footuner)**. This repository modernizes FooTuner for **native 64-bit foobar2000 v2.26+**, replaces deprecated 32-bit components (`foo_spider_monkey_panel`, `foo_uie_eslyric`, `foo_uie_panel_splitter`, `foo_ui_hacks`, `foo_tags`), delivers a **high-contrast Vintage Dark FM Receiver UI** (WCAG 2.2 AA+ legibility), and brings the best discovery workflows from modern open-source radio players (**Traydio**, **PCRadio**, **Tunexori**, **PyRadio**, **Shortwave**) straight into foobar2000.
 
@@ -55,6 +56,7 @@
 | **1-Click YouTube Lookup** | **Yes** (Hero + History rows) | No | **Yes** | No | No | No |
 | **CSV / M3U Import & Export** | **Yes** (`.m3u8` + PyRadio `.csv`) | JSON | M3U export | Direct URL | **Yes** (`.csv` & `.m3u`) | — |
 | **Sleep Timer** | **Yes** (`15–90m` VFD countdown) | No | No | **Yes** | No | No |
+| **Free Shazam / Live Song ID** | **Yes** (FIP/NTS APIs + `shazamio`) | No | No | No | No | No |
 | **Live Radio Lyrics & 100 Presets** | **Yes** (Docked OpenLyrics + 100 slots) | No | No | No | No | No |
 
 ---
