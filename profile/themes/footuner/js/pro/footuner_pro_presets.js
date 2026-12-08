@@ -164,11 +164,10 @@ function on_paint(gr) {
         drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, bd, !!isActive, isActive ? THEME.accent : null);
 
         const numStr = String(z.slotIndex + 1).padStart(2, '0');
-        if (z.w >= 54 && z.h >= 48) {
-            gr.GdiDrawText(numStr, fSlotNum, isActive ? THEME.accent : THEME.textSecondary, z.x + 5, z.y + 4, 22, 14, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        }
-
         if (!p) {
+            if (z.w >= 54 && z.h >= 48) {
+                gr.GdiDrawText(numStr, fSlotNum, THEME.textMuted, z.x + 5, z.y + 4, 22, 14, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            }
             gr.GdiDrawText('+', fPlus, isHot ? THEME.amber : THEME.textMuted, z.x, z.y, z.w, z.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             continue;
         }
@@ -190,6 +189,17 @@ function on_paint(gr) {
             gr.FillSolidRect(ix, iy, iconSz, iconSz, THEME.canvas);
             gr.DrawRect(ix, iy, iconSz - 1, iconSz - 1, 1, withAlpha(c, 150));
             gr.GdiDrawText(initialsFromName(p.name), fInit, c, ix, iy, iconSz, iconSz, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+
+        // Draw slot number cleanly after logo: open margin when wide, crisp dark corner tag when compact (never clipped)
+        if (z.w >= 54 && z.h >= 48) {
+            if (ix < z.x + 26) {
+                gr.FillSolidRect(z.x + 3, z.y + 4, 20, 14, THEME.canvas);
+                gr.DrawRect(z.x + 3, z.y + 4, 19, 13, 1, isActive ? THEME.accent : THEME.border);
+                gr.GdiDrawText(numStr, fSlotNum, isActive ? THEME.accent : THEME.textSecondary, z.x + 3, z.y + 4, 20, 14, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            } else {
+                gr.GdiDrawText(numStr, fSlotNum, isActive ? THEME.accent : THEME.textSecondary, z.x + 5, z.y + 4, 22, 14, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            }
         }
 
         if (showLabel) {
