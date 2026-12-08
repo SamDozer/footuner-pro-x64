@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run FooTuner Pro x64 test suite
+        run: node --test tests/footuner_pro_test_suite.mjs
+
+      - name: Verify FCL layout generator reproduces valid FCL
+        run: node tools/build_footuner_pro_layout.mjs

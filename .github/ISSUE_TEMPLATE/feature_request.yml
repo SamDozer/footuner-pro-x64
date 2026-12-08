@@ -1,0 +1,18 @@
+name: Feature / UI Improvement
+description: Propose a new radio workflow, metadata improvement, or UI refinement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem or workflow does this improve?
+      placeholder: "Describe the station discovery, metadata, playback, or layout improvement..."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      placeholder: "How should it work inside the dark FM receiver UI?"
+    validations:
+      required: true

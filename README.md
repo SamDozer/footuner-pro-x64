@@ -1,11 +1,14 @@
 # FooTuner Pro x64 — High-Visibility Dark Internet Radio Console for foobar2000 v2 (64-bit)
 
+[![Latest Release](https://img.shields.io/github/v/release/SamDozer/footuner-pro-x64?color=22c55e&label=Download%20Release)](https://github.com/SamDozer/footuner-pro-x64/releases/latest)
+[![CI](https://github.com/SamDozer/footuner-pro-x64/actions/workflows/ci.yml/badge.svg)](https://github.com/SamDozer/footuner-pro-x64/actions/workflows/ci.yml)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows)](https://www.foobar2000.org/download)
 [![foobar2000 v2.26+ x64](https://img.shields.io/badge/foobar2000-v2.26%2B%20x64-22c55e)](https://www.foobar2000.org/)
 [![Columns UI + JSplitter](https://img.shields.io/badge/UI-Columns%20UI%20%2B%20JSplitter%20v4.4-f59e0b)](https://github.com/dima-lur/jsplitter)
 [![Tests: 41 Passing](https://img.shields.io/badge/Tests-41%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
-[![Zero Ads: Direct Streams](https://img.shields.io/badge/Streams-Ad--Free%20Direct%20URLs-38bdf8)](#importing-stations-m3u8--pyradio-csv)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
+
+> **Quick Download:** Grab **[FooTuner-Pro-x64-v2.0.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** from Releases, extract into your portable `foobar2000 x64` folder, and run `.\install.ps1`. See [CHANGELOG.md](CHANGELOG.md) for release notes and [CONTRIBUTING.md](CONTRIBUTING.md) to help improve it.
 
 > **Upstream Attribution:** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** project by **[smoralis / zeremy](https://github.com/smoralis/footuner)**. This repository modernizes FooTuner for **native 64-bit foobar2000 v2.26+**, replaces deprecated 32-bit components (`foo_spider_monkey_panel`, `foo_uie_eslyric`, `foo_uie_panel_splitter`, `foo_ui_hacks`, `foo_tags`), delivers a **high-contrast Vintage Dark FM Receiver UI** (WCAG 2.2 AA+ legibility), and brings the best discovery workflows from modern open-source radio players (**Traydio**, **PCRadio**, **Tunexori**, **PyRadio**, **Shortwave**) straight into foobar2000.
 
@@ -148,7 +151,7 @@ To keep plain-text radio lyrics readable from Line 1 without scrolling from the 
 
 ## Development, Testing & Contributing
 
-Contributions, theme refinements, and station-directory PRs are welcome! Development requires only **Node.js 20+** (zero npm dependencies):
+Contributions, theme refinements, and station-directory PRs are welcome! See **[CONTRIBUTING.md](CONTRIBUTING.md)** for the full architecture map, JSplitter guardrails, and PR checklist. Development requires only **Node.js 20+** (zero npm dependencies):
 
 ```powershell
 # 1. Rebuild the portable Columns UI .fcl layout after editing panel heights/colors

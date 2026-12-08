@@ -1,0 +1,28 @@
+name: Bug Report
+description: Report a crash, playback glitch, UI overlap, or clean-install issue in FooTuner Pro x64
+labels: ["bug"]
+body:
+  - type: input
+    id: foobar_version
+    attributes:
+      label: foobar2000 & Component Versions
+      placeholder: "e.g., foobar2000 v2.26.3 x64 portable, Columns UI 3.7.1, JSplitter 4.4.4, OpenLyrics 1.14"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: "1. Launch foobar2000\n2. Click ...\n3. Observe ..."
+    validations:
+      required: true
+  - type: textarea
+    id: console
+    attributes:
+      label: foobar2000 Console Output (View -> Console)
+      render: text
+  - type: input
+    id: display
+    attributes:
+      label: Window Size & Windows Display Scaling
+      placeholder: "e.g., 1920x1080 at 125% DPI"
