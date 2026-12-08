@@ -888,6 +888,113 @@ const FT_PRO = (function () {
             .trim();
     }
 
+    function isMissingTrackMeta(artist, title, stationName, streamUrl) {
+        const a = String(artist || '').trim();
+        const t = String(title || '').trim();
+        if (a) return false;
+        if (!t) return true;
+        const tl = t.toLowerCase();
+        if (/^https?:\/\//i.test(tl)) return true;
+        if (/\.(aac|aacp|mp3|ogg|opus|flac|m3u8?|pls|asx|xspf|wav)(\?.*)?$/i.test(tl)) return true;
+        if (/^(live|stream|radio|icecast|shoutcast|listen|play|audio|hifi|midfi|lofi|live\s+stream|internet\s+radio)$/i.test(tl)) return true;
+        const sl = String(stationName || '').trim().toLowerCase();
+        if (sl && (tl === sl || tl.indexOf(sl) === 0 || sl.indexOf(tl) === 0)) return true;
+        if (streamUrl) {
+            const slug = String(streamUrl).split('?')[0].split('/').filter(Boolean).pop() || '';
+            if (slug && tl === slug.toLowerCase()) return true;
+        }
+        return false;
+    }
+
+    const RADIOFRANCE_IDS = {
+        fip: 7,
+        fiprock: 64,
+        fipjazz: 65,
+        fipgroove: 66,
+        fipworld: 69,
+        fipnouveautes: 70,
+        fipreggae: 71,
+        fipelectro: 74,
+        fipmetal: 77,
+        fippop: 78,
+        fiphiphop: 95,
+        fipsacrefrancais: 96,
+        francemusique: 4,
+        mouv: 6,
+    };
+
+    function resolveLiveMetaAdapter(streamUrl) {
+        const u = String(streamUrl || '').trim();
+        if (!/^https?:\/\//i.test(u)) return null;
+        const low = u.toLowerCase();
+        if (low.includes('radiofrance.fr/')) {
+            const m = low.match(/\/([a-z0-9]+?)(?:[-_](?:hifi|midfi|lofi|direct))?\.(?:aac|mp3|m3u8)/i)
+                || low.match(/radiofrance\.fr\/([a-z0-9]+)/i);
+            if (m && m[1]) {
+                const key = m[1].replace(/[^a-z0-9]/g, '');
+                const sid = RADIOFRANCE_IDS[key];
+                if (sid) {
+                    return { provider: 'radiofrance', stationId: sid, apiUrl: 'https://api.radiofrance.fr/livemeta/pull/' + sid };
+                }
+            }
+        }
+        if (low.includes('ntslive.net/')) {
+            const ch = /stream2/i.test(low) ? 1 : 0;
+            return { provider: 'nts', channelIdx: ch, apiUrl: 'https://www.nts.live/api/v2/live' };
+        }
+        return null;
+    }
+
+    function parseLiveMetaPayload(adapter, bodyText) {
+        if (!adapter || !bodyText) return null;
+        let data;
+        try { data = JSON.parse(String(bodyText)); } catch (e) { return null; }
+        if (!data || typeof data !== 'object') return null;
+
+        if (adapter.provider === 'radiofrance') {
+            const lvl = Array.isArray(data.levels) && data.levels[0];
+            if (!lvl || !Array.isArray(lvl.items)) return null;
+            const uid = lvl.items[lvl.position || 0];
+            const step = (uid && data.steps && data.steps[uid]) ? data.steps[uid] : null;
+            if (!step) return null;
+            const title = String(step.title || '').trim();
+            const artist = String(step.authors || step.performers || '').trim();
+            if (!title && !artist) return null;
+            const endTs = Number(step.end || 0);
+            const nowSec = Math.floor(Date.now() / 1000);
+            const nextRefreshSec = endTs > nowSec ? Math.max(20, Math.min(240, (endTs - nowSec) + 4)) : 45;
+            return {
+                artist: artist,
+                title: title,
+                album: String(step.titreAlbum || '').trim(),
+                coverUrl: String(step.visual || '').trim(),
+                nextRefreshSec: nextRefreshSec,
+                source: 'radiofrance',
+            };
+        }
+
+        if (adapter.provider === 'nts') {
+            const results = Array.isArray(data.results) ? data.results : [];
+            const ch = results[adapter.channelIdx || 0];
+            const now = ch && ch.now;
+            if (!now) return null;
+            const rawTitle = String(now.broadcast_title || '').trim();
+            if (!rawTitle) return null;
+            const split = splitIcyArtistTitle('', rawTitle, 'NTS');
+            const media = now.embeds && now.embeds.details && now.embeds.details.media;
+            const coverUrl = String((media && (media.picture_large || media.picture_medium_large || media.picture_medium)) || '').trim();
+            return {
+                artist: split.artist || 'NTS Radio',
+                title: split.title || rawTitle,
+                album: '',
+                coverUrl: coverUrl,
+                nextRefreshSec: 90,
+                source: 'nts',
+            };
+        }
+        return null;
+    }
+
     function createFittedBitmap(bmp, boxW, boxH) {
         if (!bmp || !bmp.Width || !bmp.Height || boxW <= 0 || boxH <= 0) return null;
         const scale = Math.min(boxW / bmp.Width, boxH / bmp.Height);
@@ -960,5 +1067,6 @@ const FT_PRO = (function () {
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
         addDirectStation, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
+        isMissingTrackMeta, resolveLiveMetaAdapter, parseLiveMetaPayload,
     };
 })();

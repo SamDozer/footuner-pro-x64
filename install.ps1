@@ -87,4 +87,5 @@ if (-not $SkipImport -and (Test-Path $fclPath)) {
     Write-Host "[OK] Layout import triggered! If foobar2000 asks for a UI module on first boot, choose 'Columns UI' and re-run .\install.ps1." -ForegroundColor Green
 }
 
-Write-Host "`nDone! Enjoy FooTuner Pro x64." -ForegroundColor Green
+Write-Host "`nOptional: for universal Shazam song ID on stations without ICY metadata, run: py -m pip install shazamio" -ForegroundColor DarkCyan
+Write-Host "Done! Enjoy FooTuner Pro x64." -ForegroundColor Green

@@ -2,6 +2,16 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v2.1.0] - 2026-12-08
+
+### Added
+- **Live Song Recognition (`ID SONG` + `AUTO:ON`):**
+  - **Tier 1 (Zero-Dependency Instant Station APIs):** Automatic live track + artwork + end-time sync for **Radio France / FIP** (`fip`, `fipgroove`, `fipjazz`, `fiprock`, `fipworld`, `fipelectro`, `fippop`, `fipmetal`, `fiphiphop`, `fipreggae`, `fipnouveautes`, `fipsacrefrancais`, `francemusique`, `mouv`) and **NTS Radio 1 & 2**.
+  - **Tier 2 (Free Zero-API-Key Shazam Audio Fingerprinting):** Added [shazam_id.py](profile/themes/footuner/tools/shazam_id.py) powered by `shazamio` + `shazamio-core` (samples live HTTP/HTTPS streams directly via `ffmpeg` or ADTS/MP3 fallback with zero microphone needed and zero console flash).
+  - **Broadcast Log Integration:** Identified tracks automatically sync to `footuner_pro_history.js` via `footuner_identified_track` with deduplication, 1-click YouTube lookup, and `.txt`/`.csv` export.
+- **FM Dial Polish:** Inset `88–108 MHz` tuning needle behind numerals so edge frequencies (`88.1` / `108`) stay crisp and unclipped.
+- **Automated Tests:** Expanded to **44 automated tests** covering live metadata detection, Radio France/NTS payload parsing, Shazam polling & error handling, History sync, and safe URL validation.
+
 ## [v2.0.0] - 2026-12-08
 
 First public x64 release modernizing **[smoralis/footuner](https://github.com/smoralis/footuner)** for native 64-bit **foobar2000 v2.26+**.

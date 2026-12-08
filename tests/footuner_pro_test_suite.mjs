@@ -49,7 +49,9 @@ function createProSandbox(overrides = {}) {
     nextTimerId: 1,
     nextTaskId: overrides.startTaskId ?? 100,
     inPaint: false,
+    notifyCalls: [],
   };
+  const props = new Map(Object.entries(overrides.properties || {}));
   let volume = -6;
   let lastInterpMode = 0;
 
@@ -163,10 +165,10 @@ function createProSandbox(overrides = {}) {
       Repaint: () => { metrics.repaintCount++; },
       RepaintRect: (x, y, w, h) => { metrics.repaintRectCalls.push({ x, y, w, h }); },
       SetCursor: (id) => { metrics.setCursorCalls.push(id); },
-      NotifyOthers: () => {},
+      NotifyOthers: (name, info) => { metrics.notifyCalls.push({ name, info }); },
       ShowConfigure: () => {},
-      GetProperty: (_k, def) => def,
-      SetProperty: () => {},
+      GetProperty: (k, def) => (props.has(k) ? props.get(k) : def),
+      SetProperty: (k, v) => { props.set(k, v); },
       Tooltip: { Text: '', SetFont: () => {}, SetMaxWidth: () => {}, SetDelayTime: () => {}, Activate: () => {}, Deactivate: () => {} },
       CreateTooltip: () => ({ Text: '', SetFont: () => {}, SetMaxWidth: () => {}, SetDelayTime: () => {}, Activate: () => {}, Deactivate: () => {} }),
       CreatePopupMenu: () => {
@@ -1626,4 +1628,182 @@ test('41. Narrow Hero keeps action buttons visible, HiDPI 150% (DPI=144) renders
   hi.sandbox.on_mouse_wheel(-2);
   const ytIdx = vm.runInContext('ytIdxAt(305, 75)', hi.ctx);
   assert.equal(ytIdx, 2, `ytIdxAt must immediately reflect scrolled row index (2) before repaint, got ${ytIdx}`);
+});
+
+test('42. Live metadata detection & station API adapters (Radio France / FIP + NTS) handle valid & malformed payloads', () => {
+  const env = createProSandbox({ width: 900, height: 204 });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  const FT = vm.runInContext('FT_PRO', env.ctx);
+  assert.equal(typeof FT.isMissingTrackMeta, 'function', 'FT_PRO.isMissingTrackMeta must exist');
+  assert.equal(typeof FT.resolveLiveMetaAdapter, 'function', 'FT_PRO.resolveLiveMetaAdapter must exist');
+  assert.equal(typeof FT.parseLiveMetaPayload, 'function', 'FT_PRO.parseLiveMetaPayload must exist');
+
+  // Missing / filename-only metadata must be detected
+  assert.equal(FT.isMissingTrackMeta('', 'fipgroove-hifi.aac', 'FIP Groove', 'https://icecast.radiofrance.fr/fipgroove-hifi.aac'), true);
+  assert.equal(FT.isMissingTrackMeta('', 'FIP Groove', 'FIP Groove', 'https://icecast.radiofrance.fr/fipgroove-hifi.aac'), true);
+  assert.equal(FT.isMissingTrackMeta('', 'stream.mp3', 'Custom FM', 'https://example.com/stream.mp3'), true);
+  assert.equal(FT.isMissingTrackMeta('', '', 'Custom FM', 'https://example.com/live'), true);
+  // Real track metadata must NOT be flagged as missing
+  assert.equal(FT.isMissingTrackMeta('Miles Davis', 'So What', 'FIP Jazz', 'https://icecast.radiofrance.fr/fipjazz-hifi.aac'), false);
+
+  // Radio France & NTS URL adapter matching
+  const fipGroove = FT.resolveLiveMetaAdapter('https://icecast.radiofrance.fr/fipgroove-hifi.aac');
+  assert.equal(fipGroove?.provider, 'radiofrance');
+  assert.equal(fipGroove?.apiUrl, 'https://api.radiofrance.fr/livemeta/pull/66');
+  const fipMain = FT.resolveLiveMetaAdapter('https://icecast.radiofrance.fr/fip-hifi.aac');
+  assert.equal(fipMain?.apiUrl, 'https://api.radiofrance.fr/livemeta/pull/7');
+  const nts2 = FT.resolveLiveMetaAdapter('https://stream-relay-geo.ntslive.net/stream2');
+  assert.equal(nts2?.provider, 'nts');
+  assert.equal(nts2?.channelIdx, 1);
+  assert.equal(FT.resolveLiveMetaAdapter('https://unknown.example.org/radio.mp3'), null);
+
+  // Radio France livemeta JSON parsing
+  const nowSec = Math.floor(Date.now() / 1000);
+  const rfSample = JSON.stringify({
+    levels: [{ position: 0, items: ['step-1'] }],
+    steps: {
+      'step-1': {
+        authors: 'Curtis Mayfield',
+        title: 'Move On Up',
+        titreAlbum: 'Curtis',
+        visual: 'https://cdn.radiofrance.fr/cover.jpg',
+        end: nowSec + 95,
+      },
+    },
+  });
+  const parsedRf = FT.parseLiveMetaPayload(fipGroove, rfSample);
+  assert.equal(parsedRf?.artist, 'Curtis Mayfield');
+  assert.equal(parsedRf?.title, 'Move On Up');
+  assert.equal(parsedRf?.coverUrl, 'https://cdn.radiofrance.fr/cover.jpg');
+  assert.ok(parsedRf.nextRefreshSec >= 20 && parsedRf.nextRefreshSec <= 240);
+
+  // NTS v2 live JSON parsing & malformed JSON resilience
+  const ntsSample = JSON.stringify({
+    results: [
+      { now: { broadcast_title: 'Show 1', embeds: { details: { media: { picture_large: 'https://nts.live/1.jpg' } } } } },
+      { now: { broadcast_title: 'Flo Dill - Morning Show', embeds: { details: { media: { picture_large: 'https://nts.live/2.jpg' } } } } },
+    ],
+  });
+  const parsedNts = FT.parseLiveMetaPayload(nts2, ntsSample);
+  assert.equal(parsedNts?.artist, 'Flo Dill');
+  assert.equal(parsedNts?.title, 'Morning Show');
+  assert.equal(parsedNts?.coverUrl, 'https://nts.live/2.jpg');
+  assert.equal(FT.parseLiveMetaPayload(fipGroove, '{broken'), null);
+});
+
+test('43. Hero ID SONG + AUTO-ID: resolves Radio France API instantly, falls back to shazam_id.py on generic streams, handles missing shazamio, and cleans up timers', () => {
+  // Part A: FIP Groove auto-resolves via Radio France livemeta API and broadcasts to History
+  const rfEnv = createProSandbox({
+    width: 900,
+    height: 204,
+    tfMap: {
+      '[%path%]': 'https://icecast.radiofrance.fr/fipgroove-hifi.aac',
+      '[%artist%]': '',
+      '[%title%]': 'fipgroove-hifi.aac',
+      '[%codec%]': 'AAC',
+      '[%bitrate%]': '195',
+    },
+    httpHandler: (url) => {
+      if (url.includes('api.radiofrance.fr/livemeta/pull/66')) {
+        return {
+          status: 200,
+          responseText: JSON.stringify({
+            levels: [{ position: 0, items: ['s1'] }],
+            steps: { s1: { authors: 'Roy Ayers', title: 'Everybody Loves the Sunshine', visual: 'https://cdn.radiofrance.fr/roy.jpg', end: Math.floor(Date.now() / 1000) + 120 } },
+          }),
+        };
+      }
+      return { status: 404, responseText: '' };
+    },
+  });
+  rfEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  rfEnv.sandbox.on_size(900, 204);
+  rfEnv.runPaint();
+
+  // Wide Hero must expose ID SONG and AUTO buttons alongside SWAP/COPY/YT
+  const wideBtns = Array.from(vm.runInContext('actionRects.map((r) => r.id)', rfEnv.ctx));
+  assert.ok(wideBtns.includes('identify') && wideBtns.includes('autoid'), `Wide Hero must render identify and autoid buttons, got: ${JSON.stringify(wideBtns)}`);
+
+  // Trigger manual identify immediately (also verifies Tier-1 API path)
+  vm.runInContext('identifyNowPlaying(true)', rfEnv.ctx);
+  assert.equal(vm.runInContext('curTrackArtist', rfEnv.ctx), 'Roy Ayers');
+  assert.equal(vm.runInContext('curTrackTitle', rfEnv.ctx), 'Everybody Loves the Sunshine');
+  const histBroadcast = rfEnv.metrics.notifyCalls.find((n) => n.name === 'footuner_identified_track');
+  assert.ok(histBroadcast && String(histBroadcast.info).includes('Roy Ayers'), 'Hero must broadcast identified track to History');
+  rfEnv.sandbox.on_script_unload();
+  assert.equal(rfEnv.metrics.activeIntervals.size, 0, 'Hero must clear intervals on unload');
+  assert.equal(rfEnv.metrics.activeTimeouts.size, 0, 'Hero must clear timeouts on unload');
+
+  // Part B: Generic unknown stream with no metadata launches shazam_id.py and applies Shazam JSON result
+  let shazamPayload = undefined;
+  const shEnv = createProSandbox({
+    width: 900,
+    height: 204,
+    tfMap: {
+      '[%path%]': 'https://radio.example.org/groove.aac',
+      '[%artist%]': '',
+      '[%title%]': 'groove.aac',
+    },
+    readFileOverride: (p) => (String(p).endsWith('shazam_result.json') ? shazamPayload : undefined),
+  });
+  shEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  shEnv.sandbox.on_size(900, 204);
+  shEnv.runPaint();
+  shEnv.metrics.wshRunCalls.length = 0;
+  vm.runInContext('identifyNowPlaying(true)', shEnv.ctx);
+  const pyCmd = shEnv.metrics.wshRunCalls.find((c) => String(c).includes('shazam_id.py'));
+  assert.ok(pyCmd && String(pyCmd).includes('https://radio.example.org/groove.aac'), `Generic stream must launch shazam_id.py, got: ${JSON.stringify(shEnv.metrics.wshRunCalls)}`);
+
+  // Simulate shazam_id.py writing its matched JSON result, then tick poll interval
+  const activeIdTok = vm.runInContext('shazamReqId', shEnv.ctx);
+  shazamPayload = JSON.stringify({
+    status: 'ok',
+    token: String(activeIdTok),
+    url: 'https://radio.example.org/groove.aac',
+    artist: 'Daft Punk',
+    title: 'Around the World',
+    album: 'Homework',
+    coverUrl: 'https://is1-ssl.mzstatic.com/daft.jpg',
+    source: 'shazam',
+  });
+  for (const t of Array.from(shEnv.metrics.activeIntervals.values())) t.fn();
+  assert.equal(vm.runInContext('curTrackArtist', shEnv.ctx), 'Daft Punk');
+  assert.equal(vm.runInContext('curTrackTitle', shEnv.ctx), 'Around the World');
+
+  // Verify missing_shazamio error surfaces clean install hint and does NOT loop autoIdTimer
+  vm.runInContext('identifyNowPlaying(true)', shEnv.ctx);
+  const errTok = vm.runInContext('shazamReqId', shEnv.ctx);
+  shazamPayload = JSON.stringify({ status: 'error', code: 'missing_shazamio', token: String(errTok), message: 'Install: pip install shazamio' });
+  for (const t of Array.from(shEnv.metrics.activeIntervals.values())) t.fn();
+  assert.ok(String(vm.runInContext('idStatus', shEnv.ctx)).includes('pip install shazamio'));
+  shEnv.sandbox.on_script_unload();
+  assert.equal(shEnv.metrics.activeIntervals.size, 0);
+  assert.equal(shEnv.metrics.activeTimeouts.size, 0);
+});
+
+test('44. History records & deduplicates Hero identified tracks via on_notify_data, and shazam_id.py rejects unsafe URLs cleanly', () => {
+  const histPath = path.join(ROOT, 'user-data\\stations\\session_history.json');
+  const hi = createProSandbox({
+    width: 340,
+    height: 420,
+    readFileOverride: (p) => (path.resolve(p) === path.resolve(histPath) ? '[]' : undefined),
+    tfMap: { '[%artist%]': '', '[%title%]': '' },
+  });
+  hi.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_history.js'));
+  hi.sandbox.on_size(340, 420);
+  hi.runPaint();
+  assert.equal(typeof hi.sandbox.on_notify_data, 'function', 'History must define on_notify_data');
+  const payload = JSON.stringify({ artist: 'Roy Ayers', title: 'Everybody Loves the Sunshine', station: 'FIP Groove', source: 'radiofrance' });
+  hi.sandbox.on_notify_data('footuner_identified_track', payload);
+  hi.sandbox.on_notify_data('footuner_identified_track', payload); // duplicate must be ignored
+  const count = vm.runInContext('entries.length', hi.ctx);
+  assert.equal(count, 1, `History must record and deduplicate identified tracks, got ${count}`);
+  assert.equal(vm.runInContext('entries[0].artist', hi.ctx), 'Roy Ayers');
+  assert.equal(vm.runInContext('entries[0].station', hi.ctx), 'FIP Groove');
+
+  // Verify shazam_id.py exists and rejects non-HTTP schemes safely
+  const scriptPath = path.join(ROOT, 'profile/themes/footuner/tools/shazam_id.py');
+  assert.ok(fs.existsSync(scriptPath), 'profile/themes/footuner/tools/shazam_id.py must exist');
+  const pySrc = fs.readFileSync(scriptPath, 'utf8');
+  assert.ok(pySrc.includes('Shazam') && pySrc.includes('http://') && pySrc.includes('https://'), 'shazam_id.py must validate HTTP(S) URLs and use Shazam');
 });

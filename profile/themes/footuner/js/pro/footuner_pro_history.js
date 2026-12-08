@@ -95,6 +95,33 @@ function entryKey(artist, title) {
     return (String(artist || '').trim() + '|' + String(title || '').trim()).toLowerCase();
 }
 
+function recordTrackEntry(effArtist, effTitle, stationName) {
+    const a = String(effArtist || '').trim();
+    const t = String(effTitle || '').trim();
+    if (!a && !t) return false;
+    const key = entryKey(a, t);
+    if (key === lastKey) return false;
+    if (entries.length > 0 && entryKey(entries[0].artist, entries[0].title) === key) {
+        lastKey = key;
+        return false;
+    }
+    lastKey = key;
+
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    entries.unshift({
+        time: hh + ':' + mm,
+        title: t || (stationName || 'Unknown Track'),
+        artist: a || (stationName || 'Internet Radio'),
+        station: stationName || 'Stream',
+    });
+    if (entries.length > 150) entries.length = 150;
+    saveHistory();
+    window.Repaint();
+    return true;
+}
+
 function recordCurrentTrack() {
     const np = fb.GetNowPlaying();
     if (!np) return;
@@ -125,26 +152,7 @@ function recordCurrentTrack() {
 
     const effTitle = title || (st ? st.name : 'Unknown Track');
     const effArtist = artist || (st ? st.name : 'Internet Radio');
-    const key = entryKey(effArtist, effTitle);
-    if (key === lastKey) return;
-    if (entries.length > 0 && entryKey(entries[0].artist, entries[0].title) === key) {
-        lastKey = key;
-        return;
-    }
-    lastKey = key;
-
-    const now = new Date();
-    const hh = String(now.getHours()).padStart(2, '0');
-    const mm = String(now.getMinutes()).padStart(2, '0');
-    entries.unshift({
-        time: hh + ':' + mm,
-        title: effTitle,
-        artist: effArtist,
-        station: st ? st.name : 'Stream',
-    });
-    if (entries.length > 150) entries.length = 150;
-    saveHistory();
-    window.Repaint();
+    recordTrackEntry(effArtist, effTitle, st ? st.name : 'Stream');
 }
 
 function clampScroll() {
@@ -389,6 +397,15 @@ function on_mouse_rbtn_up(x, y) {
 
 function on_playback_new_track() { recordCurrentTrack(); }
 function on_playback_dynamic_info_track() { recordCurrentTrack(); }
+
+function on_notify_data(name, info) {
+    if (name !== 'footuner_identified_track' || !info) return;
+    try {
+        const data = (typeof info === 'string') ? JSON.parse(info) : info;
+        if (!data || (!data.artist && !data.title)) return;
+        recordTrackEntry(data.artist, data.title, data.station || 'Stream');
+    } catch (e) {}
+}
 
 loadHistory();
 recordCurrentTrack();

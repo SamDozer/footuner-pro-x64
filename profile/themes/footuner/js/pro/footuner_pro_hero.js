@@ -11,13 +11,17 @@ const {
     createFittedBitmap, drawBitmapFit, evalTF,
     findStation, initialsFromName, ensureDir, sanitizeFilename, cleanRadioMeta,
     openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, formatSampleRate,
-    LYRICS_DIR,
+    isMissingTrackMeta, resolveLiveMetaAdapter, parseLiveMetaPayload,
+    STATIONS_DIR, LYRICS_DIR,
 } = FT_PRO;
 
 const userdata_folder = fb.FoobarPath + 'user-data\\';
 const settings_file = userdata_folder + 'settings.ini';
 const cover_cache_dir = userdata_folder + 'lastfm_cover\\';
+const shazam_script = fb.ProfilePath + 'themes\\footuner\\tools\\shazam_id.py';
+const shazam_result_file = STATIONS_DIR + 'shazam_result.json';
 ensureDir(cover_cache_dir);
+ensureDir(STATIONS_DIR);
 ensureDir(LYRICS_DIR);
 
 let ww = 0, wh = 0;
@@ -44,6 +48,15 @@ let reqToken = 0;
 let lastTrackKey = '';
 let lastStationUrl = '';
 let lyricsStatus = '';
+let idStatus = '';
+let idBusy = false;
+let curIdSource = '';
+let shazamReqId = 0;
+let autoIdEnabled = true;
+try { autoIdEnabled = !!window.GetProperty('footuner.autoId', true); } catch (e) {}
+let idDebounceTimer = null;
+let idPollTimer = null;
+let autoIdTimer = null;
 let hotStar = 0;
 let hotBtn = '';
 let downStar = 0;
@@ -435,10 +448,229 @@ function cacheCleanRadioLyrics(artist, title, token) {
     });
 }
 
+function clearIdentifyTimers() {
+    if (idDebounceTimer) { clearTimeout(idDebounceTimer); idDebounceTimer = null; }
+    if (idPollTimer) { clearInterval(idPollTimer); idPollTimer = null; }
+    if (autoIdTimer) { clearTimeout(autoIdTimer); autoIdTimer = null; }
+    idBusy = false;
+}
+
+function getActiveStreamUrl() {
+    const np = fb.GetNowPlaying();
+    const p = np ? String(evalTF('[%path%]', np) || np.Path || '').trim() : '';
+    if (/^https?:\/\//i.test(p)) return p;
+    if (curStation && curStation.url && /^https?:\/\//i.test(curStation.url)) return String(curStation.url).trim();
+    return '';
+}
+
+function scheduleAutoId(delayMs, token) {
+    if (!autoIdEnabled || token !== reqToken) return;
+    if (autoIdTimer) { clearTimeout(autoIdTimer); autoIdTimer = null; }
+    const wait = Math.max(15000, Math.min(240000, Number(delayMs) || 65000));
+    autoIdTimer = setTimeout(() => {
+        autoIdTimer = null;
+        if (token !== reqToken || !fb.IsPlaying || fb.IsPaused || !autoIdEnabled) return;
+        identifyNowPlaying(false);
+    }, wait);
+}
+
+function applyIdentifiedTrack(rec, token) {
+    if (!rec || token !== reqToken) return false;
+    const artist = String(rec.artist || '').trim();
+    const title = String(rec.title || '').trim();
+    if (!artist && !title) return false;
+
+    const prevKey = (curTrackArtist + '|' + curTrackTitle).toLowerCase();
+    const nextKey = (artist + '|' + title).toLowerCase();
+    curIdSource = String(rec.source || 'shazam');
+    idBusy = false;
+    idStatus = curIdSource === 'radiofrance' ? 'LIVE API' : (curIdSource === 'nts' ? 'NTS LIVE' : 'SHAZAM ID');
+
+    if (nextKey !== prevKey) {
+        curTrackArtist = artist;
+        curTrackTitle = title;
+        curArtist = artist || (curStation ? curStation.name : 'Internet Radio');
+        curTitle = title || (curStation ? curStation.name : 'Live Stream');
+        lyricsStatus = '';
+        if (rec.coverUrl && /^https?:\/\//i.test(rec.coverUrl)) {
+            downloadImageAsync(rec.coverUrl, nextCoverDest('id'), token);
+        } else if (artist && title) {
+            fetchLastFmMeta(artist, title, token);
+        }
+        if (artist && title && artist.toLowerCase() !== title.toLowerCase()) {
+            cacheCleanRadioLyrics(artist, title, token);
+        }
+        try {
+            window.NotifyOthers('footuner_identified_track', JSON.stringify({
+                artist: artist || (curStation ? curStation.name : 'Internet Radio'),
+                title: title,
+                station: curStation ? curStation.name : 'Stream',
+                source: curIdSource,
+                url: getActiveStreamUrl(),
+            }));
+        } catch (e) {}
+    }
+
+    invalidateStaticCard();
+    window.Repaint();
+    if (autoIdEnabled) {
+        scheduleAutoId((rec.nextRefreshSec || 65) * 1000, token);
+    }
+    return true;
+}
+
+function launchShazamIdentify(streamUrl, token) {
+    const cleanUrl = String(streamUrl || '').trim();
+    if (!/^https?:\/\/[^\s"'<>|&^`]+$/i.test(cleanUrl) || /%[A-Za-z_][A-Za-z0-9_]*%/.test(cleanUrl)) {
+        idBusy = false;
+        idStatus = 'Unsupported stream URL';
+        invalidateStaticCard();
+        window.Repaint();
+        return false;
+    }
+    if (!utils.FileTest(shazam_script, 'e')) {
+        idBusy = false;
+        idStatus = 'shazam_id.py missing';
+        invalidateStaticCard();
+        window.Repaint();
+        return false;
+    }
+
+    if (idPollTimer) { clearInterval(idPollTimer); idPollTimer = null; }
+    shazamReqId++;
+    const myId = shazamReqId;
+    idBusy = true;
+    idStatus = 'Shazam listening...';
+    invalidateStaticCard();
+    window.Repaint();
+
+    const pyExe = utils.FileTest('C:\\Windows\\pyw.exe', 'e') ? '"C:\\Windows\\pyw.exe"' : 'py';
+    const cmd = pyExe + ' "' + shazam_script + '" --url "' + cleanUrl + '" --out "' + shazam_result_file + '" --duration 10 --token ' + myId;
+    try {
+        const sh = new ActiveXObject('WScript.Shell');
+        sh.Run(cmd, 0, false);
+    } catch (e) {
+        idBusy = false;
+        idStatus = 'Python unavailable';
+        invalidateStaticCard();
+        window.Repaint();
+        return false;
+    }
+
+    let ticks = 0;
+    idPollTimer = setInterval(() => {
+        ticks++;
+        if (token !== reqToken || myId !== shazamReqId) {
+            if (idPollTimer) { clearInterval(idPollTimer); idPollTimer = null; }
+            return;
+        }
+        if (utils.FileTest(shazam_result_file, 'e')) {
+            try {
+                const raw = String(utils.ReadTextFile(shazam_result_file) || '').replace(/^\uFEFF/, '').trim();
+                const data = raw ? JSON.parse(raw) : null;
+                if (data && String(data.token || '') === String(myId)) {
+                    clearInterval(idPollTimer);
+                    idPollTimer = null;
+                    idBusy = false;
+                    if (data.status === 'ok' && (data.artist || data.title)) {
+                        applyIdentifiedTrack({
+                            artist: data.artist,
+                            title: data.title,
+                            album: data.album,
+                            coverUrl: data.coverUrl,
+                            source: 'shazam',
+                            nextRefreshSec: 65,
+                        }, token);
+                        return;
+                    }
+                    if (data.status === 'nomatch') {
+                        idStatus = 'No Shazam match';
+                        invalidateStaticCard();
+                        window.Repaint();
+                        if (autoIdEnabled) scheduleAutoId(65000, token);
+                        return;
+                    }
+                    idStatus = String(data.message || 'Shazam failed').slice(0, 38);
+                    invalidateStaticCard();
+                    window.Repaint();
+                    if (autoIdEnabled && data.code !== 'missing_shazamio' && data.code !== 'invalid_url') {
+                        scheduleAutoId(90000, token);
+                    }
+                    return;
+                }
+            } catch (e) {}
+        }
+        if (ticks >= 20) {
+            clearInterval(idPollTimer);
+            idPollTimer = null;
+            idBusy = false;
+            idStatus = 'ID timed out';
+            invalidateStaticCard();
+            window.Repaint();
+            if (autoIdEnabled) scheduleAutoId(75000, token);
+        }
+    }, 1200);
+    return true;
+}
+
+function identifyNowPlaying(manual) {
+    if (!fb.IsPlaying || fb.IsPaused) return false;
+    const streamUrl = getActiveStreamUrl();
+    if (!streamUrl) {
+        if (manual) {
+            idStatus = 'No live HTTP stream';
+            invalidateStaticCard();
+            window.Repaint();
+        }
+        return false;
+    }
+    if (idBusy && !manual) return false;
+
+    const token = reqToken;
+    const adapter = resolveLiveMetaAdapter(streamUrl);
+    // For Radio France / FIP: always try instant live JSON first. For NTS: manual click after show-name runs Shazam for the exact track!
+    const useStationApi = adapter && !(manual && adapter.provider === 'nts' && curIdSource === 'nts');
+    if (useStationApi) {
+        idBusy = true;
+        idStatus = 'Checking live API...';
+        invalidateStaticCard();
+        window.Repaint();
+        httpGetAsync(adapter.apiUrl, { 'User-Agent': 'FooTunerPro/2.1' }, (st, body) => {
+            if (token !== reqToken) return;
+            const parsed = (st >= 200 && st < 300) ? parseLiveMetaPayload(adapter, body) : null;
+            if (parsed && applyIdentifiedTrack(parsed, token)) return;
+            idBusy = false;
+            if (manual) {
+                launchShazamIdentify(streamUrl, token);
+            } else {
+                launchShazamIdentify(streamUrl, token);
+            }
+        });
+        return true;
+    }
+
+    return launchShazamIdentify(streamUrl, token);
+}
+
+function toggleAutoId() {
+    autoIdEnabled = !autoIdEnabled;
+    try { window.SetProperty('footuner.autoId', autoIdEnabled); } catch (e) {}
+    if (!autoIdEnabled) {
+        if (idDebounceTimer) { clearTimeout(idDebounceTimer); idDebounceTimer = null; }
+        if (autoIdTimer) { clearTimeout(autoIdTimer); autoIdTimer = null; }
+    } else if (fb.IsPlaying && !fb.IsPaused && isMissingTrackMeta(curTrackArtist, curTrackTitle, curStation ? curStation.name : '', getActiveStreamUrl())) {
+        identifyNowPlaying(false);
+    }
+    invalidateStaticCard();
+    window.Repaint();
+    try { window.NotifyOthers('notify', autoIdEnabled ? 'Auto-ID enabled for metadata-free streams' : 'Auto-ID disabled'); } catch (e) {}
+}
+
 function refreshNowPlaying(force) {
     const np = fb.GetNowPlaying();
     if (!np || !fb.IsPlaying) {
         reqToken++;
+        clearIdentifyTimers();
         curStation = null;
         curArtist = '';
         curTitle = '';
@@ -455,6 +687,8 @@ function refreshNowPlaying(force) {
         invalidateScaledArt();
         accentCol = THEME.accent;
         lyricsStatus = '';
+        idStatus = '';
+        curIdSource = '';
         lastTrackKey = '';
         lastStationUrl = '';
         invalidateStaticCard();
@@ -512,6 +746,9 @@ function refreshNowPlaying(force) {
     curRating = nextRating;
     curTags = curStation && curStation.genre ? curStation.genre.split(/[,/]+/).map((s) => s.trim()).filter(Boolean).slice(0, 3) : [];
     lyricsStatus = '';
+    idStatus = '';
+    curIdSource = '';
+    clearIdentifyTimers();
 
     reqToken++;
     const token = reqToken;
@@ -538,6 +775,13 @@ function refreshNowPlaying(force) {
     if (rawA && rawT && rawA.toLowerCase() !== rawT.toLowerCase()) {
         fetchLastFmMeta(rawA, rawT, token);
         cacheCleanRadioLyrics(rawA, rawT, token);
+    } else if (autoIdEnabled && !fb.IsPaused && isMissingTrackMeta(rawA, rawT, curStation ? curStation.name : '', getActiveStreamUrl())) {
+        // Settle 2.5s before identifying so rapid station zapping never wastes lookups
+        idDebounceTimer = setTimeout(() => {
+            idDebounceTimer = null;
+            if (token !== reqToken || !fb.IsPlaying || fb.IsPaused || !autoIdEnabled) return;
+            identifyNowPlaying(false);
+        }, 2500);
     }
 }
 
@@ -557,14 +801,21 @@ function drawFmTunerDial(gr, x, y, w, h, isLive) {
     gr.FillSolidRect(x + 1, y + 1, w - 2, 1, RGBA(0, 0, 0, 120));
 
     const freq = stationFrequency(curStation);
-    const leftPad = 12;
+    const leftPad = 16;
     const rightReadoutW = w >= 360 ? 156 : (w >= 240 ? 92 : 0);
     const scaleX = x + leftPad;
-    const scaleW = Math.max(40, w - leftPad - rightReadoutW - 12);
+    const scaleW = Math.max(40, w - leftPad - rightReadoutW - 18);
     const railY = y + h - 6;
 
     // Subtle horizontal scale rail
     gr.FillSolidRect(scaleX, railY, scaleW, 1, THEME.border);
+
+    // Parked warm tungsten-amber tuning needle (drawn beneath MHz numerals so 88/108 stay crisp & legible)
+    if (freq) {
+        const nx = scaleX + Math.round(freq.norm * scaleW);
+        gr.FillSolidRect(nx - 1, y + 14, 3, Math.max(6, h - 16), isLive ? THEME.amber : THEME.textMuted);
+        gr.FillSolidRect(nx, y + 2, 1, 12, isLive ? withAlpha(THEME.amber, 120) : withAlpha(THEME.textMuted, 90));
+    }
 
     // Graduated vintage FM ticks (88, 92, 96, 100, 104, 108 MHz — high-visibility bright markings)
     const ticks = 20;
@@ -576,14 +827,8 @@ function drawFmTunerDial(gr, x, y, w, h, isLive) {
         gr.FillSolidRect(tx, railY - tickH, 1, tickH, isMajor ? THEME.textSecondary : THEME.textMuted);
         if (isMajor && scaleW >= 140) {
             const label = String(88 + i);
-            gr.GdiDrawText(label, fDial, THEME.textSecondary, tx - 14, y + 2, 28, 14, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            gr.GdiDrawText(label, fDial, THEME.textSecondary, tx - 14, y + 2, 28, 13, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
-    }
-
-    // Parked warm tungsten-amber tuning needle (static at station's FM frequency)
-    if (freq) {
-        const nx = scaleX + Math.round(freq.norm * scaleW);
-        gr.FillSolidRect(nx - 1, y + 2, 3, h - 4, isLive ? THEME.amber : THEME.textMuted);
     }
 
     // Right engraved digital frequency & STEREO lamp inside dial glass
@@ -727,9 +972,11 @@ function drawStaticHero(gr) {
             { id: 'swap', label: tightRow ? 'SWAP' : (curReverse ? 'A/T SWAPPED' : 'SWAP A/T'), active: !!curReverse, activeCol: THEME.amber },
             { id: 'copy', label: 'COPY', active: false, activeCol: THEME.accent },
             { id: 'youtube', label: tightRow ? 'YT' : 'YT SEARCH', active: false, activeCol: THEME.danger },
+            { id: 'identify', label: idBusy ? 'ID...' : (tightRow ? 'ID' : 'ID SONG'), active: !!idBusy, activeCol: THEME.accent },
+            { id: 'autoid', label: autoIdEnabled ? 'AUTO:ON' : 'AUTO:OFF', active: !!autoIdEnabled, activeCol: THEME.amber },
         ];
-        const btnPad = tightRow ? scalePx(10) : scalePx(16);
-        const btnGap = tightRow ? scalePx(5) : scalePx(8);
+        const btnPad = tightRow ? scalePx(10) : scalePx(14);
+        const btnGap = tightRow ? scalePx(5) : scalePx(7);
         for (let b = 0; b < buttons.length; b++) {
             const btn = buttons[b];
             const bw = Math.ceil(gr.CalcTextWidth(btn.label, fBtn)) + btnPad;
@@ -745,8 +992,10 @@ function drawStaticHero(gr) {
             sx += bw + btnGap;
         }
 
-        if (lyricsStatus && sx + scalePx(70) < infoX + infoW) {
-            gr.GdiDrawText('\u266B ' + lyricsStatus, fMetaBold, THEME.accent, sx + 4, rowY, infoX + infoW - sx - 4, rowH, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        const rightNote = idStatus ? (lyricsStatus ? (idStatus + ' \u00B7 ' + lyricsStatus) : idStatus) : (lyricsStatus ? ('\u266B ' + lyricsStatus) : '');
+        if (rightNote && sx + scalePx(60) < infoX + infoW) {
+            const noteCol = idBusy ? THEME.amber : THEME.accent;
+            gr.GdiDrawText(rightNote, fMetaBold, noteCol, sx + 4, rowY, infoX + infoW - sx - 4, rowH, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
     }
 }
@@ -929,12 +1178,19 @@ function on_mouse_lbtn_up(x, y) {
             copyNowPlaying();
         } else if (curBtn === 'youtube') {
             lookupNowPlayingYouTube();
+        } else if (curBtn === 'identify') {
+            identifyNowPlaying(true);
+        } else if (curBtn === 'autoid') {
+            toggleAutoId();
         }
     }
 }
 
 function on_mouse_rbtn_up(x, y) {
     const m = window.CreatePopupMenu();
+    m.AppendMenuItem(0, 6, 'Identify Playing Song (Live API / Shazam)');
+    m.AppendMenuItem(autoIdEnabled ? 8 : 0, 7, 'Auto-Identify Missing Stream Metadata');
+    m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 1, 'Refresh Cover Art & Lyrics');
     m.AppendMenuItem(0, 4, 'Copy Artist - Title');
     m.AppendMenuItem(0, 5, 'Search Playing Track on YouTube');
@@ -946,6 +1202,8 @@ function on_mouse_rbtn_up(x, y) {
     else if (idx === 2) { curReverse = curReverse ? 0 : 1; refreshNowPlaying(true); }
     else if (idx === 4) copyNowPlaying();
     else if (idx === 5) lookupNowPlayingYouTube();
+    else if (idx === 6) identifyNowPlaying(true);
+    else if (idx === 7) toggleAutoId();
     else if (idx === 3) window.ShowConfigure();
     return true;
 }
@@ -989,6 +1247,7 @@ function on_playback_stop(reason) {
 
 function on_script_unload() {
     if (initRetryTimer) { clearTimeout(initRetryTimer); initRetryTimer = null; }
+    clearIdentifyTimers();
     staticCardBmp = null;
     staticCardDirty = true;
     pendingHttp.clear();

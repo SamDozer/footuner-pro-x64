@@ -5,7 +5,7 @@
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows)](https://www.foobar2000.org/download)
 [![foobar2000 v2.26+ x64](https://img.shields.io/badge/foobar2000-v2.26%2B%20x64-22c55e)](https://www.foobar2000.org/)
 [![Columns UI + JSplitter](https://img.shields.io/badge/UI-Columns%20UI%20%2B%20JSplitter%20v4.4-f59e0b)](https://github.com/dima-lur/jsplitter)
-[![Tests: 41 Passing](https://img.shields.io/badge/Tests-41%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
+[![Tests: 44 Passing](https://img.shields.io/badge/Tests-44%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
 
 > **Quick Download:** Grab **[FooTuner-Pro-x64-v2.0.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** from Releases, extract into your portable `foobar2000 x64` folder, and run `.\install.ps1`. See [CHANGELOG.md](CHANGELOG.md) for release notes and [CONTRIBUTING.md](CONTRIBUTING.md) to help improve it.
@@ -27,10 +27,11 @@
 
 - **High-Visibility Dark FM Receiver UI (DPI-Aware, Zero Fake Animations):** Dark slate (`#0d1017` / `#131722`) + emerald (`#22c55e`) + warm tungsten amber (`#f59e0b`) palette with **WCAG 2.2 AA+ text contrast** (`#f8fafc` / `#cbd5e1` / `#94a3b8` — all ≥ 6.9:1 on surface), crisp `11–20px` Windows DPI-aware typography (`100%`–`200%` scaling), bright graduated FM tuning scale (`88–108 MHz`), and zero fake animation timers.
 - **Rich Structured Stream Telemetry:** Color-coded live readout displaying **Station Name** (amber), **Genre / Tags**, and full **Audio Spec** (`Codec · Bitrate · Sample Rate · Channels` in cyan), plus smart ICY `"Artist - Title"` parsing and **Unicode-aware artist-verified cover art** (supports accented Latin, Arabic, CJK, and rejects unrelated iTunes mismatches).
-- **1-Click Track Discovery (Inspired by PCRadio & Tunexori):**
+- **1-Click Track Discovery & Live Song Recognition (ShazamIO + Station Live APIs):**
+  - **`ID SONG` + `AUTO:ON`** on the Now Playing faceplate: automatically identifies songs on metadata-free streams (such as **FIP Groove / Radio France**, **NTS**, and AAC/HLS stations) using instant public station live APIs first and a **free, zero-API-key `shazamio`** background audio fingerprinter ([shazam_id.py](profile/themes/footuner/tools/shazam_id.py)) for any other station worldwide — updating Cover Art, Clean Lyrics, and Broadcast History automatically.
   - **`YT SEARCH`** button on the Now Playing faceplate and **`YT`** button on every **Broadcast Log** track row for 1-click YouTube lookup.
   - **`COPY`** button & row-click clipboard copy (`Artist - Title`).
-  - **`EXPORT`** button to save detected ICY track history to human-readable **`.txt`** or **`.csv`**.
+  - **`EXPORT`** button to save detected ICY & identified track history to human-readable **`.txt`** or **`.csv`**.
 - **Collapsible Genre Groups (Inspired by Traydio):** Toggle between flat `A-Z` and **collapsible `GRP` genre sections** (`▾` / `▸`) with station counts right in the Station Directory sidebar.
 - **PyRadio CSV & M3U8 Import / Export (Zero External Binaries Needed):**
   - Paste any direct stream URL (`+ Stream`), add from **all 4 directories** (`RadioBrowser`, `TuneIn`, `Live365`, `Icecast` with pure-JS `yp.xml` parsing), or import **`.m3u` / `.m3u8`** (preserving `group-title`) and **PyRadio `.csv`** files (including `Group,-` dividers) — no `ffprobe.exe`, `jq.exe`, or `xidel.exe` required on a fresh clone.
