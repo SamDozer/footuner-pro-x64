@@ -296,6 +296,7 @@ function createProSandbox(overrides = {}) {
           const r = overrides.fileTestOverride(p, mode);
           if (r !== undefined) return r;
         }
+        if (overrides.readFileOverride && overrides.readFileOverride(p) !== undefined) return true;
         if (writtenFiles.has(p) || fs.existsSync(p)) return true;
         // Clean-repo CI fallback when local user-data/stations/stations_catalog.json is gitignored
         if (/[\\/]user-data[\\/]stations[\\/]stations_catalog\.json$/i.test(String(p || ''))) return true;
@@ -1053,6 +1054,7 @@ test('26. Header startup lazy-loads legacy directory libs, + Stream passes all 5
     width: 1480,
     height: 54,
     inputBoxHandler: () => 'https://stream.example.com/radio.mp3',
+    fileTestOverride: (p) => (/(?:ffprobe|jq)\.exe$/i.test(String(p)) ? true : undefined),
     readFileOverride: (p) => (String(p).endsWith('ic_stations.json') ? '[' : undefined),
   });
   env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
