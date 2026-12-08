@@ -1,6 +1,13 @@
-# FooTuner Pro x64 — Modern Dark Internet Radio Console for foobar2000 v2 (64-bit)
+# FooTuner Pro x64 — High-Visibility Dark Internet Radio Console for foobar2000 v2 (64-bit)
 
-> **Upstream Attribution:** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** project by **[smoralis / zeremy](https://github.com/smoralis/footuner)**. This repository modernizes FooTuner for **native 64-bit foobar2000 v2.26+**, replaces deprecated 32-bit components (`foo_spider_monkey_panel`, `foo_uie_eslyric`, `foo_uie_panel_splitter`, `foo_ui_hacks`, `foo_tags`), introduces an **OLED Dark Pro UI** built for **Columns UI v3.7+ & JSplitter v4.4+**, and permanently fixes live-radio lyrics sync and floating desktop-overlay issues using **OpenLyrics**.
+[![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows)](https://www.foobar2000.org/download)
+[![foobar2000 v2.26+ x64](https://img.shields.io/badge/foobar2000-v2.26%2B%20x64-22c55e)](https://www.foobar2000.org/)
+[![Columns UI + JSplitter](https://img.shields.io/badge/UI-Columns%20UI%20%2B%20JSplitter%20v4.4-f59e0b)](https://github.com/dima-lur/jsplitter)
+[![Tests: 35 Passing](https://img.shields.io/badge/Tests-35%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
+[![Zero Ads: Direct Streams](https://img.shields.io/badge/Streams-Ad--Free%20Direct%20URLs-38bdf8)](#importing-stations-m3u8--pyradio-csv)
+[![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
+
+> **Upstream Attribution:** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** project by **[smoralis / zeremy](https://github.com/smoralis/footuner)**. This repository modernizes FooTuner for **native 64-bit foobar2000 v2.26+**, replaces deprecated 32-bit components (`foo_spider_monkey_panel`, `foo_uie_eslyric`, `foo_uie_panel_splitter`, `foo_ui_hacks`, `foo_tags`), delivers a **high-contrast Vintage Dark FM Receiver UI** (WCAG 2.2 AA+ legibility), and brings the best discovery workflows from modern open-source radio players (**Traydio**, **PCRadio**, **Tunexori**, **PyRadio**, **Shortwave**) straight into foobar2000.
 
 ![FooTuner Pro x64 — Desktop 1480x820](docs/screenshots/footuner-pro-x64-full.png)
 
@@ -13,16 +20,102 @@
 
 ---
 
+## Key Features
+
+- **High-Visibility Dark FM Receiver UI (Zero Fake Animations):** Dark slate (`#0d1017` / `#131722`) + emerald (`#22c55e`) + warm tungsten amber (`#f59e0b`) palette with **WCAG 2.2 AA+ text contrast** (`#f8fafc` / `#cbd5e1` / `#94a3b8` — all ≥ 6.9:1 on surface), crisp `11–20px` typography, bright graduated FM tuning scale (`88–108 MHz`), and zero fake animation timers.
+- **Rich Structured Stream Telemetry:** Color-coded live readout displaying **Station Name** (amber), **Genre / Tags**, and full **Audio Spec** (`Codec · Bitrate · Sample Rate · Channels` in cyan), plus smart ICY `"Artist - Title"` parsing and **artist-verified cover art** (rejects unrelated iTunes mismatches).
+- **1-Click Track Discovery (Inspired by PCRadio & Tunexori):**
+  - **`YT SEARCH`** button on the Now Playing faceplate and **`YT`** button on every **Broadcast Log** track row for 1-click YouTube lookup.
+  - **`COPY`** button & row-click clipboard copy (`Artist - Title`).
+  - **`EXPORT`** button to save detected ICY track history to human-readable **`.txt`** or **`.csv`**.
+- **Collapsible Genre Groups (Inspired by Traydio):** Toggle between flat `A-Z` and **collapsible `GRP` genre sections** (`▾` / `▸`) with station counts right in the Station Directory sidebar.
+- **PyRadio CSV & M3U8 Import / Export (Zero External Binaries Needed):**
+  - Paste any direct stream URL (`+ Stream`) or import **`.m3u` / `.m3u8`** playlists and **PyRadio `Name,URL` `.csv`** files directly from the menu — no `ffprobe.exe` or `jq.exe` required on a fresh clone.
+  - Export your station catalog to **`.m3u8`** or **`.csv`** with one click.
+- **Built-In Sleep Timer (Inspired by Tunexori):** Set `15 / 30 / 45 / 60 / 90 min` from the header menu (`☰`) with a live `SLEEP Xm` countdown on the VFD display that cleanly stops playback on expiry.
+- **100-Slot QuickPresets Hardware Dock & 4 Radio Directories:** Instant access to **RadioBrowser (CRB)**, **TuneIn**, **Live365**, and **Icecast**, plus 100 persistent preset buttons with large crisp station logos.
+- **Docked Clean-Text Live Radio Lyrics:** Uses native x64 **OpenLyrics v1.14+** (zero floating desktop popups) paired with an automatic **`.txt` lyrics bridge** that strips `[mm:ss.xx]` karaoke timestamps so live radio lyrics never scroll out of sync.
+
+---
+
+## How FooTuner Pro x64 Compares to Other Open-Source Radio Players
+
+| Feature | **FooTuner Pro x64** | **Traydio** (`TheJoeFin/Traydio`) | **PCRadio** (`poimenov/PCRadio`) | **Tunexori** (`jemontenis/Tunexori`) | **PyRadio** (`coderholic/pyradio`) | **Shortwave** (GNOME) |
+|---|---|---|---|---|---|---|
+| **Platform** | Windows 10/11 (x64) | Windows 10/11 | Windows, Linux | Windows 10/11 | Linux, macOS, Windows | Linux (GTK4) |
+| **Audio Engine** | **foobar2000 x64 + FFmpeg 9** (WASAPI/ASIO/DSP/EQ) | LibVLCSharp | LibVLC / Web | NAudio | MPV / MPlayer / VLC | GStreamer |
+| **Ad-Free Direct Streams** | Yes (zero pre-roll ads) | Yes | Yes | Yes | Yes | Yes |
+| **RadioBrowser Search** | Built-in + TuneIn, Live365, Icecast | Manual / URL | Built-in | Manual URL | Built-in | Built-in (50k+) |
+| **Collapsible Station Groups** | **Yes** (`GRP` / `A-Z` toggle) | **Yes** (with dividers) | By Genre/Country | Flat list | Multiple CSVs | Library view |
+| **Track History & Export** | **Yes** (`.txt` & `.csv` + dedup) | Now Playing | Yes | **Yes** (`.txt` export) | Logging | Song save |
+| **1-Click YouTube Lookup** | **Yes** (Hero + History rows) | No | **Yes** | No | No | No |
+| **CSV / M3U Import & Export** | **Yes** (`.m3u8` + PyRadio `.csv`) | JSON | M3U export | Direct URL | **Yes** (`.csv` & `.m3u`) | — |
+| **Sleep Timer** | **Yes** (`15–90m` VFD countdown) | No | No | **Yes** | No | No |
+| **Live Radio Lyrics & 100 Presets** | **Yes** (Docked OpenLyrics + 100 slots) | No | No | No | No | No |
+
+---
+
 ## What Changed vs. Classic 32-bit FooTuner
 
 | Area | Classic FooTuner (32-bit x86) | FooTuner Pro x64 (64-bit) |
 |---|---|---|
 | **Runtime** | foobar2000 32-bit x86 (`foo_spider_monkey_panel`, `foo_ui_hacks`) | **Native foobar2000 v2.26+ x64** (`PE 0x8664`) with **JSplitter v4.4.4** (`mozjs-lur-153`) |
-| **Visual Design** | Legacy Win32 light-gray toolbars & WinXP panels | **OLED Dark Mode** (`#0d1017` / `#131722` / `#22c55e`) via Columns UI v3.7+ Dark Mode + 5 custom responsive Pro panels |
-| **Lyrics** | Legacy `foo_uie_eslyric` v0.3.6 (stuck floating Desktop Lyric even when minimized, out-of-sync `.lrc` karaoke timers on live radio, frequent crashes) | **Docked OpenLyrics v1.14 (x64 C++)** — zero floating desktop popups + built-in **clean `.txt` radio lyrics bridge** that strips `[mm:ss.xx]` timestamps on live streams |
-| **Station Playback** | Dependent on 32-bit `foo_tags` `.tags` wrappers | Native x64 **`.m3u8` station catalog** (`tools/sync_station_catalog.mjs`) with deduplication + updated directory `.bat` importers |
-| **Responsiveness** | Fixed layout; clipped controls on narrow windows | Adaptive header buttons (`RadioBrowser` -> `CRB`), auto-hiding audio monitor, responsive 10–20 card QuickPresets dock |
+| **Visual Design** | Legacy Win32 light-gray toolbars & WinXP panels | **High-Visibility Dark FM Receiver UI** (`#0d1017` / `#131722` / `#22c55e` / `#f59e0b`) via Columns UI v3.7+ Dark Mode + 5 custom responsive Pro panels |
+| **Clean-Install Resilience** | Required bundled `samples/helpers.js`, `ffprobe.exe`, and `foo_runcmd` | **Self-contained JS fallbacks** (zero TDZ/missing-helper crashes on fresh clones, zero-binary direct URL & RadioBrowser add, native in-process `fb.AddLocationsAsync`) |
+| **Lyrics** | Legacy `foo_uie_eslyric` v0.3.6 (stuck floating Desktop Lyric, out-of-sync `.lrc` timers) | **Docked OpenLyrics v1.14+ (x64 C++)** + automatic timestamp-stripped `.txt` radio lyrics bridge |
+| **Station Playback** | Dependent on 32-bit `foo_tags` wrappers | Native x64 **`.m3u8` & PyRadio `.csv`** catalog (`tools/sync_station_catalog.mjs` + in-app Import/Export) |
 | **Theme Portability** | Fragile binary `.dll.cfg` edits | Official Columns UI **`.fcl` theme generator** (`tools/build_footuner_pro_layout.mjs`) imported cleanly via `/columnsui:import-quiet` |
+
+---
+
+## Quick Start (3 Steps — foobar2000 v2.26+ x64 Portable)
+
+### 1. Install foobar2000 x64 & Required Components
+
+1. Download and install **foobar2000 v2.26+ (64-bit / x64)** in **Portable mode** from [foobar2000.org](https://www.foobar2000.org/download).
+2. Install these native **x64** `.fb2k-component` packages (`File -> Preferences -> Components -> Install...`):
+
+| Component | Purpose | Download |
+|---|---|---|
+| **Columns UI** (`foo_ui_columns` v3.7+) | Native Windows 11 Dark Mode & modular layout host | [yuo.be/columns-ui](https://yuo.be/columns-ui) |
+| **JSplitter** (`foo_uie_jsplitter` v4.4+) | Native x64 SpiderMonkey JS panel engine | [github.com/dima-lur/jsplitter](https://github.com/dima-lur/jsplitter) |
+| **OpenLyrics** (`foo_openlyrics` v1.14+) | Native x64 docked dark lyrics panel (zero desktop popups) | [github.com/jacquesh/foo_openlyrics](https://github.com/jacquesh/foo_openlyrics/releases) |
+| **External Tags** (`foo_external_tags`) | Optional native x64 `.tags` metadata support | [foobar2000.org/components](https://www.foobar2000.org/components/view/foo_external_tags) |
+| **Console Panel** (`foo_uie_console` v3.1+) | Optional docked Console inspector tab | [yuo.be/columns-ui](https://yuo.be/columns-ui) |
+
+### 2. Copy Theme Files & Import the Official `.fcl` Layout
+
+1. Clone this repository into your portable foobar2000 x64 folder (or copy `profile/`, `tools/`, `tests/`, and `user-data/settings.example.ini` into it).
+2. *(Optional)* Copy `user-data/settings.example.ini` to `user-data/settings.ini` and add a free Last.fm API key (if omitted, `footuner_pro_hero.js` automatically falls back to artist-verified iTunes 600×600 artwork).
+3. Launch foobar2000 once, select **Columns UI** as your User Interface Module, and import the portable theme cleanly with one command:
+
+```powershell
+.\foobar2000.exe /columnsui:import-quiet "$PWD\profile\layouts\FooTuner_Pro_x64.fcl"
+```
+
+### 3. Add Stations (Zero External Binaries Needed)
+
+You can populate your Station Directory in **four ways**:
+- **Browse live directories:** Click **`RadioBrowser`**, **`TuneIn`**, **`Live365`**, or **`Icecast`** in the top bar.
+- **Paste any direct stream URL:** Click **`+ Stream`** and paste any `http://` or `https://` stream URL (MP3, AAC, FLAC, Ogg, HLS).
+- **Import `.m3u8` or PyRadio `.csv`:** Open the top-right **`☰` menu** (or right-click the Station Directory) → **`Import Stations (.m3u8 / PyRadio .csv)...`**.
+  Example `stations.csv`:
+  ```csv
+  Name,URL,Genre
+  FIP Radio (HiFi AAC),https://icecast.radiofrance.fr/fip-hifi.aac,Eclectic
+  WFMU Freeform,https://stream0.wfmu.org/freeform-128k,Freeform
+  NTS Radio 1,https://stream-relay-geo.ntslive.net/stream,Eclectic
+  ```
+- **Migrate classic FooTuner `.tags` stations (optional):**
+  ```powershell
+  node .\tools\sync_station_catalog.mjs --check
+  ```
+
+### Recommended OpenLyrics Setting for Live Radio
+
+To keep plain-text radio lyrics readable from Line 1 without scrolling from the bottom:
+- Open `File -> Preferences -> Tools -> OpenLyrics -> Display` and set **Unsynced lyrics scrolling** to **Manual / Static**.
+- Keep **Local file** (`$profile_path()\lyrics\%artist% - %title%`) at the top of OpenLyrics's search sources so it immediately picks up the timestamp-stripped `.txt` files cached by `footuner_pro_hero.js`.
 
 ---
 
@@ -33,81 +126,45 @@
 │   ├── layouts/
 │   │   └── FooTuner_Pro_x64.fcl           # Official Columns UI v3.7+ Dark Mode + Layout theme
 │   └── themes/footuner/
-│       ├── bin/                           # Station importer scripts (.bat/.vbs, dual .tags + .m3u8)
+│       ├── bin/                           # Optional station importer scripts (.bat/.vbs) + he.js
 │       ├── images/                        # Theme icons and stubs
 │       └── js/pro/
-│           ├── footuner_pro_theme.js      # Shared OLED dark tokens, GDI+-safe drawing, catalog loader
-│           ├── footuner_pro_header.js     # Top command bar, directory launchers, transport & volume
-│           ├── footuner_pro_hero.js       # Dynamic cover-art hero card, signal meter & clean .txt lyrics bridge
-│           ├── footuner_pro_stations.js   # Left sidebar searchable station browser
-│           ├── footuner_pro_presets.js    # Bottom responsive QuickPresets Pro dock (100 slots / 5 banks)
-│           └── footuner_pro_history.js    # Right inspector Track History tab with 1-click copy
+│           ├── footuner_pro_theme.js      # Shared WCAG AA+ dark tokens, catalog/M3U8/CSV I/O, ICY parser
+│           ├── footuner_pro_header.js     # Top command bar, lazy directories, sleep timer, transport & volume
+│           ├── footuner_pro_hero.js       # Vintage FM dial faceplate, telemetry, YT/Copy buttons & lyrics bridge
+│           ├── footuner_pro_stations.js   # Left searchable station sidebar with collapsible genre groups
+│           ├── footuner_pro_presets.js    # Bottom responsive 100-slot QuickPresets Pro hardware dock
+│           └── footuner_pro_history.js    # Right Broadcast Log with 1-click YT lookup & .txt/.csv export
 ├── tools/
 │   ├── build_footuner_pro_layout.mjs      # Generates portable FooTuner_Pro_x64.fcl
 │   └── sync_station_catalog.mjs           # Migrates/deduplicates user-data/mtags -> .m3u8 & stations_catalog.json
 ├── tests/
-│   └── footuner_pro_test_suite.mjs        # Automated x64 PE, FCL, responsive GDI+, and lyrics tests
+│   └── footuner_pro_test_suite.mjs        # 35 automated x64, FCL, TDZ, WCAG contrast, GDI+, and feature tests
 └── user-data/
     └── settings.example.ini               # Optional Last.fm / Genius API config template
 ```
 
 ---
 
-## Quick Start (foobar2000 v2.26+ x64 Portable)
+## Development, Testing & Contributing
 
-### 1. Install foobar2000 x64 & Required Components
-
-1. Download and install **foobar2000 v2.26+ (64-bit / x64)** in **Portable mode** from [foobar2000.org](https://www.foobar2000.org/download).
-2. Install these native **x64** `.fb2k-component` packages (`File -> Preferences -> Components -> Install...`):
-
-| Component | Purpose | Source |
-|---|---|---|
-| **Columns UI** (`foo_ui_columns` v3.7+) | Native Windows 11 Dark Mode & modular layout host | [yuo.be/columns-ui](https://yuo.be/columns-ui) |
-| **JSplitter** (`foo_uie_jsplitter` v4.4+) | Native x64 SpiderMonkey JS panel engine | [github.com/dima-lur/jsplitter](https://github.com/dima-lur/jsplitter) |
-| **OpenLyrics** (`foo_openlyrics` v1.14+) | Native x64 docked dark lyrics panel (zero desktop popups) | [github.com/jacquesh/foo_openlyrics](https://github.com/jacquesh/foo_openlyrics/releases) |
-| **External Tags** (`foo_external_tags`) | Native x64 `.tags` metadata support | [foobar2000.org/components](https://www.foobar2000.org/components/view/foo_external_tags) |
-| **Console Panel** (`foo_uie_console` v3.1+) | Optional docked Console inspector tab | [yuo.be/columns-ui](https://yuo.be/columns-ui) |
-
-### 2. Copy Theme Files & Import the Official `.fcl` Layout
-
-1. Clone this repository into your portable foobar2000 x64 folder (or copy `profile/`, `tools/`, `tests/`, and `user-data/settings.example.ini` into it).
-2. *(Optional)* Copy `user-data/settings.example.ini` to `user-data/settings.ini` and add a free Last.fm API key (if omitted, `footuner_pro_hero.js` automatically falls back to iTunes 600×600 cover art).
-3. Launch foobar2000 once, select **Columns UI** as your User Interface Module, and import the portable theme cleanly with one command:
+Contributions, theme refinements, and station-directory PRs are welcome! Development requires only **Node.js 20+** (zero npm dependencies):
 
 ```powershell
-.\foobar2000.exe /columnsui:import-quiet "$PWD\profile\layouts\FooTuner_Pro_x64.fcl"
-```
-
-### 3. Migrate Existing FooTuner Stations (Optional)
-
-If you already have classic FooTuner stations in `user-data/mtags/`, generate native x64 `.m3u8` streams and the deduplicated sidebar catalog:
-
-```powershell
-node .\tools\sync_station_catalog.mjs
-```
-
-### 4. Recommended OpenLyrics Setting for Live Radio
-
-To keep plain-text radio lyrics readable from Line 1 without scrolling from the bottom:
-- Open `File -> Preferences -> Tools -> OpenLyrics -> Display` and set **Unsynced lyrics scrolling** to **Manual / Static**.
-- Keep **Local file** (`$profile_path()\lyrics\%artist% - %title%`) at the top of OpenLyrics's search sources so it immediately picks up the timestamp-stripped `.txt` files cached by `footuner_pro_hero.js`.
-
----
-
-## Development & Verification
-
-Requires **Node.js 20+** (zero npm dependencies):
-
-```powershell
-# Rebuild the portable Columns UI .fcl layout after editing panel config
+# 1. Rebuild the portable Columns UI .fcl layout after editing panel heights/colors
 node .\tools\build_footuner_pro_layout.mjs
 
-# Re-sync station catalog from user-data/mtags
+# 2. Re-sync station catalog from user-data/mtags (pass --check to verify live streams)
 node .\tools\sync_station_catalog.mjs
 
-# Run automated verification suite (x64 PE binaries, FCL schema, multi-viewport GDI+ arc & mojibake checks, lyrics sanitizer)
+# 3. Run all 35 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, GDI+, lyrics, CSV/M3U)
 node --test .\tests\footuner_pro_test_suite.mjs
 ```
+
+### Great Places to Contribute
+- **Additional Directory Integrations:** Native async RadioBrowser filter dialogs or SomaFM / Radio France curated packs.
+- **Keyboard Shortcuts & Accessibility:** Panel focus navigation for the Station Directory and QuickPresets dock.
+- **Custom Theme Presets:** Additional high-contrast dark receiver palettes (e.g., Marantz Blue, McIntosh Emerald, Amber Phosphor) built on `footuner_pro_theme.js`.
 
 ---
 
@@ -115,4 +172,5 @@ node --test .\tests\footuner_pro_test_suite.mjs
 
 - **Original FooTuner Project:** **[smoralis/footuner](https://github.com/smoralis/footuner)** by `zeremy` — thank you for creating the original FooTuner internet radio workflow and directory integrations (RadioBrowser, TuneIn, Live365, Icecast).
 - **Upstream foobar2000 x64 Ecosystem:** [foobar2000](https://www.foobar2000.org/), [Columns UI](https://yuo.be/columns-ui) (`musicmusic`), [JSplitter](https://github.com/dima-lur/jsplitter) (`dima-lur`), and [OpenLyrics](https://github.com/jacquesh/foo_openlyrics) (`jacquesh`).
-- **License:** MIT (see [LICENSE](LICENSE)). Third-party binaries (`foobar2000.exe`, `.fb2k-component` DLLs, `ffprobe`, `streamwriter`) are intentionally excluded from this repository and must be downloaded from their official authors.
+- **Inspiration from Open-Source Radio Community:** [Traydio](https://github.com/TheJoeFin/Traydio), [PCRadio](https://github.com/poimenov/PCRadio), [Tunexori](https://github.com/jemontenis/Tunexori), [PyRadio](https://github.com/coderholic/pyradio), and [Shortwave](https://gitlab.gnome.org/World/Shortwave).
+- **License:** MIT (see [LICENSE](LICENSE)). Third-party binaries (`foobar2000.exe`, `.fb2k-component` DLLs, `ffprobe`, `jq`, `streamwriter`) are intentionally excluded from this repository and are never required to boot or play direct radio streams.

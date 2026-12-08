@@ -6,11 +6,11 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 const {
     DT_LEFT, DT_CENTER, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
     IDC_ARROW, IDC_HAND, THEME, withAlpha, makeFont, makeMonoFont, drawBevelButton,
-    getCachedLogo, drawBitmapFit, evalTF,
+    getCachedLogo, drawBitmapFit, evalTF, ensureDir, STATIONS_DIR,
     loadCatalog, findStation, playStation, handleLocationsAdded, initialsFromName, colorFromString,
 } = FT_PRO;
 
-const PRESETS_PATH = fb.FoobarPath + 'user-data\\stations\\quickpresets_pro.json';
+const PRESETS_PATH = STATIONS_DIR + 'quickpresets_pro.json';
 const TOTAL_SLOTS = 100;
 
 let ww = 0, wh = 0;
@@ -25,17 +25,19 @@ const logoCache = new Map();
 let bankZones = [];
 let slotZones = [];
 
-const fBank = makeMonoFont(9.5, true);
-const fSlotNum = makeMonoFont(8.5, true);
-const fLabel = makeFont(9.5, false);
-const fInit = makeMonoFont(16, true);
-const fPlus = makeMonoFont(16, false);
+const fBank = makeMonoFont(11, true);
+const fSlotNum = makeMonoFont(10, true);
+const fLabel = makeFont(11, false);
+const fLabelBold = makeFont(11, true);
+const fInit = makeMonoFont(18, true);
+const fPlus = makeMonoFont(18, false);
 
 function loadPresets() {
     let loaded = false;
     try {
         if (utils.FileTest(PRESETS_PATH, 'e')) {
-            const arr = JSON.parse(utils.ReadTextFile(PRESETS_PATH));
+            const raw = String(utils.ReadTextFile(PRESETS_PATH) || '').replace(/^\uFEFF/, '');
+            const arr = JSON.parse(raw);
             if (Array.isArray(arr)) {
                 for (let i = 0; i < TOTAL_SLOTS; i++) presets[i] = arr[i] || null;
                 loaded = true;
@@ -60,7 +62,8 @@ function loadPresets() {
 
 function savePresets() {
     try {
-        utils.WriteTextFile(PRESETS_PATH, JSON.stringify(presets, null, 2), true);
+        ensureDir(STATIONS_DIR);
+        utils.WriteTextFile(PRESETS_PATH, JSON.stringify(presets, null, 2), false);
     } catch (e) {}
 }
 
@@ -97,7 +100,7 @@ function computeLayout() {
 
     const gap = 8;
     const cardW = Math.max(48, Math.floor((availW - gap * (visibleCount - 1)) / visibleCount));
-    const cardH = Math.max(20, Math.min(92, wh - 16));
+    const cardH = Math.max(20, Math.min(102, wh - 14));
     const cardY = Math.floor((wh - cardH) / 2);
 
     for (let i = 0; i < visibleCount; i++) {
@@ -161,7 +164,7 @@ function on_paint(gr) {
 
         const numStr = String(z.slotIndex + 1).padStart(2, '0');
         if (z.w >= 54 && z.h >= 48) {
-            gr.GdiDrawText(numStr, fSlotNum, isActive ? THEME.accent : THEME.textMuted, z.x + 4, z.y + 4, 20, 12, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            gr.GdiDrawText(numStr, fSlotNum, isActive ? THEME.accent : THEME.textSecondary, z.x + 5, z.y + 4, 22, 14, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         }
 
         if (!p) {
@@ -170,8 +173,8 @@ function on_paint(gr) {
         }
 
         const showLabel = z.h >= 48 && z.w >= 54;
-        const labelH = showLabel ? 18 : 0;
-        const iconSz = Math.max(16, Math.min(56, z.h - labelH - 14, z.w - 14));
+        const labelH = showLabel ? 22 : 0;
+        const iconSz = Math.max(16, Math.min(58, z.h - labelH - 14, z.w - 14));
         const ix = z.x + Math.floor((z.w - iconSz) / 2);
         const iy = showLabel ? z.y + 7 : z.y + Math.floor((z.h - iconSz) / 2);
         const innerSz = Math.max(8, iconSz - 4);
@@ -179,18 +182,18 @@ function on_paint(gr) {
 
         if (logoEntry) {
             gr.FillSolidRect(ix - 1, iy - 1, iconSz + 2, iconSz + 2, THEME.canvas);
-            gr.DrawRect(ix - 1, iy - 1, iconSz + 1, iconSz + 1, 1, isActive ? THEME.accent : THEME.borderSoft);
+            gr.DrawRect(ix - 1, iy - 1, iconSz + 1, iconSz + 1, 1, isActive ? THEME.accent : THEME.border);
             drawBitmapFit(gr, logoEntry, ix + 2, iy + 2, innerSz, innerSz);
         } else {
             const c = colorFromString(p.name);
             gr.FillSolidRect(ix, iy, iconSz, iconSz, THEME.canvas);
-            gr.DrawRect(ix, iy, iconSz - 1, iconSz - 1, 1, withAlpha(c, 120));
+            gr.DrawRect(ix, iy, iconSz - 1, iconSz - 1, 1, withAlpha(c, 150));
             gr.GdiDrawText(initialsFromName(p.name), fInit, c, ix, iy, iconSz, iconSz, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
         if (showLabel) {
-            gr.GdiDrawText(p.name, fLabel, isActive ? THEME.accent : (isHot ? THEME.textPrimary : THEME.textSecondary),
-                z.x + 4, iy + iconSz + 3, z.w - 8, Math.max(10, z.h - (iconSz + 11)), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            gr.GdiDrawText(p.name, isActive || isHot ? fLabelBold : fLabel, isActive ? THEME.accent : (isHot ? THEME.textPrimary : THEME.textSecondary),
+                z.x + 4, iy + iconSz + 3, z.w - 8, Math.max(12, z.h - (iconSz + 11)), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
     }
 }

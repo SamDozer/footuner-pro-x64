@@ -448,6 +448,23 @@ function crb_stats_get() {
 
 function crb2mtag(station) {
     if (!station || !station.url) return;
+    // Zero-binary pure-JS fallback for clean GitHub clones without optional ffprobe.exe / jq.exe
+    if ((!utils.FileTest(ffprobe_exe, 'e') || !utils.FileTest(jq_exe, 'e')) && typeof FT_PRO !== 'undefined' && typeof FT_PRO.addDirectStation === 'function') {
+        const added = FT_PRO.addDirectStation({
+            id: station.stationuuid || '',
+            name: station.name || 'Radio Station',
+            url: station.url,
+            genre: station.tags || station.country || 'Internet Radio',
+            format: station.codec || '',
+            bitrate: station.bitrate ? String(station.bitrate) : '',
+            logo: '',
+        }, true);
+        if (added) {
+            statustext = "Added: " + added.name;
+            window.NotifyOthers("tunein", statustext);
+            return;
+        }
+    }
     statustext = "Processing... " + station.url + "\n";
     window.NotifyOthers("tunein", statustext);
 

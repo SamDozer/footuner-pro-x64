@@ -1187,3 +1187,198 @@ test('30. Zero legacy x86 /run_main: CLI parameters remain anywhere & openAddedS
   assert.ok(String(env.writtenFiles.get(m3uPath)).includes('https://example.com/live.mp3'), 'Generated .m3u8 must contain stream URL');
   assert.ok(notifications.some((x) => x.n === 'footuner_reload_stations'), 'Must notify Station Directory sidebar to reload');
 });
+
+test('31. Issue #1 regression: clean clone without samples/helpers.js or lodash.min.js boots with ZERO TDZ or fso/_isFile errors', () => {
+  const logs = [];
+  const env = createProSandbox({
+    width: 1480,
+    height: 60,
+    fileTestOverride: (p) => {
+      const s = String(p).toLowerCase();
+      if (s.includes('helpers.js') || s.includes('lodash.min.js')) return false;
+      return undefined;
+    },
+  });
+  env.sandbox.console.log = (...a) => logs.push(a.join(' '));
+
+  // Header panel must load & render with zero TDZ error
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  env.sandbox.on_size(1480, 60);
+  env.runPaint();
+
+  // Trigger all 4 directory modules on a clean install lacking samples/helpers.js & lodash.min.js
+  env.sandbox.tunein_main_menu();
+  env.sandbox.crb_main_menu();
+  env.sandbox.live365_main_menu();
+  env.sandbox.icecast_main_menu();
+
+  const loadWarns = logs.filter((l) => l.includes('dir module load warn'));
+  assert.deepEqual(loadWarns, [], `Clean install without samples/helpers.js must load all dir modules cleanly: ${loadWarns.join('; ')}`);
+  assert.equal(typeof env.sandbox.fso, 'object', 'Fallback shim must provide fso');
+  assert.equal(typeof env.sandbox._isFile, 'function', 'Fallback shim must provide _isFile');
+  assert.equal(typeof env.sandbox._jsonParse, 'function', 'Fallback shim must provide _jsonParse');
+  assert.equal(typeof env.sandbox._.forEach, 'function', 'Fallback shim must provide _.forEach');
+});
+
+test('32. Zero-binary direct stream add, PyRadio CSV / M3U8 import & export, and BOM-free JSON writes', () => {
+  const env = createProSandbox({
+    width: 1480,
+    height: 60,
+    inputBoxHandler: () => 'https://icecast.radiofrance.fr/fip-hifi.aac',
+    fileTestOverride: (p) => {
+      const s = String(p).toLowerCase();
+      if (s.endsWith('ffprobe.exe') || s.endsWith('jq.exe')) return false;
+      return undefined;
+    },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  env.sandbox.on_size(1480, 60);
+
+  // Clicking + Stream without ffprobe.exe / jq.exe must register & play natively via pure JS (zero url2mtag.bat spawn)
+  const lay = env.sandbox.FT_HEADER.getLayoutDebug();
+  const urlBtn = lay.hitZones.find((z) => z.id === 'dir_url');
+  env.sandbox.on_mouse_lbtn_down(urlBtn.x + 5, urlBtn.y + 5);
+  env.sandbox.on_mouse_lbtn_up(urlBtn.x + 5, urlBtn.y + 5);
+  assert.equal(env.metrics.wshRunCalls.length, 0, 'Zero-binary direct stream add must not require url2mtag.bat/ffprobe.exe');
+  assert.ok(env.metrics.addLocationsAsyncCalls.length >= 1, 'Direct stream add must play natively via AddLocationsAsync');
+
+  // Verify BOM-free JSON catalog write
+  const catPath = path.join(ROOT, 'user-data\\stations\\stations_catalog.json');
+  assert.ok(env.writtenFiles.has(catPath), 'Direct stream add must persist stations_catalog.json');
+  const rawCat = env.writtenFiles.get(catPath);
+  assert.ok(!rawCat.startsWith('\uFEFF'), 'Saved catalog JSON must NOT have UTF-8 BOM');
+  assert.ok(JSON.parse(rawCat).stations.some((s) => s.url === 'https://icecast.radiofrance.fr/fip-hifi.aac'));
+
+  // Export to M3U8 and PyRadio CSV, then import PyRadio CSV with a brand new station
+  const csvPath = path.join(ROOT, 'user-data\\stations\\pyradio_import.csv');
+  env.writtenFiles.set(csvPath, 'Name,URL,Genre\r\n"FIP Radio, Paris",https://icecast.radiofrance.fr/fip-hifi.aac,Eclectic\r\nWFMU,https://stream0.wfmu.org/freeform-128k,Freeform\r\n');
+  const imp = vm.runInContext(`FT_PRO.importStationsFromFile(${JSON.stringify(csvPath)})`, env.ctx);
+  assert.equal(imp.ok, true);
+  assert.equal(imp.added, 1, 'CSV import must deduplicate existing FIP URL and add WFMU');
+
+  const m3uOut = vm.runInContext('FT_PRO.exportCatalogToM3u()', env.ctx);
+  const csvOut = vm.runInContext('FT_PRO.exportCatalogToCsv()', env.ctx);
+  assert.equal(m3uOut.ok, true);
+  assert.equal(csvOut.ok, true);
+  assert.ok(String(env.writtenFiles.get(csvOut.path)).includes('WFMU,https://stream0.wfmu.org/freeform-128k,Freeform'));
+});
+
+test('33. iTunes artist-verified cover art rejects mismatches, ICY Artist-Title split works safely, and rich audio telemetry renders', () => {
+  // 1) Mismatched iTunes result (My Little Pony for Forgotten Tales) MUST be rejected
+  const mismatchEnv = createProSandbox({
+    width: 900,
+    height: 204,
+    tfMap: {
+      '[%artist%]': 'Forgotten Tales',
+      '[%title%]': 'Far Away',
+      '[%codec%]': 'mp3',
+      '[%bitrate%]': '128',
+      '[%samplerate%]': '44100',
+      '[%channels%]': '2',
+    },
+    httpHandler: (url) => {
+      if (url.includes('itunes.apple.com')) {
+        return {
+          status: 200,
+          responseText: JSON.stringify({
+            results: [{ artistName: 'My Little Pony', trackName: 'Far Away', artworkUrl100: 'https://example.com/mlp-100x100bb.jpg' }],
+          }),
+        };
+      }
+      return { status: 200, responseText: '[]' };
+    },
+  });
+  mismatchEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  mismatchEnv.sandbox.on_size(900, 204);
+  mismatchEnv.runPaint();
+  assert.equal(mismatchEnv.metrics.downloadAsyncCalls.length, 0, 'Hero must reject unrelated iTunes artwork when artistName does not match');
+  assert.ok(mismatchEnv.drawnTexts.some((t) => t.includes('44.1 kHz') && t.includes('Stereo')), 'Hero must display sample rate and channel telemetry');
+
+  // 2) ICY "Artist - Title" splitting: splits real tracks, rejects station callsigns
+  const splitOk = vm.runInContext(`FT_PRO.splitIcyArtistTitle('', 'Miles Davis - So What', 'Best Smooth Jazz')`, mismatchEnv.ctx);
+  assert.equal(splitOk.artist, 'Miles Davis');
+  assert.equal(splitOk.title, 'So What');
+  const splitRejected = vm.runInContext(`FT_PRO.splitIcyArtistTitle('', 'WFMU 91.1 FM - Freeform Radio', 'WFMU')`, mismatchEnv.ctx);
+  assert.equal(splitRejected.artist, '', 'Station callsign with FM/frequency must not be misparsed as an artist');
+});
+
+test('34. Competitor-inspired features: Hero Copy/YT, History YT & Export, Stations collapsible genre groups, Header Sleep Timer', () => {
+  // 1) Hero YT Search & Copy buttons
+  const hero = createProSandbox({ width: 900, height: 204, tfMap: { '[%artist%]': 'Pink Floyd', '[%title%]': 'Echoes' } });
+  hero.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  hero.sandbox.on_size(900, 204);
+  hero.runPaint();
+  assert.equal(vm.runInContext('copyNowPlaying()', hero.ctx), true);
+  assert.equal(hero.metrics.clipboardCalls.at(-1), 'Pink Floyd - Echoes');
+  assert.equal(vm.runInContext('lookupNowPlayingYouTube()', hero.ctx), true);
+  assert.ok(String(hero.metrics.wshRunCalls.at(-1)).includes('youtube.com/results?search_query=Pink%20Floyd%20Echoes'));
+
+  // 2) History Export (.txt & .csv) and YT lookup
+  const histPath = path.join(ROOT, 'user-data\\stations\\session_history.json');
+  const hi = createProSandbox({
+    width: 340,
+    height: 420,
+    readFileOverride: (p) => (path.resolve(p) === path.resolve(histPath) ? JSON.stringify([{ time: '14:20', title: 'Time', artist: 'Pink Floyd', station: 'Prog FM' }]) : undefined),
+    tfMap: { '[%artist%]': '', '[%title%]': '' },
+  });
+  hi.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_history.js'));
+  hi.sandbox.on_size(340, 420);
+  hi.runPaint();
+  const txtOut = vm.runInContext("exportHistoryToFile('txt')", hi.ctx);
+  const csvOut = vm.runInContext("exportHistoryToFile('csv')", hi.ctx);
+  assert.ok(txtOut && String(hi.writtenFiles.get(txtOut)).includes('[14:20] Pink Floyd - Time  (Prog FM)'));
+  assert.ok(csvOut && String(hi.writtenFiles.get(csvOut)).includes('14:20,Pink Floyd,Time,Prog FM'));
+  assert.equal(vm.runInContext('lookupHistoryYouTube(0)', hi.ctx), true);
+  assert.ok(String(hi.metrics.wshRunCalls.at(-1)).includes('youtube.com/results?search_query=Pink%20Floyd%20Time'));
+
+  // 3) Stations Traydio-style collapsible genre groups
+  const st = createProSandbox({ width: 330, height: 520 });
+  st.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+  st.sandbox.on_size(330, 520);
+  st.runPaint();
+  const flatCount = vm.runInContext('displayRows.length', st.ctx);
+  vm.runInContext('toggleGroupMode()', st.ctx);
+  const groupedCount = vm.runInContext('displayRows.length', st.ctx);
+  assert.ok(groupedCount > flatCount, 'Grouped mode must insert collapsible genre header rows');
+  // Click first group header at y = HEADER_H + 10 = 84 to collapse it
+  st.sandbox.on_mouse_lbtn_down(60, 84);
+  st.sandbox.on_mouse_lbtn_up(60, 84);
+  const afterCollapseCount = vm.runInContext('displayRows.length', st.ctx);
+  assert.ok(afterCollapseCount < groupedCount, 'Clicking a genre group header must collapse its stations');
+
+  // 4) Header Tunexori-style Sleep Timer countdown, stop, and clean unload
+  let stopped = false;
+  const hdr = createProSandbox({ width: 1480, height: 60, isPlaying: true });
+  hdr.sandbox.fb.Stop = () => { stopped = true; };
+  hdr.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  hdr.sandbox.on_size(1480, 60);
+  hdr.sandbox.FT_HEADER.setSleepTimer(30);
+  assert.ok(hdr.sandbox.FT_HEADER.getSleepRemainingMin() >= 29);
+  assert.equal(hdr.metrics.activeIntervals.size, 1, 'Active sleep timer schedules 1 interval');
+  hdr.sandbox.on_script_unload();
+  assert.equal(hdr.metrics.activeIntervals.size, 0, 'Header unload must clear active sleep timer interval');
+  assert.equal(stopped, false);
+});
+
+test('35. Typography & WCAG 2.2 AA contrast guard: all primary, secondary, and muted theme tokens achieve >= 4.5:1 against #131722', () => {
+  const env = createProSandbox();
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  const theme = vm.runInContext('FT_PRO.THEME', env.ctx);
+
+  function relLum(argb) {
+    const ch = [(argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF].map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? (s / 12.92) : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+  }
+  function contrastRatio(c1, c2) {
+    const l1 = relLum(c1), l2 = relLum(c2);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+
+  for (const key of ['textPrimary', 'textSecondary', 'textMuted', 'accent', 'amber', 'info']) {
+    const cr = contrastRatio(theme[key], theme.surface1);
+    assert.ok(cr >= 4.5, `THEME.${key} contrast vs surface1 (#131722) must be >= 4.5:1 (WCAG AA), got ${cr.toFixed(2)}:1`);
+  }
+});

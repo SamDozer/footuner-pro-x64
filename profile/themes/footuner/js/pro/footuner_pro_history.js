@@ -1,38 +1,46 @@
 'use strict';
 
-// FooTuner Pro x64 — Modern Dark Session Track History Timeline
+// FooTuner Pro x64 — Modern Dark Session Track History Timeline + 1-Click YouTube Lookup & Export
 include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 
 const {
-    DT_LEFT, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
-    IDC_ARROW, IDC_HAND, THEME, makeFont, makeMonoFont,
+    DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
+    IDC_ARROW, IDC_HAND, THEME, makeFont, makeMonoFont, drawBevelButton,
     safePushClip, safePopClip, evalTF,
-    findStation, ensureDir,
+    findStation, ensureDir, openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, STATIONS_DIR,
 } = FT_PRO;
 
-const HISTORY_FILE = fb.FoobarPath + 'user-data\\stations\\session_history.json';
-ensureDir(fb.FoobarPath + 'user-data\\stations\\');
+const HISTORY_FILE = STATIONS_DIR + 'session_history.json';
+ensureDir(STATIONS_DIR);
 
 let ww = 0, wh = 0;
 let entries = [];
 let scrollY = 0;
 let hotIdx = -1;
-let downIdx = -1;
+let hotYtIdx = -1;
+let hotExport = false;
+let downTarget = '';
+let lastMouseX = -1;
 let lastMouseY = -1;
 let lastKey = '';
 
-const HEADER_H = 40;
-const ROW_H = 54;
+const HEADER_H = 44;
+const ROW_H = 62;
 
-const fSec = makeMonoFont(9.5, true);
-const fTitle = makeFont(11, true);
-const fSub = makeFont(9.5, false);
-const fTime = makeMonoFont(9, false);
+const fSec = makeMonoFont(11, true);
+const fTitle = makeFont(12.5, true);
+const fSub = makeFont(11, false);
+const fTime = makeMonoFont(10.5, false);
+const fBtn = makeMonoFont(9.5, true);
+
+let exportRect = { x: 0, y: 10, w: 58, h: 24 };
+let ytRects = [];
 
 function loadHistory() {
     try {
         if (utils.FileTest(HISTORY_FILE, 'e')) {
-            const arr = JSON.parse(utils.ReadTextFile(HISTORY_FILE));
+            const raw = String(utils.ReadTextFile(HISTORY_FILE) || '').replace(/^\uFEFF/, '');
+            const arr = JSON.parse(raw);
             if (Array.isArray(arr)) entries = arr.slice(0, 150);
         }
     } catch (e) {}
@@ -40,8 +48,48 @@ function loadHistory() {
 
 function saveHistory() {
     try {
-        utils.WriteTextFile(HISTORY_FILE, JSON.stringify(entries.slice(0, 150), null, 2), true);
+        ensureDir(STATIONS_DIR);
+        utils.WriteTextFile(HISTORY_FILE, JSON.stringify(entries.slice(0, 150), null, 2), false);
     } catch (e) {}
+}
+
+function exportHistoryToFile(format) {
+    if (!entries.length) {
+        try { window.NotifyOthers('notify', 'Track history is empty'); } catch (e) {}
+        return null;
+    }
+    const now = new Date();
+    const stamp = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+    const isCsv = (format === 'csv');
+    const dest = STATIONS_DIR + 'track_history_' + stamp + (isCsv ? '.csv' : '.txt');
+    let body = '';
+    if (isCsv) {
+        const q = (v) => {
+            const s = String(v || '').replace(/\r?\n/g, ' ');
+            return /[",]/.test(s) ? ('"' + s.replace(/"/g, '""') + '"') : s;
+        };
+        const lines = ['Time,Artist,Title,Station'];
+        for (let i = 0; i < entries.length; i++) {
+            const e = entries[i];
+            lines.push([q(e.time), q(e.artist), q(e.title), q(e.station)].join(','));
+        }
+        body = lines.join('\r\n') + '\r\n';
+    } else {
+        const lines = ['# FooTuner Pro x64 — Detected Radio Track History (' + stamp + ')'];
+        for (let i = 0; i < entries.length; i++) {
+            const e = entries[i];
+            lines.push('[' + (e.time || '--:--') + '] ' + (e.artist || 'Unknown') + ' - ' + (e.title || 'Unknown') + '  (' + (e.station || 'Stream') + ')');
+        }
+        body = lines.join('\r\n') + '\r\n';
+    }
+    try {
+        ensureDir(STATIONS_DIR);
+        utils.WriteTextFile(dest, body, false);
+        window.NotifyOthers('notify', 'Exported ' + entries.length + ' tracks -> ' + (isCsv ? 'track_history_' + stamp + '.csv' : 'track_history_' + stamp + '.txt'));
+        return dest;
+    } catch (e) {
+        return null;
+    }
 }
 
 function entryKey(artist, title) {
@@ -52,9 +100,16 @@ function recordCurrentTrack() {
     const np = fb.GetNowPlaying();
     if (!np) return;
     const st = findStation(np);
-    const artist = evalTF('[%artist%]').trim();
-    const title = evalTF('[%title%]').trim();
+    let artist = evalTF('[%artist%]').trim();
+    let title = evalTF('[%title%]').trim();
     if (!title && !artist) return;
+
+    // Smart ICY "Artist - Title" split for streams that pack both into %title% (rejects station bumpers/callsigns)
+    if (!artist && title) {
+        const split = splitIcyArtistTitle(artist, title, st ? st.name : '');
+        artist = split.artist;
+        title = split.title;
+    }
 
     // Filter out station bumpers/taglines and raw URLs on live radio streams when stream hasn't sent an artist tag
     if (!artist) {
@@ -102,23 +157,42 @@ function clampScroll() {
 function on_size(w, h) {
     ww = w || window.Width;
     wh = h || window.Height;
+    exportRect = { x: Math.max(10, ww - 68), y: 10, w: 58, h: 24 };
     clampScroll();
 }
 
 function on_paint(gr) {
     gr.FillSolidRect(0, 0, ww, wh, THEME.surface1);
+    ytRects = [];
     if (ww < 60 || wh < 60) return;
 
-    // 1. Header drawn ONCE cleanly
+    // 1. Header drawn ONCE cleanly (Title + count + 1-click EXPORT .txt button)
     gr.SetSmoothingMode(0);
-    gr.GdiDrawText('BROADCAST LOG', fSec, THEME.textMuted, 12, 10, Math.max(20, ww - 80), 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    gr.GdiDrawText(entries.length + ' tracks', fTime, THEME.textMuted, ww - 72, 10, 60, 20, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    const showExport = ww >= 190;
+    const countRight = showExport ? (exportRect.x - 8) : (ww - 10);
+    const countW = ww >= 160 ? 52 : 0;
+    const titleW = Math.max(20, countRight - countW - 14);
+    gr.GdiDrawText('BROADCAST LOG', fSec, THEME.textSecondary, 12, 10, titleW, 24, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    if (countW > 0) {
+        gr.GdiDrawText(String(entries.length), fSec, THEME.amber, countRight - countW, 10, countW, 24, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    }
+    if (showExport) {
+        drawBevelButton(
+            gr,
+            exportRect.x, exportRect.y, exportRect.w, exportRect.h,
+            hotExport ? THEME.surface3 : THEME.surface2,
+            hotExport ? THEME.textSecondary : THEME.border,
+            false,
+            null
+        );
+        gr.GdiDrawText('EXPORT', fBtn, hotExport ? THEME.textPrimary : THEME.textSecondary, exportRect.x, exportRect.y, exportRect.w, exportRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
     gr.FillSolidRect(0, HEADER_H - 1, ww, 1, THEME.border);
 
     const viewH = wh - HEADER_H;
     if (viewH <= 10) return;
     if (!entries.length) {
-        gr.GdiDrawText('Tracks will appear here as you listen', fSub, THEME.textMuted, 12, HEADER_H + 24, Math.max(20, ww - 24), 24, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        gr.GdiDrawText('Detected radio tracks appear here', fSub, THEME.textSecondary, 12, HEADER_H + 24, Math.max(20, ww - 24), 24, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         return;
     }
 
@@ -138,15 +212,29 @@ function on_paint(gr) {
             const isHot = (i === hotIdx);
             gr.SetSmoothingMode(0);
             gr.FillSolidRect(cx, cy, cw, ch, isTop ? THEME.surfaceActive : (isHot ? THEME.surface2 : THEME.surface1));
-            gr.DrawRect(cx, cy, cw - 1, ch - 1, 1, isTop ? THEME.accent : (isHot ? THEME.border : THEME.borderSoft));
+            gr.DrawRect(cx, cy, cw - 1, ch - 1, 1, isTop ? THEME.accent : (isHot ? THEME.textMuted : THEME.borderSoft));
             if (isTop) gr.FillSolidRect(cx, cy, 3, ch, THEME.accent);
 
-            const titleW = Math.max(16, cw - 62);
-            gr.GdiDrawText(e.title, fTitle, isTop ? THEME.accent : THEME.textPrimary, cx + 10, cy + 5, titleW, 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            const showYt = cw >= 160;
+            const ytW = showYt ? 30 : 0;
+            const rightMetaW = (cw >= 80 ? 44 : 0) + (showYt ? (ytW + 6) : 0);
+            const titleW = Math.max(16, cw - rightMetaW - 18);
+
+            gr.GdiDrawText(e.title, fTitle, isTop ? THEME.accent : THEME.textPrimary, cx + 10, cy + 6, titleW, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             if (cw >= 80) {
-                gr.GdiDrawText(e.time, fTime, THEME.textMuted, cx + cw - 48, cy + 5, 38, 18, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                const timeX = showYt ? (cx + cw - ytW - 50) : (cx + cw - 48);
+                gr.GdiDrawText(e.time, fTime, THEME.textMuted, timeX, cy + 6, 40, 20, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             }
-            gr.GdiDrawText(e.artist + '  \u00B7  ' + e.station, fSub, THEME.textSecondary, cx + 10, cy + 24, Math.max(16, cw - 20), 16, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            if (showYt) {
+                const yr = { idx: i, x: cx + cw - ytW - 6, y: cy + Math.floor((ch - 22) / 2), w: ytW, h: 22 };
+                ytRects.push(yr);
+                const ytHot = (hotYtIdx === i);
+                drawBevelButton(gr, yr.x, yr.y, yr.w, yr.h, ytHot ? THEME.surface3 : THEME.surface2, ytHot ? THEME.danger : THEME.border, false, null);
+                gr.GdiDrawText('YT', fBtn, ytHot ? THEME.textPrimary : THEME.textSecondary, yr.x, yr.y, yr.w, yr.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+
+            const subW = Math.max(16, cw - (showYt ? (ytW + 22) : 20));
+            gr.GdiDrawText(e.artist + '  \u00B7  ' + e.station, fSub, THEME.textSecondary, cx + 10, cy + 29, subW, 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
     } finally {
         safePopClip(gr, clipped);
@@ -156,7 +244,7 @@ function on_paint(gr) {
         const totalH = entries.length * ROW_H;
         const thumbH = Math.max(24, Math.min(viewH, Math.round((viewH / totalH) * viewH)));
         const thumbY = HEADER_H + Math.round((scrollY / Math.max(1, totalH - viewH)) * Math.max(0, viewH - thumbH));
-        gr.FillSolidRect(ww - 7, thumbY, 4, thumbH, THEME.border);
+        gr.FillSolidRect(ww - 7, thumbY, 4, thumbH, THEME.textMuted);
     }
 }
 
@@ -166,31 +254,79 @@ function rowAt(y) {
     return (idx >= 0 && idx < entries.length) ? idx : -1;
 }
 
+function ytIdxAt(x, y) {
+    for (let i = 0; i < ytRects.length; i++) {
+        const r = ytRects[i];
+        if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r.idx;
+    }
+    return -1;
+}
+
+function inExportRect(x, y) {
+    return ww >= 190 && x >= exportRect.x && x <= exportRect.x + exportRect.w && y >= exportRect.y && y <= exportRect.y + exportRect.h;
+}
+
+function lookupHistoryYouTube(idx) {
+    const e = entries[idx];
+    if (!e) return false;
+    const url = youtubeSearchUrl(e.artist, e.title);
+    if (!url) return false;
+    const ok = openUrlExternal(url);
+    if (ok) window.NotifyOthers('notify', 'YouTube: ' + e.artist + ' - ' + e.title);
+    return ok;
+}
+
 function on_mouse_move(x, y) {
+    lastMouseX = x;
     lastMouseY = y;
+    const inExp = inExportRect(x, y);
+    const ytI = ytIdxAt(x, y);
     const idx = rowAt(y);
-    if (idx !== hotIdx) {
+    if (inExp !== hotExport || ytI !== hotYtIdx || idx !== hotIdx) {
+        hotExport = inExp;
+        hotYtIdx = ytI;
         hotIdx = idx;
-        window.SetCursor(idx >= 0 ? IDC_HAND : IDC_ARROW);
+        window.SetCursor((inExp || ytI >= 0 || idx >= 0) ? IDC_HAND : IDC_ARROW);
         window.Repaint();
     }
 }
 
 function on_mouse_leave() {
+    lastMouseX = -1;
     lastMouseY = -1;
-    downIdx = -1;
-    if (hotIdx !== -1) { hotIdx = -1; window.SetCursor(IDC_ARROW); window.Repaint(); }
+    downTarget = '';
+    if (hotIdx !== -1 || hotYtIdx !== -1 || hotExport) {
+        hotIdx = -1;
+        hotYtIdx = -1;
+        hotExport = false;
+        window.SetCursor(IDC_ARROW);
+        window.Repaint();
+    }
 }
 
 function on_mouse_lbtn_down(x, y) {
-    downIdx = rowAt(y);
+    if (inExportRect(x, y)) { downTarget = 'export'; return; }
+    const ytI = ytIdxAt(x, y);
+    if (ytI >= 0) { downTarget = 'yt:' + ytI; return; }
+    const idx = rowAt(y);
+    downTarget = idx >= 0 ? ('row:' + idx) : '';
 }
 
 function on_mouse_lbtn_up(x, y) {
-    const wasDown = downIdx;
-    downIdx = -1;
+    const wasTarget = downTarget;
+    downTarget = '';
+    if (!wasTarget) return;
+    if (wasTarget === 'export' && inExportRect(x, y)) {
+        exportHistoryToFile('txt');
+        return;
+    }
+    const ytI = ytIdxAt(x, y);
+    if (ytI >= 0 && wasTarget === ('yt:' + ytI)) {
+        lookupHistoryYouTube(ytI);
+        return;
+    }
     const idx = rowAt(y);
-    if (idx >= 0 && idx === wasDown) {
+    if (idx >= 0 && wasTarget === ('row:' + idx)) {
         const e = entries[idx];
         try {
             utils.SetClipboardText(e.artist + ' - ' + e.title);
@@ -202,7 +338,10 @@ function on_mouse_lbtn_up(x, y) {
 function on_mouse_wheel(step) {
     scrollY -= step * ROW_H;
     clampScroll();
-    if (lastMouseY >= 0) hotIdx = rowAt(lastMouseY);
+    if (lastMouseY >= 0) {
+        hotIdx = rowAt(lastMouseY);
+        hotYtIdx = ytIdxAt(lastMouseX, lastMouseY);
+    }
     window.Repaint();
 }
 
@@ -211,13 +350,23 @@ function on_mouse_rbtn_up(x, y) {
     const m = window.CreatePopupMenu();
     if (idx >= 0) {
         m.AppendMenuItem(0, 1, 'Copy Artist - Title');
+        m.AppendMenuItem(0, 4, 'Search on YouTube');
         m.AppendMenuItem(0x800, 0, '');
     }
+    m.AppendMenuItem(0, 5, 'Export Track History (.txt)');
+    m.AppendMenuItem(0, 6, 'Export Track History (.csv)');
+    m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 2, 'Clear History');
     m.AppendMenuItem(0, 3, 'Configure History Panel...');
     const c = m.TrackPopupMenu(x, y);
     if (c === 1 && idx >= 0) {
         try { utils.SetClipboardText(entries[idx].artist + ' - ' + entries[idx].title); } catch (e) {}
+    } else if (c === 4 && idx >= 0) {
+        lookupHistoryYouTube(idx);
+    } else if (c === 5) {
+        exportHistoryToFile('txt');
+    } else if (c === 6) {
+        exportHistoryToFile('csv');
     } else if (c === 2) {
         entries = [];
         lastKey = '';

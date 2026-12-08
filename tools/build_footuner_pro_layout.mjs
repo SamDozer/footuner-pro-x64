@@ -139,9 +139,9 @@ function buildColoursDatasetPayload() {
         fclItem(2, colorRef(13, 16, 23)),         // background: #0d1017
         fclItem(3, colorRef(28, 38, 56)),         // selection_background: #1c2638
         fclItem(4, colorRef(26, 32, 48)),         // inactive_selection_background: #1a2030
-        fclItem(5, colorRef(241, 245, 249)),      // text: #f1f5f9
+        fclItem(5, colorRef(248, 250, 252)),      // text: #f8fafc
         fclItem(6, colorRef(255, 255, 255)),      // selection_text: #ffffff
-        fclItem(7, colorRef(203, 213, 225)),      // inactive_selection_text: #cbd5e1
+        fclItem(7, colorRef(226, 232, 240)),      // inactive_selection_text: #e2e8f0
         fclItem(8, colorRef(34, 197, 94)),        // custom_active_item_frame: #22c55e
         fclItem(9, u8(1)),                        // use_custom_active_item_frame = true
     ]);
@@ -180,7 +180,7 @@ function buildLayoutDatasetPayload() {
     );
 
     const centerStage = buildFlatSplitter([
-        { guid: GUIDS.JSPLITTER, size: 178, locked: true, data: heroData, title: 'Now Playing' },
+        { guid: GUIDS.JSPLITTER, size: 204, locked: true, data: heroData, title: 'Now Playing' },
         { guid: GUIDS.NG_PLAYLIST, size: 400, locked: false, data: Buffer.alloc(0), title: 'Playlist' },
     ]);
 
@@ -191,15 +191,15 @@ function buildLayoutDatasetPayload() {
     ], 0);
 
     const middleWorkspace = buildFlatSplitter([
-        { guid: GUIDS.JSPLITTER, size: 310, locked: false, data: stationsData, title: 'Stations' },
+        { guid: GUIDS.JSPLITTER, size: 330, locked: false, data: stationsData, title: 'Stations' },
         { guid: GUIDS.VSPLITTER, size: 650, locked: false, data: centerStage, title: 'Main' },
         { guid: GUIDS.TAB_STACK, size: 340, locked: false, data: rightInspector, title: 'Inspector' },
     ]);
 
     const rootTree = buildFlatSplitter([
-        { guid: GUIDS.JSPLITTER, size: 54, locked: true, data: headerData, title: 'Header' },
+        { guid: GUIDS.JSPLITTER, size: 60, locked: true, data: headerData, title: 'Header' },
         { guid: GUIDS.HSPLITTER, size: 540, locked: false, data: middleWorkspace, title: 'Workspace' },
-        { guid: GUIDS.JSPLITTER, size: 108, locked: true, data: presetsData, title: 'QuickPresets' },
+        { guid: GUIDS.JSPLITTER, size: 118, locked: true, data: presetsData, title: 'QuickPresets' },
     ]);
 
     // LayoutDataSet::get_data: export_config (version=0, active=0, count=1, [guid, name, len, data]) + extra_writer per preset

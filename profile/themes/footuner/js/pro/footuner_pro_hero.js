@@ -10,6 +10,7 @@ const {
     extractAccentColor, drawBevelButton, stationFrequency,
     createFittedBitmap, drawBitmapFit, evalTF,
     findStation, initialsFromName, ensureDir, sanitizeFilename, cleanRadioMeta,
+    openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, formatSampleRate,
     LYRICS_DIR,
 } = FT_PRO;
 
@@ -28,6 +29,8 @@ let curRating = 0;
 let curReverse = 0;
 let curBitrate = '';
 let curCodec = '';
+let curSampleRate = '';
+let curChannels = '';
 let coverImg = null;
 let logoImg = null;
 let coverScaled = null;
@@ -40,11 +43,11 @@ let lastTrackKey = '';
 let lastStationUrl = '';
 let lyricsStatus = '';
 let hotStar = 0;
-let hotSwap = false;
+let hotBtn = '';
 let downStar = 0;
-let downSwap = false;
+let downBtn = '';
 let starRects = [];
-let swapRect = { x: 0, y: 0, w: 0, h: 0 };
+let actionRects = [];
 let staticCardBmp = null;
 let staticCardDirty = true;
 let staticCardW = 0;
@@ -63,14 +66,15 @@ let inStartupInit = true;
 
 let cachedLastFmKey = null;
 
-const fDial = makeMonoFont(9, false);
-const fDialBold = makeMonoFont(10, true);
-const fTitle = makeFont(17, true);
-const fArtist = makeFont(12.5, false);
-const fMeta = makeMonoFont(9.5, false);
-const fTag = makeFont(10, false);
-const fStar = makeFont(14, false);
-const fInitial = makeMonoFont(24, true);
+const fDial = makeMonoFont(10.5, true);
+const fDialBold = makeMonoFont(11.5, true);
+const fTitle = makeFont(20, true);
+const fArtist = makeFont(14.5, false);
+const fMeta = makeMonoFont(11, false);
+const fMetaBold = makeMonoFont(11, true);
+const fBtn = makeMonoFont(10.5, true);
+const fStar = makeFont(17, false);
+const fInitial = makeMonoFont(28, true);
 
 function getLastFmKey() {
     if (cachedLastFmKey !== null) return cachedLastFmKey;
@@ -261,17 +265,43 @@ function downloadImageAsync(url, destPath, token) {
     } catch (e) {}
 }
 
+function normalizeMatchText(s) {
+    return String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function artistMatchesCandidate(wantArtist, candArtist) {
+    const wa = normalizeMatchText(wantArtist);
+    const ca = normalizeMatchText(candArtist);
+    if (!wa || !ca) return false;
+    if (wa === ca || ca.indexOf(wa) !== -1 || wa.indexOf(ca) !== -1) return true;
+    const stop = new Set(['the', 'and', 'feat', 'ft', 'with', 'band', 'trio', 'quartet', 'orchestra']);
+    const wTokens = wa.split(' ').filter((w) => w.length >= 3 && !stop.has(w));
+    const cTokens = new Set(ca.split(' ').filter((w) => w.length >= 2));
+    if (!wTokens.length) return false;
+    let hits = 0;
+    for (let i = 0; i < wTokens.length; i++) {
+        if (cTokens.has(wTokens[i])) hits++;
+    }
+    return hits >= Math.min(2, wTokens.length);
+}
+
 function fetchItunesArtwork(artist, title, token) {
     const q = encodeURIComponent((artist + ' ' + title).trim());
     if (!q) return;
-    const url = 'https://itunes.apple.com/search?term=' + q + '&entity=song&limit=1';
+    const url = 'https://itunes.apple.com/search?term=' + q + '&entity=song&limit=5';
     httpGetAsync(url, null, (st, body) => {
         if (token !== reqToken || st !== 200 || !body) return;
         try {
             const j = JSON.parse(body);
-            if (j && j.results && j.results[0] && j.results[0].artworkUrl100) {
-                const hiRes = String(j.results[0].artworkUrl100).replace('100x100bb', '600x600bb');
+            const results = (j && Array.isArray(j.results)) ? j.results : [];
+            for (let i = 0; i < results.length; i++) {
+                const item = results[i];
+                if (!item || !item.artworkUrl100) continue;
+                // Require artist match when iTunes returns artistName so unrelated tracks never overwrite station art
+                if (item.artistName && !artistMatchesCandidate(artist, item.artistName)) continue;
+                const hiRes = String(item.artworkUrl100).replace('100x100bb', '600x600bb');
                 downloadImageAsync(hiRes, nextCoverDest('itunes'), token);
+                return;
             }
         } catch (e) {}
     });
@@ -395,6 +425,8 @@ function refreshNowPlaying(force) {
         curRating = 0;
         curCodec = '';
         curBitrate = '';
+        curSampleRate = '';
+        curChannels = '';
         coverImg = null;
         logoImg = null;
         invalidateScaledArt();
@@ -410,6 +442,11 @@ function refreshNowPlaying(force) {
     const nextStation = findStation(np);
     let rawA = evalTF('[%artist%]').trim();
     let rawT = evalTF('[%title%]').trim();
+    if (!rawA && rawT) {
+        const split = splitIcyArtistTitle(rawA, rawT, nextStation ? nextStation.name : '');
+        rawA = split.artist;
+        rawT = split.title;
+    }
     if (curReverse && rawA && rawT) {
         const tmp = rawA; rawA = rawT; rawT = tmp;
     }
@@ -418,12 +455,17 @@ function refreshNowPlaying(force) {
     const newTrackKey = (stKey + '|' + rawA + '|' + rawT + '|' + curReverse).toLowerCase();
     const nextCodec = (evalTF('[%codec%]') || (nextStation && nextStation.format) || '').toUpperCase();
     const nextBitrate = evalTF('[%bitrate%]') || (nextStation && nextStation.bitrate) || '';
+    const nextSampleRate = formatSampleRate(evalTF('[%samplerate%]'));
+    const rawCh = evalTF('[%channels%]').trim();
+    const nextChannels = rawCh ? (rawCh === '2' ? 'Stereo' : (rawCh === '1' ? 'Mono' : rawCh)) : '';
     const nextRating = parseInt(evalTF('[%rating%]', np) || '0', 10) || 0;
 
     if (!force && newTrackKey === lastTrackKey) {
-        if (nextCodec !== curCodec || nextBitrate !== curBitrate || nextRating !== curRating) {
+        if (nextCodec !== curCodec || nextBitrate !== curBitrate || nextSampleRate !== curSampleRate || nextChannels !== curChannels || nextRating !== curRating) {
             curCodec = nextCodec;
             curBitrate = nextBitrate;
+            curSampleRate = nextSampleRate;
+            curChannels = nextChannels;
             curRating = nextRating;
             invalidateStaticCard();
             window.Repaint();
@@ -440,6 +482,8 @@ function refreshNowPlaying(force) {
     curTitle = rawT || (curStation ? curStation.name : 'Live Stream');
     curCodec = nextCodec;
     curBitrate = nextBitrate;
+    curSampleRate = nextSampleRate;
+    curChannels = nextChannels;
     curRating = nextRating;
     curTags = curStation && curStation.genre ? curStation.genre.split(/[,/]+/).map((s) => s.trim()).filter(Boolean).slice(0, 3) : [];
     lyricsStatus = '';
@@ -488,45 +532,45 @@ function drawFmTunerDial(gr, x, y, w, h, isLive) {
     gr.FillSolidRect(x + 1, y + 1, w - 2, 1, RGBA(0, 0, 0, 120));
 
     const freq = stationFrequency(curStation);
-    const leftPad = 10;
-    const rightReadoutW = w >= 340 ? 132 : (w >= 240 ? 78 : 0);
+    const leftPad = 12;
+    const rightReadoutW = w >= 360 ? 156 : (w >= 240 ? 92 : 0);
     const scaleX = x + leftPad;
-    const scaleW = Math.max(40, w - leftPad - rightReadoutW - 10);
-    const railY = y + h - 7;
+    const scaleW = Math.max(40, w - leftPad - rightReadoutW - 12);
+    const railY = y + h - 6;
 
     // Subtle horizontal scale rail
     gr.FillSolidRect(scaleX, railY, scaleW, 1, THEME.border);
 
-    // Graduated vintage FM ticks (88, 90, 92 ... 108 MHz -> 21 ticks, major every 2nd = 88, 92, 96, 100, 104, 108)
+    // Graduated vintage FM ticks (88, 92, 96, 100, 104, 108 MHz — high-visibility bright markings)
     const ticks = 20;
     for (let i = 0; i <= ticks; i++) {
         const tx = scaleX + Math.round((i / ticks) * scaleW);
         const isMajor = (i % 4 === 0);
         const isMid = (i % 2 === 0);
-        const tickH = isMajor ? 7 : (isMid ? 5 : 3);
-        gr.FillSolidRect(tx, railY - tickH, 1, tickH, isMajor ? THEME.textMuted : THEME.border);
+        const tickH = isMajor ? 8 : (isMid ? 5 : 3);
+        gr.FillSolidRect(tx, railY - tickH, 1, tickH, isMajor ? THEME.textSecondary : THEME.textMuted);
         if (isMajor && scaleW >= 140) {
             const label = String(88 + i);
-            gr.GdiDrawText(label, fDial, THEME.textMuted, tx - 12, y + 2, 24, 12, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            gr.GdiDrawText(label, fDial, THEME.textSecondary, tx - 14, y + 2, 28, 14, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
     }
 
     // Parked warm tungsten-amber tuning needle (static at station's FM frequency)
     if (freq) {
         const nx = scaleX + Math.round(freq.norm * scaleW);
-        gr.FillSolidRect(nx - 1, y + 2, 2, h - 4, isLive ? THEME.amber : THEME.textMuted);
+        gr.FillSolidRect(nx - 1, y + 2, 3, h - 4, isLive ? THEME.amber : THEME.textMuted);
     }
 
     // Right engraved digital frequency & STEREO lamp inside dial glass
     if (rightReadoutW > 0) {
-        const rx = x + w - rightReadoutW - 6;
-        gr.FillSolidRect(rx - 4, y + 4, 1, h - 8, THEME.borderSoft);
+        const rx = x + w - rightReadoutW - 8;
+        gr.FillSolidRect(rx - 5, y + 4, 1, h - 8, THEME.borderSoft);
         if (isLive && freq) {
-            const txt = rightReadoutW >= 120 ? (freq.label + ' MHz  STEREO') : (freq.label + ' FM');
+            const txt = rightReadoutW >= 140 ? (freq.label + ' MHz \u00B7 STEREO') : (freq.label + ' FM');
             gr.GdiDrawText(txt, fDialBold, THEME.accent, rx, y, rightReadoutW, h, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         } else {
             const txt = freq ? (freq.label + ' MHz') : 'FM STANDBY';
-            gr.GdiDrawText(txt, fDialBold, THEME.textMuted, rx, y, rightReadoutW, h, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            gr.GdiDrawText(txt, fDialBold, THEME.textSecondary, rx, y, rightReadoutW, h, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
     }
 }
@@ -543,11 +587,11 @@ function drawStaticHero(gr) {
     // 1. Machined dark receiver faceplate chassis (crisp 1px bevel, zero soft web-card bloat)
     gr.SetSmoothingMode(0);
     gr.FillSolidRect(cardX, cardY, cardW, cardH, THEME.surface1);
-    gr.FillSolidRect(cardX + 1, cardY + 1, cardW - 2, 1, RGBA(255, 255, 255, 16));
+    gr.FillSolidRect(cardX + 1, cardY + 1, cardW - 2, 1, RGBA(255, 255, 255, 18));
     gr.DrawRect(cardX, cardY, cardW - 1, cardH - 1, 1, THEME.border);
 
     // 2. Recessed album / station sleeve bay on left (aspect-ratio safe + pre-scaled 1:1 blit)
-    const artSize = Math.max(40, Math.min(cardH - 18, 148));
+    const artSize = Math.max(40, Math.min(cardH - 16, 162));
     const artX = cardX + 12;
     const artY = cardY + Math.floor((cardH - artSize) / 2);
     const activeRaw = coverImg || logoImg;
@@ -565,7 +609,7 @@ function drawStaticHero(gr) {
     }
 
     if (coverImg && logoImg && artSize >= 100) {
-        const bSz = 32;
+        const bSz = 36;
         const bx = artX + artSize - bSz - 5;
         const by = artY + artSize - bSz - 5;
         gr.FillSolidRect(bx - 1, by - 1, bSz + 2, bSz + 2, THEME.canvas);
@@ -573,81 +617,105 @@ function drawStaticHero(gr) {
         drawBitmapFit(gr, logoBadgeScaled || logoImg, bx + 1, by + 1, bSz - 2, bSz - 2);
     }
 
-    // 3. Right receiver bay: FM Tuning Dial strip + crisp broadcast typography + tactile controls
+    // 3. Right receiver bay: FM Tuning Dial strip + high-contrast broadcast typography + tactile controls
     const infoX = artX + artSize + 16;
     const infoW = Math.max(60, cardX + cardW - 14 - infoX);
     const isLive = fb.IsPlaying && !fb.IsPaused;
     let cy = cardY + 10;
 
     // Vintage FM Frequency Scale Strip (static hardware dial, zero animation)
-    const dialH = 26;
+    const dialH = cardH >= 175 ? 30 : 26;
     if (cardH >= 110 && infoW >= 140) {
         drawFmTunerDial(gr, infoX, cy, infoW, dialH, isLive);
-        cy += dialH + 10;
+        cy += dialH + (cardH >= 175 ? 12 : 8);
     }
 
-    const rowY = Math.max(cy + 24, cardY + cardH - 28);
+    const rowH = 24;
+    const rowY = Math.max(cy + 24, cardY + cardH - 30);
 
-    // Track Title
+    // Track Title (20px bold #f8fafc)
     const titleStr = curTitle || (fb.IsPlaying ? (curStation ? curStation.name : 'Live Broadcast') : 'TUNER STANDBY');
-    gr.GdiDrawText(titleStr, fTitle, THEME.textPrimary, infoX, cy, infoW, 24, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-    cy += 25;
+    gr.GdiDrawText(titleStr, fTitle, THEME.textPrimary, infoX, cy, infoW, 28, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    cy += (cardH >= 175 ? 30 : 26);
 
-    // Artist Subtitle
-    if (cy + 18 <= rowY - 2) {
-        const artistStr = curArtist || (fb.IsPlaying ? '' : 'Select a station or preset to tune in');
-        gr.GdiDrawText(artistStr, fArtist, THEME.textSecondary, infoX, cy, infoW, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-        cy += 22;
+    // Artist Subtitle (14.5px crisp #cbd5e1)
+    if (cy + 20 <= rowY - 2) {
+        const artistStr = curArtist || (fb.IsPlaying ? '' : 'Select a station, preset, or RadioBrowser to tune in');
+        gr.GdiDrawText(artistStr, fArtist, THEME.textSecondary, infoX, cy, infoW, 22, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        cy += (cardH >= 175 ? 26 : 22);
     }
 
-    // Technical Broadcast Metadata Line (monospace hardware readout, zero pill-tag spam)
-    if (cy + 16 <= rowY - 4) {
-        const parts = [];
-        if (curStation && curStation.name) parts.push(curStation.name);
-        if (curTags.length) parts.push(curTags.slice(0, 2).join(' / '));
-        if (curCodec || curBitrate) parts.push(((curCodec ? curCodec + ' ' : '') + (curBitrate ? curBitrate + ' kbps' : '')).trim());
-        const metaLine = parts.join('  \u00B7  ');
-        if (metaLine) {
-            gr.GdiDrawText(metaLine, fMeta, THEME.textMuted, infoX, cy, infoW, 16, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    // High-Visibility Color-Coded Broadcast Telemetry Line (Station | Genre | Audio Spec)
+    if (cy + 18 <= rowY - 2) {
+        let mx = infoX;
+        const maxRight = infoX + infoW;
+        const stationLabel = (curStation && curStation.name) ? curStation.name : '';
+        const genreLabel = curTags.length ? curTags.slice(0, 2).join(' / ') : '';
+        const specParts = [];
+        if (curCodec) specParts.push(curCodec);
+        if (curBitrate) specParts.push(curBitrate + ' kbps');
+        if (curSampleRate) specParts.push(curSampleRate);
+        if (curChannels) specParts.push(curChannels);
+        const specLabel = specParts.join(' \u00B7 ');
+
+        const segs = [];
+        if (stationLabel) segs.push({ text: stationLabel, col: THEME.amber, font: fMetaBold });
+        if (genreLabel) segs.push({ text: genreLabel, col: THEME.textSecondary, font: fMeta });
+        if (specLabel) segs.push({ text: specLabel, col: THEME.info, font: fMetaBold });
+
+        for (let i = 0; i < segs.length; i++) {
+            if (mx >= maxRight - 24) break;
+            if (i > 0) {
+                const sepW = 18;
+                if (mx + sepW >= maxRight - 16) break;
+                gr.GdiDrawText('\u00B7', fMeta, THEME.textMuted, mx, cy, sepW, 18, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                mx += sepW;
+            }
+            const seg = segs[i];
+            const needW = Math.ceil(gr.CalcTextWidth(seg.text, seg.font)) + 4;
+            const drawW = Math.min(needW, maxRight - mx);
+            gr.GdiDrawText(seg.text, seg.font, seg.col, mx, cy, drawW, 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            mx += drawW;
         }
     }
 
-    // Bottom tactile row: 5-star Rating + Swap A/T mechanical toggle + Lyrics indicator
+    // Bottom tactile row: 5-star Rating + SWAP A/T + COPY + YT (YouTube lookup) + Lyrics status
     starRects = [];
-    if (rowY + 20 <= cardY + cardH - 2) {
+    actionRects = [];
+    if (rowY + rowH <= cardY + cardH - 2) {
         let sx = infoX;
         for (let s = 1; s <= 5; s++) {
-            const r = { idx: s, x: sx, y: rowY, w: 19, h: 20 };
+            const r = { idx: s, x: sx, y: rowY, w: 22, h: rowH };
             starRects.push(r);
             const filled = (hotStar > 0 ? s <= hotStar : s <= curRating);
             gr.GdiDrawText(filled ? '\u2605' : '\u2606', fStar, filled ? THEME.amber : THEME.textMuted, r.x, r.y, r.w, r.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            sx += 19;
+            sx += 22;
         }
 
         sx += 10;
-        const swapLabel = curReverse ? 'A/T SWAPPED' : 'SWAP A/T';
-        const swW = Math.ceil(gr.CalcTextWidth(swapLabel, fMeta)) + 14;
-        swapRect = { x: sx, y: rowY, w: swW, h: 20 };
-        if (sx + swW < infoX + infoW) {
-            drawBevelButton(
-                gr,
-                swapRect.x, swapRect.y, swapRect.w, swapRect.h,
-                curReverse ? THEME.surfaceActive : (hotSwap ? THEME.surface3 : THEME.surface2),
-                curReverse ? THEME.amber : (hotSwap ? THEME.textMuted : THEME.border),
-                !!curReverse,
-                curReverse ? THEME.amber : null
-            );
-            gr.GdiDrawText(swapLabel, fMeta, curReverse || hotSwap ? THEME.textPrimary : THEME.textSecondary, swapRect.x, swapRect.y, swapRect.w, swapRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            sx += swW + 12;
-        } else {
-            swapRect = { x: 0, y: 0, w: 0, h: 0 };
+        const buttons = [
+            { id: 'swap', label: curReverse ? 'A/T SWAPPED' : 'SWAP A/T', active: !!curReverse, activeCol: THEME.amber },
+            { id: 'copy', label: 'COPY', active: false, activeCol: THEME.accent },
+            { id: 'youtube', label: 'YT SEARCH', active: false, activeCol: THEME.danger },
+        ];
+        for (let b = 0; b < buttons.length; b++) {
+            const btn = buttons[b];
+            const bw = Math.ceil(gr.CalcTextWidth(btn.label, fBtn)) + 16;
+            if (sx + bw > infoX + infoW) break;
+            const rect = { id: btn.id, x: sx, y: rowY, w: bw, h: rowH };
+            actionRects.push(rect);
+            const isHot = (hotBtn === btn.id);
+            const bg = btn.active ? THEME.surfaceActive : (isHot ? THEME.surface3 : THEME.surface2);
+            const bd = btn.active ? btn.activeCol : (isHot ? THEME.textSecondary : THEME.border);
+            const fg = btn.active || isHot ? THEME.textPrimary : THEME.textSecondary;
+            drawBevelButton(gr, rect.x, rect.y, rect.w, rect.h, bg, bd, btn.active, btn.active ? btn.activeCol : null);
+            gr.GdiDrawText(btn.label, fBtn, fg, rect.x, rect.y, rect.w, rect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            sx += bw + 8;
         }
 
         if (lyricsStatus && sx + 70 < infoX + infoW) {
-            gr.GdiDrawText('\u266B ' + lyricsStatus, fMeta, THEME.accent, sx, rowY, infoX + infoW - sx, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            gr.GdiDrawText('\u266B ' + lyricsStatus, fMetaBold, THEME.accent, sx + 4, rowY, infoX + infoW - sx - 4, rowH, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
-    } else {
-        swapRect = { x: 0, y: 0, w: 0, h: 0 };
     }
 }
 
@@ -739,17 +807,43 @@ function starAt(x, y) {
     return 0;
 }
 
-function inSwap(x, y) {
-    return swapRect.w > 0 && x >= swapRect.x && x <= swapRect.x + swapRect.w && y >= swapRect.y && y <= swapRect.y + swapRect.h;
+function actionAt(x, y) {
+    for (let i = 0; i < actionRects.length; i++) {
+        const r = actionRects[i];
+        if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r.id;
+    }
+    return '';
+}
+
+function copyNowPlaying() {
+    const label = (curArtist && curTitle && curArtist.toLowerCase() !== curTitle.toLowerCase())
+        ? (curArtist + ' - ' + curTitle)
+        : (curTitle || curArtist || '');
+    if (!label) return false;
+    try {
+        utils.SetClipboardText(label);
+        window.NotifyOthers('notify', 'Copied: ' + label);
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+function lookupNowPlayingYouTube() {
+    const url = youtubeSearchUrl(curArtist, curTitle);
+    if (!url) return false;
+    const ok = openUrlExternal(url);
+    if (ok) window.NotifyOthers('notify', 'Opening YouTube lookup...');
+    return ok;
 }
 
 function on_mouse_move(x, y) {
     const nextStar = starAt(x, y);
-    const nextSwap = inSwap(x, y);
-    if (nextStar !== hotStar || nextSwap !== hotSwap) {
+    const nextBtn = nextStar ? '' : actionAt(x, y);
+    if (nextStar !== hotStar || nextBtn !== hotBtn) {
         hotStar = nextStar;
-        hotSwap = nextSwap;
-        window.SetCursor((hotStar || hotSwap) ? IDC_HAND : IDC_ARROW);
+        hotBtn = nextBtn;
+        window.SetCursor((hotStar || hotBtn) ? IDC_HAND : IDC_ARROW);
         invalidateStaticCard();
         window.Repaint();
     }
@@ -757,10 +851,10 @@ function on_mouse_move(x, y) {
 
 function on_mouse_leave() {
     downStar = 0;
-    downSwap = false;
-    if (hotStar || hotSwap) {
+    downBtn = '';
+    if (hotStar || hotBtn) {
         hotStar = 0;
-        hotSwap = false;
+        hotBtn = '';
         window.SetCursor(IDC_ARROW);
         invalidateStaticCard();
         window.Repaint();
@@ -769,14 +863,14 @@ function on_mouse_leave() {
 
 function on_mouse_lbtn_down(x, y) {
     downStar = starAt(x, y);
-    downSwap = inSwap(x, y);
+    downBtn = downStar ? '' : actionAt(x, y);
 }
 
 function on_mouse_lbtn_up(x, y) {
     const wasStar = downStar;
-    const wasSwap = downSwap;
+    const wasBtn = downBtn;
     downStar = 0;
-    downSwap = false;
+    downBtn = '';
     const curStar = starAt(x, y);
     if (curStar > 0 && curStar === wasStar) {
         const np = fb.GetNowPlaying();
@@ -791,21 +885,32 @@ function on_mouse_lbtn_up(x, y) {
         }
         return;
     }
-    if (wasSwap && inSwap(x, y)) {
-        curReverse = curReverse ? 0 : 1;
-        refreshNowPlaying(true);
+    const curBtn = actionAt(x, y);
+    if (wasBtn && curBtn === wasBtn) {
+        if (curBtn === 'swap') {
+            curReverse = curReverse ? 0 : 1;
+            refreshNowPlaying(true);
+        } else if (curBtn === 'copy') {
+            copyNowPlaying();
+        } else if (curBtn === 'youtube') {
+            lookupNowPlayingYouTube();
+        }
     }
 }
 
 function on_mouse_rbtn_up(x, y) {
     const m = window.CreatePopupMenu();
     m.AppendMenuItem(0, 1, 'Refresh Cover Art & Lyrics');
+    m.AppendMenuItem(0, 4, 'Copy Artist - Title');
+    m.AppendMenuItem(0, 5, 'Search Playing Track on YouTube');
     m.AppendMenuItem(curReverse ? 8 : 0, 2, 'Swap Stream Artist / Title');
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 3, 'Configure Tuner Faceplate...');
     const idx = m.TrackPopupMenu(x, y);
     if (idx === 1) refreshNowPlaying(true);
     else if (idx === 2) { curReverse = curReverse ? 0 : 1; refreshNowPlaying(true); }
+    else if (idx === 4) copyNowPlaying();
+    else if (idx === 5) lookupNowPlayingYouTube();
     else if (idx === 3) window.ShowConfigure();
     return true;
 }
@@ -824,9 +929,14 @@ function on_playback_dynamic_info() {
     if (!np) return;
     const nextCodec = (evalTF('[%codec%]') || curCodec).toUpperCase();
     const nextBitrate = evalTF('[%bitrate%]') || curBitrate;
-    if (nextCodec !== curCodec || nextBitrate !== curBitrate) {
+    const nextSampleRate = formatSampleRate(evalTF('[%samplerate%]')) || curSampleRate;
+    const rawCh = evalTF('[%channels%]').trim();
+    const nextChannels = rawCh ? (rawCh === '2' ? 'Stereo' : (rawCh === '1' ? 'Mono' : rawCh)) : curChannels;
+    if (nextCodec !== curCodec || nextBitrate !== curBitrate || nextSampleRate !== curSampleRate || nextChannels !== curChannels) {
         curCodec = nextCodec;
         curBitrate = nextBitrate;
+        curSampleRate = nextSampleRate;
+        curChannels = nextChannels;
         invalidateStaticCard();
         window.Repaint();
     }

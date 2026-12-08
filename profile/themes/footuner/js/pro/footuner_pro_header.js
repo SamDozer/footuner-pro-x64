@@ -116,6 +116,72 @@ function ml_get_ids() {
     } catch (e) {}
 }
 
+// Self-contained fallback shims so legacy directory modules (tunein/crb/live365/icecast)
+// work reliably on clean GitHub clones even when profile/themes/footuner/js/samples/ is absent.
+function ensureLegacyHelperGlobals() {
+    const g = (typeof globalThis !== 'undefined') ? globalThis : this;
+    if (typeof g.ONE_DAY === 'undefined') g.ONE_DAY = 86400000;
+    if (typeof g.MF_STRING === 'undefined') g.MF_STRING = 0x00000000;
+    if (typeof g.MF_GRAYED === 'undefined') g.MF_GRAYED = 0x00000001;
+    if (typeof g.MF_CHECKED === 'undefined') g.MF_CHECKED = 0x00000008;
+    if (typeof g.MF_MENUBARBREAK === 'undefined') g.MF_MENUBARBREAK = 0x00000020;
+    if (typeof g.fso === 'undefined') {
+        try { g.fso = new ActiveXObject('Scripting.FileSystemObject'); } catch (e) {}
+    }
+    if (typeof g.WshShell === 'undefined') {
+        try { g.WshShell = new ActiveXObject('WScript.Shell'); } catch (e) {}
+    }
+    if (typeof g._isFile !== 'function') {
+        g._isFile = function (file) {
+            try { return !!(file && utils.FileTest(file, 'e')); } catch (e) { return false; }
+        };
+    }
+    if (typeof g._fileExpired !== 'function') {
+        g._fileExpired = function (file, period) {
+            try {
+                if (!file || !g._isFile(file)) return true;
+                if (g.fso && typeof g.fso.GetFile === 'function') {
+                    const lastMod = Date.parse(String(g.fso.GetFile(file).DateLastModified));
+                    if (!isNaN(lastMod)) return (Date.now() - lastMod) > (period || g.ONE_DAY);
+                }
+            } catch (e) {}
+            return false;
+        };
+    }
+    if (typeof g._jsonParse !== 'function') {
+        g._jsonParse = function (value) {
+            try {
+                return JSON.parse(String(value || '').replace(/^\uFEFF/, ''));
+            } catch (e) {
+                return [];
+            }
+        };
+    }
+    if (typeof g._fbSanitise !== 'function') {
+        g._fbSanitise = function (value) {
+            return FT_PRO.sanitizeFilename(value);
+        };
+    }
+    if (typeof g._ === 'undefined') {
+        g._ = {
+            forEach: function (collection, iteratee) {
+                if (!collection || typeof iteratee !== 'function') return collection;
+                if (Array.isArray(collection)) {
+                    for (let i = 0; i < collection.length; i++) {
+                        if (iteratee(collection[i], i, collection) === false) break;
+                    }
+                } else {
+                    const ks = Object.keys(collection);
+                    for (let i = 0; i < ks.length; i++) {
+                        if (iteratee(collection[ks[i]], ks[i], collection) === false) break;
+                    }
+                }
+                return collection;
+            },
+        };
+    }
+}
+
 // Lazy loader for legacy directory libraries + 4 directory modules (zero startup parse overhead)
 function ensureDirModulesLoaded() {
     if (_dirModulesLoaded) return true;
@@ -123,17 +189,38 @@ function ensureDirModulesLoaded() {
     if (!xmlhttp) {
         try { xmlhttp = new ActiveXObject('Microsoft.XMLHTTP'); } catch (e) {}
     }
-    const libs = [
-        'themes\\footuner\\js\\samples\\complete\\js\\lodash.min.js',
-        'themes\\footuner\\js\\samples\\complete\\js\\helpers.js',
-        'themes\\footuner\\bin\\he.js',
+    const compBase = (typeof fb.ComponentPath === 'string' && fb.ComponentPath) ? fb.ComponentPath : '';
+    const libGroups = [
+        [
+            fb.ProfilePath + 'themes\\footuner\\js\\samples\\complete\\js\\lodash.min.js',
+            compBase ? (compBase + 'samples\\complete\\js\\lodash.min.js') : '',
+        ],
+        [
+            fb.ProfilePath + 'themes\\footuner\\js\\samples\\complete\\js\\helpers.js',
+            compBase ? (compBase + 'samples\\complete\\js\\helpers.js') : '',
+        ],
+        [
+            fb.ProfilePath + 'themes\\footuner\\bin\\he.js',
+        ],
     ];
-    for (let i = 0; i < libs.length; i++) {
-        const p = fb.ProfilePath + libs[i];
-        if (utils.FileTest(p, 'e')) include(p);
+    for (let i = 0; i < libGroups.length; i++) {
+        const candidates = libGroups[i];
+        for (let k = 0; k < candidates.length; k++) {
+            const p = candidates[k];
+            if (p && utils.FileTest(p, 'e')) {
+                try { include(p); } catch (e) {}
+                break;
+            }
+        }
     }
     // Re-bind Header's cleanup immediately so helpers.js's function on_script_unload() cannot clobber it
     if (typeof _headerScriptUnload === 'function') on_script_unload = _headerScriptUnload;
+
+    // Guarantee all required helper globals exist even if both profile & component samples folders are absent
+    ensureLegacyHelperGlobals();
+    FT_PRO.ensureDir(mtags_folder);
+    FT_PRO.ensureDir(temp_folder);
+    FT_PRO.ensureDir(FT_PRO.STATIONS_DIR);
 
     const mods = [
         'themes\\footuner\\js\\tunein.js',
@@ -149,12 +236,6 @@ function ensureDirModulesLoaded() {
             console.log('FooTuner Pro dir module load warn:', mods[i], String(e));
         }
     }
-    try {
-        if (typeof fso !== 'undefined') {
-            if (!fso.FolderExists(mtags_folder)) fso.CreateFolder(mtags_folder);
-            if (!fso.FolderExists(temp_folder)) fso.CreateFolder(temp_folder);
-        }
-    } catch (e) {}
     return true;
 }
 
@@ -185,11 +266,14 @@ var FT_HEADER = (function () {
         DT_NOPREFIX: H_NOPREFIX, DT_END_ELLIPSIS: H_ELLIPSIS,
         IDC_ARROW: H_ARROW, IDC_HAND: H_HAND,
         THEME, RGBA, blendCol, withAlpha, makeFont, makeMonoFont, drawBevelButton,
-        evalTF, addPlaylistFileNative, MASTER_M3U_PATH,
+        evalTF, addPlaylistFileNative, addDirectStation, formatSampleRate,
+        exportCatalogToM3u, exportCatalogToCsv, importStationsFromFile,
+        MASTER_M3U_PATH, STATIONS_DIR,
     } = FT_PRO;
 
-    const hdrSettingsFile = (typeof settings_file !== 'undefined') ? settings_file : (fb.FoobarPath + 'user-data\\settings.ini');
-    const hdrUrlBat = (typeof url2mtag_bat !== 'undefined') ? url2mtag_bat : ('"' + fb.ProfilePath + 'themes\\footuner\\bin\\url2mtag.bat"');
+    // Derive paths directly (never inspect tunein.js/icecast.js lexical consts -> eliminates SpiderMonkey TDZ risk)
+    const hdrSettingsFile = fb.FoobarPath + 'user-data\\settings.ini';
+    const hdrUrlBat = '"' + fb.ProfilePath + 'themes\\footuner\\bin\\url2mtag.bat"';
 
     let ww = 0, wh = 0;
     let hotId = '';
@@ -198,8 +282,10 @@ var FT_HEADER = (function () {
     let dragVol = false;
     let statusNote = '';
     let statusTimer = null;
+    let sleepEndMs = 0;
+    let sleepTimer = null;
     let recordingActive = false;
-    let cachedStreamBadge = 'Idle \u00B7 Ready';
+    let cachedStreamBadge = 'STANDBY';
 
     try {
         recordingActive = String(utils.ReadINI(hdrSettingsFile, 'streamwriter', 'recording') || '0') === '1';
@@ -207,24 +293,61 @@ var FT_HEADER = (function () {
         recordingActive = false;
     }
 
-    const fBrand = makeMonoFont(12, true);
-    const fBadge = makeMonoFont(8.5, true);
-    const fBtn = makeFont(10.5, false);
-    const fBtnBold = makeFont(10.5, true);
-    const fSmall = makeMonoFont(9.5, false);
+    const fBrand = makeMonoFont(13.5, true);
+    const fBadge = makeMonoFont(10, true);
+    const fBtn = makeFont(11.5, false);
+    const fBtnBold = makeFont(11.5, true);
+    const fSmall = makeMonoFont(11, true);
 
     let hitZones = [];
     let volRect = { x: 0, y: 0, w: 0, h: 0 };
 
+    function getSleepRemainingMin() {
+        if (!sleepEndMs) return 0;
+        const rem = sleepEndMs - Date.now();
+        return rem > 0 ? Math.ceil(rem / 60000) : 0;
+    }
+
+    function clearSleepTimer() {
+        sleepEndMs = 0;
+        if (sleepTimer) { clearInterval(sleepTimer); sleepTimer = null; }
+    }
+
+    function setSleepTimer(minutes) {
+        clearSleepTimer();
+        const mins = Math.max(0, Math.floor(Number(minutes) || 0));
+        if (!mins) {
+            setTempStatus('Sleep timer off');
+            return;
+        }
+        sleepEndMs = Date.now() + mins * 60000;
+        sleepTimer = setInterval(() => {
+            if (!sleepEndMs) { clearSleepTimer(); return; }
+            if (Date.now() >= sleepEndMs) {
+                clearSleepTimer();
+                try { fb.Stop(); } catch (e) {}
+                setTempStatus('Sleep timer stopped playback');
+                return;
+            }
+            refreshStreamBadge(true);
+        }, 15000);
+        setTempStatus('Sleep timer: ' + mins + 'm');
+    }
+
     function computeStreamBadge() {
         if (statusNote) return statusNote;
-        if (!fb.IsPlaying) return 'STANDBY';
-        if (fb.IsPaused) return 'PAUSED';
+        const sleepMin = getSleepRemainingMin();
+        const sleepPrefix = sleepMin > 0 ? ('SLEEP ' + sleepMin + 'm \u00B7 ') : '';
+        if (!fb.IsPlaying) return sleepPrefix + 'STANDBY';
+        if (fb.IsPaused) return sleepPrefix + 'PAUSED';
         const codec = evalTF('[%codec%]');
         const br = evalTF('[%bitrate%]');
-        if (codec && br) return 'ON AIR \u00B7 ' + codec.toUpperCase() + ' ' + br + 'K';
-        if (codec) return 'ON AIR \u00B7 ' + codec.toUpperCase();
-        return 'ON AIR';
+        const sr = formatSampleRate(evalTF('[%samplerate%]'));
+        const parts = ['ON AIR'];
+        if (codec && br) parts.push(codec.toUpperCase() + ' ' + br + 'K');
+        else if (codec) parts.push(codec.toUpperCase());
+        if (sr) parts.push(sr);
+        return sleepPrefix + parts.join(' \u00B7 ');
     }
 
     function refreshStreamBadge(repaintIfChanged) {
@@ -268,6 +391,13 @@ var FT_HEADER = (function () {
             setTempStatus('URL must start with http:// or https://');
             return;
         }
+        // Zero-binary direct stream registration for clean installs without ffprobe.exe / jq.exe
+        const hasProber = utils.FileTest(ffprobe_exe, 'e') && utils.FileTest(jq_exe, 'e');
+        if (!hasProber) {
+            const added = addDirectStation({ url: url }, true);
+            setTempStatus(added ? ('Added & tuning: ' + added.name) : 'Failed to add stream');
+            return;
+        }
         setTempStatus('Probing stream...');
         try {
             ensureDirModulesLoaded();
@@ -281,6 +411,26 @@ var FT_HEADER = (function () {
             getShell().Run(cmd, 0, false);
         } catch (e) {
             setTempStatus('Failed to run url2mtag');
+        }
+    }
+
+    function importStationsDialog() {
+        let fp = '';
+        try {
+            fp = utils.InputBox(
+                window.ID,
+                'Path to .m3u / .m3u8 playlist or PyRadio .csv (Name,URL):',
+                'FooTuner Pro - Import Stations',
+                STATIONS_DIR + 'stations.csv',
+                false
+            );
+        } catch (e) { return; }
+        if (!fp || !String(fp).trim()) return;
+        const res = importStationsFromFile(fp);
+        if (res.ok) {
+            setTempStatus(res.added ? ('Imported ' + res.added + ' stations') : 'All stations already in catalog');
+        } else {
+            setTempStatus('No valid streams found in file');
         }
     }
 
@@ -348,10 +498,10 @@ var FT_HEADER = (function () {
         const compact = ww < 1180;
         const ultraCompact = ww < 900;
         const cy = Math.floor(wh / 2);
-        const pillH = Math.max(18, Math.min(30, wh - 14));
+        const pillH = Math.max(20, Math.min(34, wh - 14));
         const pillY = cy - Math.floor(pillH / 2);
-        const playSz = Math.max(20, Math.min(36, wh - 10));
-        const smSz = Math.max(18, Math.min(28, wh - 14));
+        const playSz = Math.max(22, Math.min(38, wh - 10));
+        const smSz = Math.max(20, Math.min(30, wh - 14));
 
         // 1. Right cluster FIRST (guarantees zero overlap with transport at any width)
         let rx = ww - 12;
@@ -378,21 +528,21 @@ var FT_HEADER = (function () {
         const rightStartX = rx;
 
         // 2. Left brand area
-        const brandEndX = 14 + (ultraCompact ? 20 : 122);
+        const brandEndX = 14 + (ultraCompact ? 20 : 130);
 
         // 3. Center transport cluster (clamped strictly inside [brandEndX, rightStartX])
         const showRec = ww >= 460;
-        const recW = compact ? 42 : 50;
+        const recW = compact ? 46 : 54;
         const gapSm = ww < 400 ? 4 : 8;
         const clusterW = smSz + gapSm + playSz + gapSm + smSz + gapSm + smSz + (showRec ? (10 + recW) : 0);
 
         // Reserve directory buttons budget on wide/medium widths so all 5 buttons fit at >= 1200px
         const dirs = [
-            { id: 'dir_crb', label: compact ? 'CRB' : 'RadioBrowser', w: compact ? 42 : 94, tip: 'Search Community Radio Browser' },
-            { id: 'dir_tunein', label: 'TuneIn', w: compact ? 50 : 60, tip: 'Browse TuneIn Radio Directory' },
-            { id: 'dir_live365', label: compact ? 'L365' : 'Live365', w: compact ? 42 : 64, tip: 'Browse Live365 Directory' },
-            { id: 'dir_icecast', label: compact ? 'Ice' : 'Icecast', w: compact ? 38 : 62, tip: 'Browse Icecast Directory' },
-            { id: 'dir_url', label: compact ? '+ URL' : '+ Stream', w: compact ? 46 : 72, tip: 'Add custom radio URL' },
+            { id: 'dir_crb', label: compact ? 'CRB' : 'RadioBrowser', w: compact ? 44 : 102, tip: 'Search Community Radio Browser' },
+            { id: 'dir_tunein', label: 'TuneIn', w: compact ? 52 : 64, tip: 'Browse TuneIn Radio Directory' },
+            { id: 'dir_live365', label: compact ? 'L365' : 'Live365', w: compact ? 44 : 68, tip: 'Browse Live365 Directory' },
+            { id: 'dir_icecast', label: compact ? 'Ice' : 'Icecast', w: compact ? 40 : 64, tip: 'Browse Icecast Directory' },
+            { id: 'dir_url', label: compact ? '+ URL' : '+ Stream', w: compact ? 48 : 76, tip: 'Add custom radio URL' },
         ];
         const totalDirW = dirs.reduce((s, d) => s + d.w, 0) + (dirs.length - 1) * 5;
         const preferredCenterX = Math.floor((ww - clusterW) / 2);
@@ -512,8 +662,22 @@ var FT_HEADER = (function () {
     function showAppMenu(x, y) {
         try {
             const m = window.CreatePopupMenu();
+            const sleepSub = window.CreatePopupMenu();
+            const rem = getSleepRemainingMin();
+            sleepSub.AppendMenuItem(rem === 0 ? 8 : 0, 20, 'Off');
+            sleepSub.AppendMenuItem(0, 21, '15 minutes');
+            sleepSub.AppendMenuItem(0, 22, '30 minutes');
+            sleepSub.AppendMenuItem(0, 23, '45 minutes');
+            sleepSub.AppendMenuItem(0, 24, '60 minutes');
+            sleepSub.AppendMenuItem(0, 25, '90 minutes');
+
             m.AppendMenuItem(0, 1, 'Load All Internet Radio Stations (.m3u8)');
             m.AppendMenuItem(0, 2, 'Add Radio Stream by URL...');
+            m.AppendMenuItem(0, 10, 'Import Stations (.m3u8 / PyRadio .csv)...');
+            m.AppendMenuItem(0, 11, 'Export Stations to M3U8');
+            m.AppendMenuItem(0, 12, 'Export Stations to CSV (PyRadio format)');
+            m.AppendMenuItem(0x800, 0, '');
+            sleepSub.AppendTo(m, 0, rem > 0 ? ('Sleep Timer (' + rem + 'm left)') : 'Sleep Timer');
             m.AppendMenuItem(0x800, 0, '');
             m.AppendMenuItem(0, 3, 'Preferences...');
             m.AppendMenuItem(0, 4, 'View Console');
@@ -522,6 +686,19 @@ var FT_HEADER = (function () {
             const idx = m.TrackPopupMenu(x, y);
             if (idx === 1) loadAllRadioPlaylist();
             else if (idx === 2) addStreamByUrl();
+            else if (idx === 10) importStationsDialog();
+            else if (idx === 11) {
+                const r = exportCatalogToM3u();
+                setTempStatus(r.ok ? ('Exported ' + r.count + ' stations -> Internet Radio.m3u8') : 'M3U8 export failed');
+            } else if (idx === 12) {
+                const r = exportCatalogToCsv();
+                setTempStatus(r.ok ? ('Exported ' + r.count + ' stations -> stations.csv') : 'CSV export failed');
+            } else if (idx === 20) setSleepTimer(0);
+            else if (idx === 21) setSleepTimer(15);
+            else if (idx === 22) setSleepTimer(30);
+            else if (idx === 23) setSleepTimer(45);
+            else if (idx === 24) setSleepTimer(60);
+            else if (idx === 25) setSleepTimer(90);
             else if (idx === 3) fb.ShowPreferences();
             else if (idx === 4) fb.ShowConsole();
             else if (idx === 5) window.ShowConfigure();
@@ -533,11 +710,14 @@ var FT_HEADER = (function () {
     return {
         setTempStatus,
         refreshStreamBadge,
+        setSleepTimer,
+        getSleepRemainingMin,
         getLayoutDebug() {
             return { hitZones: hitZones.slice(), volRect: { ...volRect }, ww, wh };
         },
         unload() {
             if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
+            clearSleepTimer();
             dragVol = false;
         },
         on_size(w, h) {
@@ -562,9 +742,9 @@ var FT_HEADER = (function () {
             gr.FillSolidRect(13, cy - 3, 6, 6, isPlaying ? THEME.accent : THEME.textMuted);
             gr.DrawRect(12, cy - 4, 7, 7, 1, THEME.border);
             if (ww >= 900) {
-                gr.GdiDrawText('FOO-TUNER', fBrand, THEME.textPrimary, 26, 0, 82, wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
-                gr.GdiDrawText('FM', fBadge, THEME.amber, 104, 0, 20, wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
-                gr.FillSolidRect(128, 12, 1, wh - 24, THEME.borderSoft);
+                gr.GdiDrawText('FOO-TUNER', fBrand, THEME.textPrimary, 26, 0, 88, wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
+                gr.GdiDrawText('FM', fBadge, THEME.amber, 111, 0, 22, wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
+                gr.FillSolidRect(136, 12, 1, wh - 24, THEME.borderSoft);
             }
 
             const recActive = recordingActive;
@@ -610,13 +790,15 @@ var FT_HEADER = (function () {
             const avail = volLeft - trRight - 24;
             if (avail > 100 && wh >= 34) {
                 const badgeTxt = cachedStreamBadge;
-                const bw = Math.min(avail, Math.max(92, Math.ceil(gr.CalcTextWidth(badgeTxt, fSmall)) + 20));
+                const bw = Math.min(avail, Math.max(96, Math.ceil(gr.CalcTextWidth(badgeTxt, fSmall)) + 22));
                 const bx = trRight + Math.floor((volLeft - trRight - bw) / 2);
-                const by = cy - 12;
+                const bh = Math.min(28, wh - 14);
+                const by = cy - Math.floor(bh / 2);
+                const hasSleep = getSleepRemainingMin() > 0;
                 gr.SetSmoothingMode(0);
-                gr.FillSolidRect(bx, by, bw, 24, THEME.canvas);
-                gr.DrawRect(bx, by, bw - 1, 23, 1, isPlaying ? withAlpha(THEME.accent, 110) : THEME.border);
-                gr.GdiDrawText(badgeTxt, fSmall, isPlaying ? THEME.accent : THEME.textSecondary, bx + 8, by, bw - 16, 24, H_CENTER | H_VCENTER | H_SINGLE | H_ELLIPSIS | H_NOPREFIX);
+                gr.FillSolidRect(bx, by, bw, bh, THEME.canvas);
+                gr.DrawRect(bx, by, bw - 1, bh - 1, 1, hasSleep ? THEME.amber : (isPlaying ? withAlpha(THEME.accent, 140) : THEME.border));
+                gr.GdiDrawText(badgeTxt, fSmall, hasSleep ? THEME.amber : (isPlaying ? THEME.accent : THEME.textSecondary), bx + 8, by, bw - 16, bh, H_CENTER | H_VCENTER | H_SINGLE | H_ELLIPSIS | H_NOPREFIX);
             }
 
             // Vintage linear attenuator fader slider with scale tick marks

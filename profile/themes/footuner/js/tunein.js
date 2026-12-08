@@ -1,13 +1,14 @@
 //Tunein
 
 const userdata_folder = fb.FoobarPath + "user-data\\";
-
-if (!fso.FolderExists(userdata_folder))
-    fso.CreateFolder(userdata_folder);
-
 const settings_file = userdata_folder + 'settings.ini';
 const tunein2mtag_bat = fb.ProfilePath + "themes\\footuner\\bin\\tunein2mtag.bat";
 const tunein_ico = fb.ProfilePath + "themes\\footuner\\images\\buttons\\tunein.png";
+
+try {
+    const _tiFso = (typeof fso !== 'undefined' && fso) ? fso : new ActiveXObject('Scripting.FileSystemObject');
+    if (!_tiFso.FolderExists(userdata_folder)) _tiFso.CreateFolder(userdata_folder);
+} catch (e) {}
 
 let urlreg = new RegExp("http*.://", "i");
 let plsreg = new RegExp("File*.*=", "i");

@@ -5,21 +5,26 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 
 const {
     DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
-    IDC_ARROW, IDC_HAND, THEME, withAlpha, makeFont, makeMonoFont,
+    IDC_ARROW, IDC_HAND, THEME, withAlpha, makeFont, makeMonoFont, drawBevelButton,
     safePushClip, safePopClip, getCachedLogo, drawBitmapFit,
     loadCatalog, findStation, playStation, handleLocationsAdded, initialsFromName, colorFromString,
+    exportCatalogToM3u, exportCatalogToCsv, importStationsFromFile, STATIONS_DIR,
 } = FT_PRO;
 
 let ww = 0, wh = 0;
 let allStations = [];
 let filteredStations = [];
+let displayRows = [];
+let totalListH = 0;
 let filterQuery = '';
+let groupMode = !!window.GetProperty('ft_stations_grouped', false);
+const collapsedGroups = new Set();
 let scrollY = 0;
-let hotIdx = -1;
-let downIdx = -1;
+let hotRowIdx = -1;
 let downTarget = '';
 let hotSearch = false;
 let hotClear = false;
+let hotGroupBtn = false;
 let lastMouseX = -1;
 let lastMouseY = -1;
 let activeUrl = '';
@@ -27,17 +32,63 @@ let activeUrl = '';
 const logoCache = new Map();
 
 const HEADER_H = 74;
-const ROW_H = 76;
-const THUMB_SZ = 58;
+const ROW_H = 80;
+const GROUP_H = 30;
+const THUMB_SZ = 60;
 
-const fSection = makeMonoFont(9.5, true);
-const fSearch = makeFont(10.5, false);
-const fName = makeFont(12, true);
-const fSub = makeFont(9.5, false);
-const fInit = makeMonoFont(15, true);
+const fSection = makeMonoFont(11, true);
+const fGroupBtn = makeMonoFont(9.5, true);
+const fGroupHdr = makeMonoFont(10.5, true);
+const fSearch = makeFont(12, false);
+const fName = makeFont(13.5, true);
+const fSub = makeFont(11, false);
+const fInit = makeMonoFont(17, true);
 
-let searchRect = { x: 10, y: 34, w: 180, h: 30 };
+let searchRect = { x: 10, y: 34, w: 180, h: 32 };
 let clearRect = { x: 0, y: 0, w: 0, h: 0 };
+let groupBtnRect = { x: 0, y: 6, w: 42, h: 22 };
+
+function normalizeGroupName(genre) {
+    const raw = String(genre || '').split(/[,/|;]+/)[0].trim();
+    if (!raw || /^audio$/i.test(raw)) return 'Internet Radio';
+    return raw.length > 28 ? (raw.slice(0, 26).trim() + '\u2026') : raw;
+}
+
+function rebuildDisplayRows() {
+    displayRows = [];
+    let y = 0;
+    if (!groupMode) {
+        for (let i = 0; i < filteredStations.length; i++) {
+            displayRows.push({ kind: 'station', station: filteredStations[i], y: y, h: ROW_H });
+            y += ROW_H;
+        }
+        totalListH = y;
+        return;
+    }
+
+    const groups = new Map();
+    for (let i = 0; i < filteredStations.length; i++) {
+        const s = filteredStations[i];
+        const g = normalizeGroupName(s && s.genre);
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g).push(s);
+    }
+    const keys = [...groups.keys()].sort((a, b) => a.localeCompare(b));
+    for (let k = 0; k < keys.length; k++) {
+        const name = keys[k];
+        const items = groups.get(name);
+        const isCollapsed = collapsedGroups.has(name);
+        displayRows.push({ kind: 'group', name: name, count: items.length, collapsed: isCollapsed, y: y, h: GROUP_H });
+        y += GROUP_H;
+        if (!isCollapsed) {
+            for (let j = 0; j < items.length; j++) {
+                displayRows.push({ kind: 'station', station: items[j], y: y, h: ROW_H });
+                y += ROW_H;
+            }
+        }
+    }
+    totalListH = y;
+}
 
 function reloadStations(force) {
     allStations = loadCatalog(!!force);
@@ -54,15 +105,23 @@ function applyFilter() {
             (s.genre && s.genre.toLowerCase().indexOf(q) !== -1)
         );
     }
+    rebuildDisplayRows();
     clampScroll();
     window.Repaint();
 }
 
 function clampScroll() {
     const viewH = Math.max(0, wh - HEADER_H);
-    const totalH = filteredStations.length * ROW_H;
-    const maxScroll = Math.max(0, totalH - viewH);
+    const maxScroll = Math.max(0, totalListH - viewH);
     scrollY = Math.max(0, Math.min(maxScroll, scrollY));
+}
+
+function toggleGroupMode() {
+    groupMode = !groupMode;
+    try { window.SetProperty('ft_stations_grouped', groupMode); } catch (e) {}
+    rebuildDisplayRows();
+    clampScroll();
+    window.Repaint();
 }
 
 function syncActiveUrl() {
@@ -74,8 +133,9 @@ function syncActiveUrl() {
 function on_size(w, h) {
     ww = w || window.Width;
     wh = h || window.Height;
-    searchRect = { x: 10, y: 34, w: Math.max(40, ww - 20), h: 30 };
-    clearRect = { x: searchRect.x + searchRect.w - 26, y: searchRect.y + 3, w: 22, h: 24 };
+    searchRect = { x: 10, y: 34, w: Math.max(40, ww - 20), h: 32 };
+    clearRect = { x: searchRect.x + searchRect.w - 28, y: searchRect.y + 3, w: 24, h: 26 };
+    groupBtnRect = { x: Math.max(10, ww - 52), y: 7, w: 42, h: 21 };
     clampScroll();
 }
 
@@ -84,17 +144,33 @@ function on_paint(gr) {
     gr.FillSolidRect(ww - 1, 0, 1, wh, THEME.borderSoft);
     if (ww < 60 || wh < 60) return;
 
-    // 1. Header section title + count + recessed search bay (drawn ONCE cleanly)
+    // 1. Header section title + count + collapsible-groups toggle + recessed search bay (drawn ONCE cleanly)
     gr.SetSmoothingMode(0);
-    gr.GdiDrawText('STATION DIRECTORY', fSection, THEME.textMuted, 12, 10, Math.max(20, ww - 84), 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    gr.GdiDrawText(filteredStations.length + ' / ' + allStations.length, fSection, THEME.textMuted, ww - 76, 10, 64, 18, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    const countRight = groupBtnRect.x - 6;
+    const countW = ww >= 210 ? 58 : 0;
+    const titleW = Math.max(20, countRight - countW - 16);
+    gr.GdiDrawText('STATION DIRECTORY', fSection, THEME.textSecondary, 12, 8, titleW, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    if (countW > 0) {
+        gr.GdiDrawText(filteredStations.length + '/' + allStations.length, fSection, THEME.amber, countRight - countW, 8, countW, 20, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    }
+    if (ww >= 150) {
+        drawBevelButton(
+            gr,
+            groupBtnRect.x, groupBtnRect.y, groupBtnRect.w, groupBtnRect.h,
+            groupMode ? THEME.surfaceActive : (hotGroupBtn ? THEME.surface3 : THEME.surface2),
+            groupMode ? THEME.accent : (hotGroupBtn ? THEME.textSecondary : THEME.border),
+            groupMode,
+            groupMode ? THEME.accent : null
+        );
+        gr.GdiDrawText(groupMode ? 'GRP' : 'A-Z', fGroupBtn, groupMode || hotGroupBtn ? THEME.textPrimary : THEME.textSecondary, groupBtnRect.x, groupBtnRect.y, groupBtnRect.w, groupBtnRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
 
     gr.FillSolidRect(searchRect.x, searchRect.y, searchRect.w, searchRect.h, hotSearch ? THEME.surface2 : THEME.canvas);
     gr.DrawRect(searchRect.x, searchRect.y, searchRect.w - 1, searchRect.h - 1, 1,
-        filterQuery ? THEME.accent : (hotSearch ? THEME.textMuted : THEME.border));
+        filterQuery ? THEME.accent : (hotSearch ? THEME.textSecondary : THEME.border));
     const searchTxt = filterQuery ? filterQuery : 'Filter stations or genres...';
     gr.GdiDrawText(searchTxt, fSearch, filterQuery ? THEME.textPrimary : THEME.textMuted,
-        searchRect.x + 9, searchRect.y, Math.max(10, searchRect.w - (filterQuery ? 32 : 16)), searchRect.h,
+        searchRect.x + 10, searchRect.y, Math.max(10, searchRect.w - (filterQuery ? 34 : 18)), searchRect.h,
         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     if (filterQuery) {
         gr.GdiDrawText('\u2715', fSub, hotClear ? THEME.textPrimary : THEME.textSecondary,
@@ -103,38 +179,53 @@ function on_paint(gr) {
 
     gr.FillSolidRect(0, HEADER_H - 1, ww, 1, THEME.border);
 
-    // 2. Scrollable station cards (clipped strictly below header -> zero bleed, zero double-header overdraw)
+    // 2. Scrollable station cards & optional collapsible genre headers (clipped strictly below header)
     const viewY = HEADER_H;
     const viewH = wh - HEADER_H;
     if (viewH <= 10) return;
 
-    if (!filteredStations.length) {
-        gr.GdiDrawText(allStations.length ? 'No matching stations' : 'No stations in catalog', fSearch, THEME.textMuted, 12, viewY + 24, Math.max(20, ww - 24), 24, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if (!displayRows.length) {
+        const emptyMsg = allStations.length ? 'No matching stations' : 'No stations yet \u2014 click RadioBrowser or + Stream';
+        gr.GdiDrawText(emptyMsg, fSub, THEME.textSecondary, 12, viewY + 24, Math.max(20, ww - 24), 24, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         return;
     }
 
-    const startIdx = Math.max(0, Math.floor(scrollY / ROW_H));
-    const endIdx = Math.min(filteredStations.length - 1, Math.ceil((scrollY + viewH) / ROW_H));
-    const hasScroll = (filteredStations.length * ROW_H) > viewH;
+    const hasScroll = totalListH > viewH;
     const cardRightPad = hasScroll ? 14 : 10;
     const thumbInner = THUMB_SZ - 4;
 
     const clipped = safePushClip(gr, 0, viewY, Math.max(1, ww - 1), viewH);
     try {
-        for (let i = startIdx; i <= endIdx; i++) {
-            const s = filteredStations[i];
-            const ry = viewY + i * ROW_H - scrollY;
-            if (ry + ROW_H < viewY || ry > wh) continue;
+        for (let i = 0; i < displayRows.length; i++) {
+            const row = displayRows[i];
+            const ry = viewY + row.y - scrollY;
+            if (ry + row.h < viewY) continue;
+            if (ry > wh) break;
 
-            const isActive = activeUrl && s.url.toLowerCase() === activeUrl;
-            const isHot = (i === hotIdx);
+            const isHot = (i === hotRowIdx);
             const cx = 8;
-            const cy = ry + 4;
             const cw = Math.max(20, ww - cx - cardRightPad);
-            const ch = ROW_H - 8;
+
+            if (row.kind === 'group') {
+                const gy = ry + 3;
+                const gh = row.h - 6;
+                gr.SetSmoothingMode(0);
+                gr.FillSolidRect(cx, gy, cw, gh, isHot ? THEME.surface3 : THEME.surface2);
+                gr.DrawRect(cx, gy, cw - 1, gh - 1, 1, isHot ? THEME.textSecondary : THEME.border);
+                gr.FillSolidRect(cx, gy, 3, gh, row.collapsed ? THEME.textMuted : THEME.amber);
+                const caret = row.collapsed ? '\u25B8 ' : '\u25BE ';
+                gr.GdiDrawText(caret + row.name.toUpperCase(), fGroupHdr, THEME.textPrimary, cx + 10, gy, Math.max(16, cw - 48), gh, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                gr.GdiDrawText('(' + row.count + ')', fGroupBtn, THEME.amber, cx + cw - 38, gy, 30, gh, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                continue;
+            }
+
+            const s = row.station;
+            const isActive = activeUrl && s.url.toLowerCase() === activeUrl;
+            const cy = ry + 4;
+            const ch = row.h - 8;
 
             const bg = isActive ? THEME.surfaceActive : (isHot ? THEME.surface2 : THEME.surface1);
-            const bd = isActive ? THEME.accent : (isHot ? THEME.border : THEME.borderSoft);
+            const bd = isActive ? THEME.accent : (isHot ? THEME.textMuted : THEME.borderSoft);
             gr.SetSmoothingMode(0);
             gr.FillSolidRect(cx, cy, cw, ch, bg);
             gr.DrawRect(cx, cy, cw - 1, ch - 1, 1, bd);
@@ -143,7 +234,7 @@ function on_paint(gr) {
                 gr.FillSolidRect(cx, cy, 3, ch, THEME.accent);
             }
 
-            // Large crisp pre-scaled station logo frame (58x58)
+            // Large crisp pre-scaled station logo frame (60x60)
             const thumbX = cx + 10;
             const thumbY = cy + Math.floor((ch - THUMB_SZ) / 2);
             const logoEntry = getCachedLogo(logoCache, s.logo, thumbInner, thumbInner);
@@ -154,39 +245,42 @@ function on_paint(gr) {
             } else {
                 const c = colorFromString(s.name);
                 gr.FillSolidRect(thumbX, thumbY, THUMB_SZ, THUMB_SZ, THEME.canvas);
-                gr.DrawRect(thumbX, thumbY, THUMB_SZ - 1, THUMB_SZ - 1, 1, withAlpha(c, 120));
+                gr.DrawRect(thumbX, thumbY, THUMB_SZ - 1, THUMB_SZ - 1, 1, withAlpha(c, 150));
                 gr.GdiDrawText(initialsFromName(s.name), fInit, c, thumbX, thumbY, THUMB_SZ, THUMB_SZ, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
 
-            // Name + Genre/Bitrate subtitle
+            // Name + Genre/Bitrate/Format subtitle (high-visibility typography)
             const tx = thumbX + THUMB_SZ + 12;
             const tw = Math.max(20, cx + cw - tx - 10);
             const subParts = [];
             if (s.online === false) subParts.push('Offline');
             if (s.genre) subParts.push(s.genre);
-            if (s.bitrate) subParts.push(s.bitrate + 'k');
-            else if (s.format) subParts.push(s.format.toUpperCase());
+            if (s.bitrate) subParts.push(s.bitrate + ' kbps');
+            if (s.format) subParts.push(s.format.toUpperCase());
             const nameCol = isActive ? THEME.accent : (s.online === false ? THEME.textMuted : THEME.textPrimary);
-            gr.GdiDrawText(s.name, fName, nameCol, tx, cy + 12, tw, 22, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-            gr.GdiDrawText(subParts.join(' \u00B7 ') || 'Internet Radio', fSub, s.online === false ? THEME.textMuted : THEME.textSecondary, tx, cy + 38, tw, 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            gr.GdiDrawText(s.name, fName, nameCol, tx, cy + 12, tw, 24, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            gr.GdiDrawText(subParts.join(' \u00B7 ') || 'Internet Radio', fSub, s.online === false ? THEME.textMuted : THEME.textSecondary, tx, cy + 40, tw, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
     } finally {
         safePopClip(gr, clipped);
     }
 
-    // 3. Sleek thin dark scrollbar thumb (arc-safe)
+    // 3. Sleek dark scrollbar thumb
     if (hasScroll) {
-        const totalH = filteredStations.length * ROW_H;
-        const thumbH = Math.max(24, Math.min(viewH, Math.round((viewH / totalH) * viewH)));
-        const thumbY = viewY + Math.round((scrollY / Math.max(1, totalH - viewH)) * Math.max(0, viewH - thumbH));
-        gr.FillSolidRect(ww - 7, thumbY, 4, thumbH, THEME.border);
+        const thumbH = Math.max(24, Math.min(viewH, Math.round((viewH / totalListH) * viewH)));
+        const thumbY = viewY + Math.round((scrollY / Math.max(1, totalListH - viewH)) * Math.max(0, viewH - thumbH));
+        gr.FillSolidRect(ww - 7, thumbY, 4, thumbH, THEME.textMuted);
     }
 }
 
 function rowIndexAt(x, y) {
     if (y < HEADER_H || x < 4 || x > ww - 8) return -1;
-    const idx = Math.floor((y - HEADER_H + scrollY) / ROW_H);
-    return (idx >= 0 && idx < filteredStations.length) ? idx : -1;
+    const contentY = y - HEADER_H + scrollY;
+    for (let i = 0; i < displayRows.length; i++) {
+        const r = displayRows[i];
+        if (contentY >= r.y && contentY < r.y + r.h) return i;
+    }
+    return -1;
 }
 
 function inSearchRect(x, y) {
@@ -197,50 +291,59 @@ function inClearRect(x, y) {
     return !!(filterQuery && x >= clearRect.x && x <= clearRect.x + clearRect.w && y >= clearRect.y && y <= clearRect.y + clearRect.h);
 }
 
+function inGroupBtnRect(x, y) {
+    return ww >= 150 && x >= groupBtnRect.x && x <= groupBtnRect.x + groupBtnRect.w && y >= groupBtnRect.y && y <= groupBtnRect.y + groupBtnRect.h;
+}
+
 function on_mouse_move(x, y) {
     lastMouseX = x;
     lastMouseY = y;
     const inS = inSearchRect(x, y);
     const inC = inClearRect(x, y);
+    const inG = inGroupBtnRect(x, y);
     const idx = rowIndexAt(x, y);
-    if (inS !== hotSearch || inC !== hotClear || idx !== hotIdx) {
+    if (inS !== hotSearch || inC !== hotClear || inG !== hotGroupBtn || idx !== hotRowIdx) {
         hotSearch = inS;
         hotClear = inC;
-        hotIdx = idx;
-        window.SetCursor((inS || inC || idx >= 0) ? IDC_HAND : IDC_ARROW);
+        hotGroupBtn = inG;
+        hotRowIdx = idx;
+        window.SetCursor((inS || inC || inG || idx >= 0) ? IDC_HAND : IDC_ARROW);
         window.Repaint();
     }
 }
 
 function on_mouse_leave() {
-    downIdx = -1;
     downTarget = '';
     lastMouseX = -1;
     lastMouseY = -1;
-    if (hotSearch || hotClear || hotIdx !== -1) {
+    if (hotSearch || hotClear || hotGroupBtn || hotRowIdx !== -1) {
         hotSearch = false;
         hotClear = false;
-        hotIdx = -1;
+        hotGroupBtn = false;
+        hotRowIdx = -1;
         window.SetCursor(IDC_ARROW);
         window.Repaint();
     }
 }
 
 function on_mouse_lbtn_down(x, y) {
-    if (inClearRect(x, y)) { downTarget = 'clear'; downIdx = -1; return; }
-    if (inSearchRect(x, y)) { downTarget = 'search'; downIdx = -1; return; }
-    downIdx = rowIndexAt(x, y);
-    downTarget = downIdx >= 0 ? ('row:' + downIdx) : '';
+    if (inClearRect(x, y)) { downTarget = 'clear'; return; }
+    if (inSearchRect(x, y)) { downTarget = 'search'; return; }
+    if (inGroupBtnRect(x, y)) { downTarget = 'group_toggle'; return; }
+    const idx = rowIndexAt(x, y);
+    downTarget = idx >= 0 ? ('row:' + idx) : '';
 }
 
 function on_mouse_lbtn_up(x, y) {
-    const wasDown = downIdx;
     const wasTarget = downTarget;
-    downIdx = -1;
     downTarget = '';
     if (wasTarget === 'clear' && inClearRect(x, y)) {
         filterQuery = '';
         applyFilter();
+        return;
+    }
+    if (wasTarget === 'group_toggle' && inGroupBtnRect(x, y)) {
+        toggleGroupMode();
         return;
     }
     if (wasTarget === 'search' && inSearchRect(x, y)) {
@@ -252,8 +355,17 @@ function on_mouse_lbtn_up(x, y) {
         return;
     }
     const idx = rowIndexAt(x, y);
-    if (idx >= 0 && wasTarget === ('row:' + idx) && wasDown === idx) {
-        playStation(filteredStations[idx]);
+    if (idx >= 0 && wasTarget === ('row:' + idx)) {
+        const row = displayRows[idx];
+        if (row.kind === 'group') {
+            if (collapsedGroups.has(row.name)) collapsedGroups.delete(row.name);
+            else collapsedGroups.add(row.name);
+            rebuildDisplayRows();
+            clampScroll();
+            window.Repaint();
+        } else if (row.station) {
+            playStation(row.station);
+        }
     }
 }
 
@@ -261,20 +373,27 @@ function on_mouse_wheel(step) {
     scrollY -= step * ROW_H;
     clampScroll();
     if (lastMouseX >= 0 && lastMouseY >= 0) {
-        hotIdx = rowIndexAt(lastMouseX, lastMouseY);
+        hotRowIdx = rowIndexAt(lastMouseX, lastMouseY);
     }
     window.Repaint();
 }
 
 function on_mouse_rbtn_up(x, y) {
     const idx = rowIndexAt(x, y);
-    const st = idx >= 0 ? filteredStations[idx] : null;
+    const row = idx >= 0 ? displayRows[idx] : null;
+    const st = (row && row.kind === 'station') ? row.station : null;
     const m = window.CreatePopupMenu();
     if (st) {
         m.AppendMenuItem(0, 1, 'Play "' + st.name + '"');
         m.AppendMenuItem(0, 2, 'Pin to QuickPresets');
+        m.AppendMenuItem(0, 6, 'Copy Stream URL');
         m.AppendMenuItem(0x800, 0, '');
     }
+    m.AppendMenuItem(groupMode ? 8 : 0, 7, 'Group Stations by Genre (Collapsible)');
+    m.AppendMenuItem(0, 8, 'Import Stations (.m3u8 / PyRadio .csv)...');
+    m.AppendMenuItem(0, 9, 'Export Catalog to M3U8');
+    m.AppendMenuItem(0, 10, 'Export Catalog to CSV (PyRadio format)');
+    m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 3, 'Reload Station Catalog');
     if (filterQuery) m.AppendMenuItem(0, 4, 'Clear Filter');
     m.AppendMenuItem(0x800, 0, '');
@@ -282,7 +401,28 @@ function on_mouse_rbtn_up(x, y) {
     const choice = m.TrackPopupMenu(x, y);
     if (choice === 1 && st) playStation(st);
     else if (choice === 2 && st) window.NotifyOthers('footuner_pin_preset', JSON.stringify(st));
-    else if (choice === 3) reloadStations(true);
+    else if (choice === 6 && st) {
+        try {
+            utils.SetClipboardText(st.url);
+            window.NotifyOthers('notify', 'Copied URL: ' + st.name);
+        } catch (e) {}
+    } else if (choice === 7) toggleGroupMode();
+    else if (choice === 8) {
+        try {
+            const fp = utils.InputBox(window.ID, 'Path to .m3u / .m3u8 or PyRadio .csv (Name,URL):', 'Import Stations', STATIONS_DIR + 'stations.csv', false);
+            if (fp && fp.trim()) {
+                const res = importStationsFromFile(fp);
+                window.NotifyOthers('notify', res.ok ? ('Imported ' + res.added + ' stations') : 'Import failed');
+                reloadStations(true);
+            }
+        } catch (e) {}
+    } else if (choice === 9) {
+        const r = exportCatalogToM3u();
+        window.NotifyOthers('notify', r.ok ? ('Exported ' + r.count + ' stations -> M3U8') : 'Export failed');
+    } else if (choice === 10) {
+        const r = exportCatalogToCsv();
+        window.NotifyOthers('notify', r.ok ? ('Exported ' + r.count + ' stations -> stations.csv') : 'Export failed');
+    } else if (choice === 3) reloadStations(true);
     else if (choice === 4) { filterQuery = ''; applyFilter(); }
     else if (choice === 5) window.ShowConfigure();
     return true;
