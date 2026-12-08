@@ -11,6 +11,38 @@ let ypxml2json_bat = fb.ProfilePath + "themes\\footuner\\bin\\ypxml2json.bat";
 let ic_stations_results = [];
 let _icecastDownloading = false;
 
+function _decodeXmlEntities(s) {
+    return String(s || '')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'");
+}
+
+function _parseIcecastYpXml(xmlText) {
+    const out = [];
+    const entryRe = /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi;
+    let m;
+    while ((m = entryRe.exec(String(xmlText || ''))) !== null) {
+        const block = m[1];
+        const tagVal = (tag) => {
+            const tm = block.match(new RegExp('<' + tag + '>([\\s\\S]*?)<\\/' + tag + '>', 'i'));
+            return tm ? _decodeXmlEntities(tm[1].trim()) : '';
+        };
+        const url = tagVal('listen_url');
+        if (!/^https?:\/\//i.test(url)) continue;
+        out.push({
+            name: tagVal('server_name') || 'Icecast Stream',
+            url: url,
+            type: tagVal('server_type') || '',
+            bitrate: tagVal('bitrate') || '',
+            genre: tagVal('genre') || 'Icecast',
+        });
+    }
+    return [out];
+}
+
 function icecast_yp_get() {
     if (_icecastDownloading) return;
     _icecastDownloading = true;
@@ -21,10 +53,19 @@ function icecast_yp_get() {
             if (request.readyState == 4) {
                 _icecastDownloading = false;
                 if (request.status == 200 && request.responseText && request.responseText.length > 100) {
-                    utils.WriteTextFile(icecast_xml, request.responseText);
-
-                    let cmd = "\"" + ypxml2json_bat + "\"" + " " + "\"" + xidel_exe + "\"" + " " + "\"" + icecast_xml + "\"" + " " + "\"" + ic_stations + "\"";
-                    WshShell.Run(cmd, 0, false);
+                    if (utils.FileTest(xidel_exe, 'e') && utils.FileTest(ypxml2json_bat, 'e')) {
+                        utils.WriteTextFile(icecast_xml, request.responseText);
+                        let cmd = "\"" + ypxml2json_bat + "\"" + " " + "\"" + xidel_exe + "\"" + " " + "\"" + icecast_xml + "\"" + " " + "\"" + ic_stations + "\"";
+                        WshShell.Run(cmd, 0, false);
+                    } else {
+                        // Zero-binary pure-JS yp.xml parser for clean GitHub clones without xidel.exe
+                        const parsed = _parseIcecastYpXml(request.responseText);
+                        if (parsed[0].length > 0) {
+                            utils.WriteTextFile(ic_stations, JSON.stringify(parsed), false);
+                            statustext = "Icecast directory ready (" + parsed[0].length + " stations)";
+                            window.NotifyOthers("tunein", statustext);
+                        }
+                    }
                 }
             }
         };
@@ -107,7 +148,7 @@ function icecast_main_menu() {
         let ic_stations_j = _jsonParse(JSON.stringify(json_data[0]));
         let items = ic_stations_j.length;
 
-        ic2mtag(ic_stations_j[Math.floor(Math.random() * (items - 0))].url);
+        ic2mtag(ic_stations_j[Math.floor(Math.random() * (items - 0))]);
 
         break;
     default:
@@ -196,7 +237,7 @@ function ic_process_menu(selection, title, method) {
         break;
     default:
         if (idx > 0 && ic_stations_results[idx - 1]) {
-            ic2mtag(ic_stations_results[idx - 1].url);
+            ic2mtag(ic_stations_results[idx - 1]);
         }
         break;
     }
@@ -236,7 +277,7 @@ function ic_process_menu_next_prev(counter, title) {
 
     window.SetCursor(32649);
 
-    let idx = _pmenu.TrackPopupMenu(0, bs);
+    let idx = _pmenu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
 
     switch (idx) {
 
@@ -257,14 +298,33 @@ function ic_process_menu_next_prev(counter, title) {
         break;
     default:
         if (idx > 0 && ic_stations_results[idx - 1]) {
-            ic2mtag(ic_stations_results[idx - 1].url);
+            ic2mtag(ic_stations_results[idx - 1]);
         }
         break;
     }
 }
 
-function ic2mtag(url) {
+function ic2mtag(urlOrStation) {
+    const stationObj = (urlOrStation && typeof urlOrStation === 'object') ? urlOrStation : null;
+    const url = stationObj ? String(stationObj.url || '').trim() : String(urlOrStation || '').trim();
     if (!url) return;
+    // Zero-binary pure-JS fallback for clean GitHub clones without optional ffprobe.exe / jq.exe
+    if ((!utils.FileTest(ffprobe_exe, 'e') || !utils.FileTest(jq_exe, 'e')) && typeof FT_PRO !== 'undefined' && typeof FT_PRO.addDirectStation === 'function') {
+        const rawType = stationObj && stationObj.type ? String(stationObj.type).split('/').pop() : '';
+        const added = FT_PRO.addDirectStation({
+            name: stationObj && stationObj.name ? stationObj.name : '',
+            url: url,
+            genre: (stationObj && stationObj.genre) ? stationObj.genre : 'Icecast',
+            format: rawType,
+            bitrate: (stationObj && stationObj.bitrate) ? String(stationObj.bitrate) : '',
+            logo: '',
+        }, true);
+        if (added) {
+            statustext = "Added: " + added.name;
+            window.NotifyOthers("tunein", statustext);
+            return;
+        }
+    }
     statustext = "Processing... " + url + "\n";
     window.NotifyOthers("tunein", statustext);
 

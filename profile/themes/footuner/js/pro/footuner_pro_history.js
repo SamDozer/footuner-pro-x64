@@ -5,7 +5,7 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 
 const {
     DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
-    IDC_ARROW, IDC_HAND, THEME, makeFont, makeMonoFont, drawBevelButton,
+    IDC_ARROW, IDC_HAND, THEME, scalePx, makeFont, makeMonoFont, drawBevelButton,
     safePushClip, safePopClip, evalTF,
     findStation, ensureDir, openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, STATIONS_DIR,
 } = FT_PRO;
@@ -24,8 +24,8 @@ let lastMouseX = -1;
 let lastMouseY = -1;
 let lastKey = '';
 
-const HEADER_H = 44;
-const ROW_H = 62;
+const HEADER_H = scalePx(44);
+const ROW_H = scalePx(62);
 
 const fSec = makeMonoFont(11, true);
 const fTitle = makeFont(12.5, true);
@@ -33,8 +33,7 @@ const fSub = makeFont(11, false);
 const fTime = makeMonoFont(10.5, false);
 const fBtn = makeMonoFont(9.5, true);
 
-let exportRect = { x: 0, y: 10, w: 58, h: 24 };
-let ytRects = [];
+let exportRect = { x: 0, y: scalePx(10), w: scalePx(58), h: scalePx(24) };
 
 function loadHistory() {
     try {
@@ -157,24 +156,37 @@ function clampScroll() {
 function on_size(w, h) {
     ww = w || window.Width;
     wh = h || window.Height;
-    exportRect = { x: Math.max(10, ww - 68), y: 10, w: 58, h: 24 };
+    const expW = scalePx(58);
+    const expH = scalePx(24);
+    exportRect = { x: Math.max(10, ww - expW - 10), y: Math.floor((HEADER_H - expH) / 2), w: expW, h: expH };
     clampScroll();
+}
+
+function getRowMetrics(i) {
+    const viewH = Math.max(0, wh - HEADER_H);
+    const hasScroll = entries.length * ROW_H > viewH;
+    const ry = HEADER_H + i * ROW_H - scrollY;
+    const cx = 8, cy = ry + 4, cw = Math.max(24, ww - (hasScroll ? 22 : 16)), ch = ROW_H - 8;
+    const showYt = cw >= scalePx(160);
+    const ytW = showYt ? scalePx(30) : 0;
+    const ytH = scalePx(22);
+    const ytRect = showYt ? { idx: i, x: cx + cw - ytW - 6, y: cy + Math.floor((ch - ytH) / 2), w: ytW, h: ytH } : null;
+    return { ry, cx, cy, cw, ch, showYt, ytW, ytRect };
 }
 
 function on_paint(gr) {
     gr.FillSolidRect(0, 0, ww, wh, THEME.surface1);
-    ytRects = [];
     if (ww < 60 || wh < 60) return;
 
     // 1. Header drawn ONCE cleanly (Title + count + 1-click EXPORT .txt button)
     gr.SetSmoothingMode(0);
-    const showExport = ww >= 190;
+    const showExport = ww >= scalePx(190);
     const countRight = showExport ? (exportRect.x - 8) : (ww - 10);
-    const countW = ww >= 160 ? 52 : 0;
+    const countW = ww >= scalePx(160) ? scalePx(52) : 0;
     const titleW = Math.max(20, countRight - countW - 14);
-    gr.GdiDrawText('BROADCAST LOG', fSec, THEME.textSecondary, 12, 10, titleW, 24, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    gr.GdiDrawText('BROADCAST LOG', fSec, THEME.textSecondary, 12, scalePx(10), titleW, scalePx(24), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     if (countW > 0) {
-        gr.GdiDrawText(String(entries.length), fSec, THEME.amber, countRight - countW, 10, countW, 24, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        gr.GdiDrawText(String(entries.length), fSec, THEME.amber, countRight - countW, scalePx(10), countW, scalePx(24), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     }
     if (showExport) {
         drawBevelButton(
@@ -192,7 +204,7 @@ function on_paint(gr) {
     const viewH = wh - HEADER_H;
     if (viewH <= 10) return;
     if (!entries.length) {
-        gr.GdiDrawText('Detected radio tracks appear here', fSub, THEME.textSecondary, 12, HEADER_H + 24, Math.max(20, ww - 24), 24, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        gr.GdiDrawText('Detected radio tracks appear here', fSub, THEME.textSecondary, 12, HEADER_H + scalePx(24), Math.max(20, ww - 24), scalePx(24), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         return;
     }
 
@@ -205,9 +217,9 @@ function on_paint(gr) {
     try {
         for (let i = start; i <= end; i++) {
             const e = entries[i];
-            const ry = HEADER_H + i * ROW_H - scrollY;
-            if (ry + ROW_H < HEADER_H || ry > wh) continue;
-            const cx = 8, cy = ry + 4, cw = Math.max(24, ww - (hasScroll ? 22 : 16)), ch = ROW_H - 8;
+            const rm = getRowMetrics(i);
+            if (rm.ry + ROW_H < HEADER_H || rm.ry > wh) continue;
+            const { cx, cy, cw, ch, showYt, ytW, ytRect } = rm;
             const isTop = (i === 0);
             const isHot = (i === hotIdx);
             gr.SetSmoothingMode(0);
@@ -215,26 +227,23 @@ function on_paint(gr) {
             gr.DrawRect(cx, cy, cw - 1, ch - 1, 1, isTop ? THEME.accent : (isHot ? THEME.textMuted : THEME.borderSoft));
             if (isTop) gr.FillSolidRect(cx, cy, 3, ch, THEME.accent);
 
-            const showYt = cw >= 160;
-            const ytW = showYt ? 30 : 0;
-            const rightMetaW = (cw >= 80 ? 44 : 0) + (showYt ? (ytW + 6) : 0);
-            const titleW = Math.max(16, cw - rightMetaW - 18);
+            const timeW = scalePx(40);
+            const rightMetaW = (cw >= 80 ? (timeW + 4) : 0) + (showYt ? (ytW + 6) : 0);
+            const rowTitleW = Math.max(16, cw - rightMetaW - 18);
 
-            gr.GdiDrawText(e.title, fTitle, isTop ? THEME.accent : THEME.textPrimary, cx + 10, cy + 6, titleW, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            gr.GdiDrawText(e.title, fTitle, isTop ? THEME.accent : THEME.textPrimary, cx + 10, cy + scalePx(6), rowTitleW, scalePx(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             if (cw >= 80) {
-                const timeX = showYt ? (cx + cw - ytW - 50) : (cx + cw - 48);
-                gr.GdiDrawText(e.time, fTime, THEME.textMuted, timeX, cy + 6, 40, 20, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                const timeX = showYt ? (cx + cw - ytW - timeW - 10) : (cx + cw - timeW - 8);
+                gr.GdiDrawText(e.time, fTime, THEME.textMuted, timeX, cy + scalePx(6), timeW, scalePx(20), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             }
-            if (showYt) {
-                const yr = { idx: i, x: cx + cw - ytW - 6, y: cy + Math.floor((ch - 22) / 2), w: ytW, h: 22 };
-                ytRects.push(yr);
+            if (ytRect) {
                 const ytHot = (hotYtIdx === i);
-                drawBevelButton(gr, yr.x, yr.y, yr.w, yr.h, ytHot ? THEME.surface3 : THEME.surface2, ytHot ? THEME.danger : THEME.border, false, null);
-                gr.GdiDrawText('YT', fBtn, ytHot ? THEME.textPrimary : THEME.textSecondary, yr.x, yr.y, yr.w, yr.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                drawBevelButton(gr, ytRect.x, ytRect.y, ytRect.w, ytRect.h, ytHot ? THEME.surface3 : THEME.surface2, ytHot ? THEME.danger : THEME.border, false, null);
+                gr.GdiDrawText('YT', fBtn, ytHot ? THEME.textPrimary : THEME.textSecondary, ytRect.x, ytRect.y, ytRect.w, ytRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
 
             const subW = Math.max(16, cw - (showYt ? (ytW + 22) : 20));
-            gr.GdiDrawText(e.artist + '  \u00B7  ' + e.station, fSub, THEME.textSecondary, cx + 10, cy + 29, subW, 18, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            gr.GdiDrawText(e.artist + '  \u00B7  ' + e.station, fSub, THEME.textSecondary, cx + 10, cy + scalePx(29), subW, scalePx(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
     } finally {
         safePopClip(gr, clipped);
@@ -255,15 +264,15 @@ function rowAt(y) {
 }
 
 function ytIdxAt(x, y) {
-    for (let i = 0; i < ytRects.length; i++) {
-        const r = ytRects[i];
-        if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r.idx;
-    }
+    const idx = rowAt(y);
+    if (idx < 0) return -1;
+    const r = getRowMetrics(idx).ytRect;
+    if (r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return idx;
     return -1;
 }
 
 function inExportRect(x, y) {
-    return ww >= 190 && x >= exportRect.x && x <= exportRect.x + exportRect.w && y >= exportRect.y && y <= exportRect.y + exportRect.h;
+    return ww >= scalePx(190) && x >= exportRect.x && x <= exportRect.x + exportRect.w && y >= exportRect.y && y <= exportRect.y + exportRect.h;
 }
 
 function lookupHistoryYouTube(idx) {

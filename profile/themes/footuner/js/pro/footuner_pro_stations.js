@@ -5,9 +5,9 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 
 const {
     DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
-    IDC_ARROW, IDC_HAND, THEME, withAlpha, makeFont, makeMonoFont, drawBevelButton,
+    IDC_ARROW, IDC_HAND, THEME, withAlpha, scalePx, makeFont, makeMonoFont, drawBevelButton,
     safePushClip, safePopClip, getCachedLogo, drawBitmapFit,
-    loadCatalog, findStation, playStation, handleLocationsAdded, initialsFromName, colorFromString,
+    loadCatalog, findStation, playStation, handleLocationsAdded, urlsMatch, initialsFromName, colorFromString,
     exportCatalogToM3u, exportCatalogToCsv, importStationsFromFile, STATIONS_DIR,
 } = FT_PRO;
 
@@ -31,10 +31,10 @@ let activeUrl = '';
 
 const logoCache = new Map();
 
-const HEADER_H = 74;
-const ROW_H = 80;
-const GROUP_H = 30;
-const THUMB_SZ = 60;
+const HEADER_H = scalePx(74);
+const ROW_H = scalePx(80);
+const GROUP_H = scalePx(30);
+const THUMB_SZ = scalePx(60);
 
 const fSection = makeMonoFont(11, true);
 const fGroupBtn = makeMonoFont(9.5, true);
@@ -133,9 +133,9 @@ function syncActiveUrl() {
 function on_size(w, h) {
     ww = w || window.Width;
     wh = h || window.Height;
-    searchRect = { x: 10, y: 34, w: Math.max(40, ww - 20), h: 32 };
-    clearRect = { x: searchRect.x + searchRect.w - 28, y: searchRect.y + 3, w: 24, h: 26 };
-    groupBtnRect = { x: Math.max(10, ww - 52), y: 7, w: 42, h: 21 };
+    searchRect = { x: 10, y: scalePx(34), w: Math.max(40, ww - 20), h: scalePx(32) };
+    clearRect = { x: searchRect.x + searchRect.w - scalePx(28), y: searchRect.y + 3, w: scalePx(24), h: Math.max(16, searchRect.h - 6) };
+    groupBtnRect = { x: Math.max(10, ww - scalePx(52)), y: scalePx(7), w: scalePx(42), h: scalePx(21) };
     clampScroll();
 }
 
@@ -220,7 +220,7 @@ function on_paint(gr) {
             }
 
             const s = row.station;
-            const isActive = activeUrl && s.url.toLowerCase() === activeUrl;
+            const isActive = !!(activeUrl && urlsMatch(s.url, activeUrl));
             const cy = ry + 4;
             const ch = row.h - 8;
 
@@ -258,8 +258,8 @@ function on_paint(gr) {
             if (s.bitrate) subParts.push(s.bitrate + ' kbps');
             if (s.format) subParts.push(s.format.toUpperCase());
             const nameCol = isActive ? THEME.accent : (s.online === false ? THEME.textMuted : THEME.textPrimary);
-            gr.GdiDrawText(s.name, fName, nameCol, tx, cy + 12, tw, 24, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-            gr.GdiDrawText(subParts.join(' \u00B7 ') || 'Internet Radio', fSub, s.online === false ? THEME.textMuted : THEME.textSecondary, tx, cy + 40, tw, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            gr.GdiDrawText(s.name, fName, nameCol, tx, cy + scalePx(12), tw, scalePx(24), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            gr.GdiDrawText(subParts.join(' \u00B7 ') || 'Internet Radio', fSub, s.online === false ? THEME.textMuted : THEME.textSecondary, tx, cy + scalePx(40), tw, scalePx(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
     } finally {
         safePopClip(gr, clipped);
@@ -409,7 +409,7 @@ function on_mouse_rbtn_up(x, y) {
     } else if (choice === 7) toggleGroupMode();
     else if (choice === 8) {
         try {
-            const fp = utils.InputBox(window.ID, 'Path to .m3u / .m3u8 or PyRadio .csv (Name,URL):', 'Import Stations', STATIONS_DIR + 'stations.csv', false);
+            const fp = utils.InputBox(window.ID, 'Path to .m3u / .m3u8 or PyRadio .csv (Name,URL):', 'Import Stations', STATIONS_DIR + 'stations.csv', true);
             if (fp && fp.trim()) {
                 const res = importStationsFromFile(fp);
                 window.NotifyOthers('notify', res.ok ? ('Imported ' + res.added + ' stations') : 'Import failed');

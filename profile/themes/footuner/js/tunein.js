@@ -570,11 +570,28 @@ function process_tune(selection, name, logo, guideid, item) {
 function tunein2mtag(i, url, name, logo, guideid, item) {
     return new Promise(resolve => {
         if (!url) { resolve(); return; }
-        url = String(url).split('?')[0];
+        url = String(url).split('?')[0].trim();
         name = name || "Unknown";
         logo = logo || "";
         guideid = guideid || "";
         item = item || "";
+        // Zero-binary pure-JS fallback for clean GitHub clones without optional ffprobe.exe / jq.exe
+        if ((!utils.FileTest(ffprobe_exe, 'e') || !utils.FileTest(jq_exe, 'e')) && typeof FT_PRO !== 'undefined' && typeof FT_PRO.addDirectStation === 'function') {
+            const added = FT_PRO.addDirectStation({
+                id: guideid || '',
+                name: name,
+                url: url,
+                genre: 'TuneIn',
+                tuneinId: guideid,
+                logo: '',
+            }, i === 0);
+            if (added) {
+                statustext = "Added: " + added.name;
+                window.NotifyOthers("tunein", statustext);
+                resolve();
+                return;
+            }
+        }
         let response;
         let statustext2 = "";
         let statustext3 = "";

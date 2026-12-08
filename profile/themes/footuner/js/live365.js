@@ -258,7 +258,7 @@ function live365_process_menu_next_prev(counter, title) {
 
     window.SetCursor(32649);
 
-    let idx = _pmenu.TrackPopupMenu(0, bs);
+    let idx = _pmenu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
 
     switch (idx) {
 
@@ -287,6 +287,21 @@ function live365_process_menu_next_prev(counter, title) {
 
 function live3652mtag(station) {
     if (!station || !station.url) return;
+    // Zero-binary pure-JS fallback for clean GitHub clones without optional ffprobe.exe / jq.exe
+    if ((!utils.FileTest(ffprobe_exe, 'e') || !utils.FileTest(jq_exe, 'e')) && typeof FT_PRO !== 'undefined' && typeof FT_PRO.addDirectStation === 'function') {
+        const added = FT_PRO.addDirectStation({
+            id: station.mount_id || '',
+            name: station.name || 'Radio Station',
+            url: station.url,
+            genre: station.genres || 'Live365',
+            logo: '',
+        }, true);
+        if (added) {
+            statustext = "Added: " + added.name;
+            window.NotifyOthers("tunein", statustext);
+            return;
+        }
+    }
     statustext = "Processing... " + station.url + "\n";
     window.NotifyOthers("tunein", statustext);
     let response;

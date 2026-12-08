@@ -125,10 +125,14 @@ function ensureLegacyHelperGlobals() {
     if (typeof g.MF_GRAYED === 'undefined') g.MF_GRAYED = 0x00000001;
     if (typeof g.MF_CHECKED === 'undefined') g.MF_CHECKED = 0x00000008;
     if (typeof g.MF_MENUBARBREAK === 'undefined') g.MF_MENUBARBREAK = 0x00000020;
-    if (typeof g.fso === 'undefined') {
+    let hasFso = false;
+    try { hasFso = (typeof fso !== 'undefined' && !!fso); } catch (e) {}
+    if (!hasFso && typeof g.fso === 'undefined') {
         try { g.fso = new ActiveXObject('Scripting.FileSystemObject'); } catch (e) {}
     }
-    if (typeof g.WshShell === 'undefined') {
+    let hasWsh = false;
+    try { hasWsh = (typeof WshShell !== 'undefined' && !!WshShell); } catch (e) {}
+    if (!hasWsh && typeof g.WshShell === 'undefined') {
         try { g.WshShell = new ActiveXObject('WScript.Shell'); } catch (e) {}
     }
     if (typeof g._isFile !== 'function') {
@@ -140,8 +144,9 @@ function ensureLegacyHelperGlobals() {
         g._fileExpired = function (file, period) {
             try {
                 if (!file || !g._isFile(file)) return true;
-                if (g.fso && typeof g.fso.GetFile === 'function') {
-                    const lastMod = Date.parse(String(g.fso.GetFile(file).DateLastModified));
+                const activeFso = (typeof fso !== 'undefined' && fso) ? fso : g.fso;
+                if (activeFso && typeof activeFso.GetFile === 'function') {
+                    const lastMod = Date.parse(String(activeFso.GetFile(file).DateLastModified));
                     if (!isNaN(lastMod)) return (Date.now() - lastMod) > (period || g.ONE_DAY);
                 }
             } catch (e) {}
@@ -160,6 +165,18 @@ function ensureLegacyHelperGlobals() {
     if (typeof g._fbSanitise !== 'function') {
         g._fbSanitise = function (value) {
             return FT_PRO.sanitizeFilename(value);
+        };
+    }
+    if (typeof g.he === 'undefined') {
+        g.he = {
+            decode: function (s) {
+                return String(s || '')
+                    .replace(/&amp;/g, '&')
+                    .replace(/&lt;/g, '<')
+                    .replace(/&gt;/g, '>')
+                    .replace(/&quot;/g, '"')
+                    .replace(/&#39;|&apos;/g, "'");
+            },
         };
     }
     if (typeof g._ === 'undefined') {
@@ -265,7 +282,7 @@ var FT_HEADER = (function () {
         DT_LEFT: H_LEFT, DT_CENTER: H_CENTER, DT_VCENTER: H_VCENTER, DT_SINGLELINE: H_SINGLE,
         DT_NOPREFIX: H_NOPREFIX, DT_END_ELLIPSIS: H_ELLIPSIS,
         IDC_ARROW: H_ARROW, IDC_HAND: H_HAND,
-        THEME, RGBA, blendCol, withAlpha, makeFont, makeMonoFont, drawBevelButton,
+        THEME, RGBA, blendCol, withAlpha, scalePx, makeFont, makeMonoFont, drawBevelButton,
         evalTF, addPlaylistFileNative, addDirectStation, formatSampleRate,
         exportCatalogToM3u, exportCatalogToCsv, importStationsFromFile,
         MASTER_M3U_PATH, STATIONS_DIR,
@@ -422,7 +439,7 @@ var FT_HEADER = (function () {
                 'Path to .m3u / .m3u8 playlist or PyRadio .csv (Name,URL):',
                 'FooTuner Pro - Import Stations',
                 STATIONS_DIR + 'stations.csv',
-                false
+                true
             );
         } catch (e) { return; }
         if (!fp || !String(fp).trim()) return;
@@ -437,25 +454,32 @@ var FT_HEADER = (function () {
     function toggleRecording() {
         try {
             const sh = getShell();
-            const swExe = '"' + fb.ProfilePath + 'themes\\footuner\\bin\\streamwriter\\streamwriter.exe"';
-            const exitSw = '"' + fb.ProfilePath + 'themes\\footuner\\bin\\streamwriter\\ExitSW.exe"';
+            const swPath = fb.ProfilePath + 'themes\\footuner\\bin\\streamwriter\\streamwriter.exe';
+            const exitSwPath = fb.ProfilePath + 'themes\\footuner\\bin\\streamwriter\\ExitSW.exe';
             if (recordingActive) {
                 recordingActive = false;
                 utils.WriteINI(hdrSettingsFile, 'streamwriter', 'recording', 0);
-                sh.Run(exitSw, 0, false);
+                if (utils.FileTest(exitSwPath, 'e')) {
+                    sh.Run('"' + exitSwPath + '"', 0, false);
+                }
                 setTempStatus('Recording stopped');
             } else {
                 const np = fb.GetNowPlaying();
                 if (!np) { setTempStatus('Play a station first to record'); return; }
+                if (!utils.FileTest(swPath, 'e')) {
+                    setTempStatus('Optional StreamWriter not installed');
+                    return;
+                }
                 const streamUrl = evalTF('[%path%]', np);
+                sh.Run('"' + swPath + '" "' + streamUrl + '"', 1, false);
                 recordingActive = true;
                 utils.WriteINI(hdrSettingsFile, 'streamwriter', 'recording', 1);
                 utils.WriteINI(hdrSettingsFile, 'streamwriter', 'url', streamUrl);
-                sh.Run(swExe + ' "' + streamUrl + '"', 1, false);
                 setTempStatus('Recording started');
             }
         } catch (e) {
             recordingActive = false;
+            try { utils.WriteINI(hdrSettingsFile, 'streamwriter', 'recording', 0); } catch (err) {}
             setTempStatus('Recorder unavailable');
         }
     }
@@ -495,13 +519,13 @@ var FT_HEADER = (function () {
         volRect = { x: 0, y: 0, w: 0, h: 0 };
         if (ww < 100 || wh < 20) return;
 
-        const compact = ww < 1180;
-        const ultraCompact = ww < 900;
+        const compact = ww < scalePx(1180);
+        const ultraCompact = ww < scalePx(900);
         const cy = Math.floor(wh / 2);
-        const pillH = Math.max(20, Math.min(34, wh - 14));
+        const pillH = Math.max(20, Math.min(scalePx(34), wh - 14));
         const pillY = cy - Math.floor(pillH / 2);
-        const playSz = Math.max(22, Math.min(38, wh - 10));
-        const smSz = Math.max(20, Math.min(30, wh - 14));
+        const playSz = Math.max(22, Math.min(scalePx(38), wh - 10));
+        const smSz = Math.max(20, Math.min(scalePx(30), wh - 14));
 
         // 1. Right cluster FIRST (guarantees zero overlap with transport at any width)
         let rx = ww - 12;
@@ -513,7 +537,7 @@ var FT_HEADER = (function () {
 
         const showVolSlider = ww >= 420;
         if (showVolSlider) {
-            const volW = ww < 620 ? 54 : (compact ? 76 : 104);
+            const volW = ww < 620 ? 54 : (compact ? scalePx(76) : scalePx(104));
             rx -= volW;
             volRect = { x: rx, y: cy - 10, w: volW, h: 20 };
             rx -= 6;
@@ -528,25 +552,25 @@ var FT_HEADER = (function () {
         const rightStartX = rx;
 
         // 2. Left brand area
-        const brandEndX = 14 + (ultraCompact ? 20 : 130);
+        const brandEndX = 14 + (ultraCompact ? scalePx(20) : scalePx(130));
 
         // 3. Center transport cluster (clamped strictly inside [brandEndX, rightStartX])
         const showRec = ww >= 460;
-        const recW = compact ? 46 : 54;
+        const recW = compact ? scalePx(46) : scalePx(54);
         const gapSm = ww < 400 ? 4 : 8;
         const clusterW = smSz + gapSm + playSz + gapSm + smSz + gapSm + smSz + (showRec ? (10 + recW) : 0);
 
         // Reserve directory buttons budget on wide/medium widths so all 5 buttons fit at >= 1200px
         const dirs = [
-            { id: 'dir_crb', label: compact ? 'CRB' : 'RadioBrowser', w: compact ? 44 : 102, tip: 'Search Community Radio Browser' },
-            { id: 'dir_tunein', label: 'TuneIn', w: compact ? 52 : 64, tip: 'Browse TuneIn Radio Directory' },
-            { id: 'dir_live365', label: compact ? 'L365' : 'Live365', w: compact ? 44 : 68, tip: 'Browse Live365 Directory' },
-            { id: 'dir_icecast', label: compact ? 'Ice' : 'Icecast', w: compact ? 40 : 64, tip: 'Browse Icecast Directory' },
-            { id: 'dir_url', label: compact ? '+ URL' : '+ Stream', w: compact ? 48 : 76, tip: 'Add custom radio URL' },
+            { id: 'dir_crb', label: compact ? 'CRB' : 'RadioBrowser', w: compact ? scalePx(44) : scalePx(102), tip: 'Search Community Radio Browser' },
+            { id: 'dir_tunein', label: 'TuneIn', w: compact ? scalePx(52) : scalePx(64), tip: 'Browse TuneIn Radio Directory' },
+            { id: 'dir_live365', label: compact ? 'L365' : 'Live365', w: compact ? scalePx(44) : scalePx(68), tip: 'Browse Live365 Directory' },
+            { id: 'dir_icecast', label: compact ? 'Ice' : 'Icecast', w: compact ? scalePx(40) : scalePx(64), tip: 'Browse Icecast Directory' },
+            { id: 'dir_url', label: compact ? '+ URL' : '+ Stream', w: compact ? scalePx(48) : scalePx(76), tip: 'Add custom radio URL' },
         ];
         const totalDirW = dirs.reduce((s, d) => s + d.w, 0) + (dirs.length - 1) * 5;
         const preferredCenterX = Math.floor((ww - clusterW) / 2);
-        const minTransportX = (ww >= 1180)
+        const minTransportX = (ww >= scalePx(1180))
             ? Math.min(brandEndX + totalDirW + 12, rightStartX - clusterW)
             : brandEndX + 6;
         let cx = Math.max(minTransportX, preferredCenterX);
@@ -741,10 +765,10 @@ var FT_HEADER = (function () {
             gr.FillSolidRect(12, cy - 4, 8, 8, THEME.canvas);
             gr.FillSolidRect(13, cy - 3, 6, 6, isPlaying ? THEME.accent : THEME.textMuted);
             gr.DrawRect(12, cy - 4, 7, 7, 1, THEME.border);
-            if (ww >= 900) {
-                gr.GdiDrawText('FOO-TUNER', fBrand, THEME.textPrimary, 26, 0, 88, wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
-                gr.GdiDrawText('FM', fBadge, THEME.amber, 111, 0, 22, wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
-                gr.FillSolidRect(136, 12, 1, wh - 24, THEME.borderSoft);
+            if (ww >= scalePx(900)) {
+                gr.GdiDrawText('FOO-TUNER', fBrand, THEME.textPrimary, scalePx(26), 0, scalePx(88), wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
+                gr.GdiDrawText('FM', fBadge, THEME.amber, scalePx(111), 0, scalePx(22), wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
+                gr.FillSolidRect(scalePx(136), 12, 1, wh - 24, THEME.borderSoft);
             }
 
             const recActive = recordingActive;

@@ -72,13 +72,20 @@ const FT_PRO = (function () {
 
     const FONT_FAMILY = 'Segoe UI';
     const MONO_FAMILY = 'Consolas';
+    const DPI_SCALE = Math.max(1, Math.min(2.5, (typeof window !== 'undefined' && typeof window.DPI === 'number' && window.DPI > 0 ? window.DPI : 96) / 96));
+
+    function scalePx(n) {
+        return Math.round(n * DPI_SCALE);
+    }
 
     function makeFont(size, bold) {
-        return gdi.Font(FONT_FAMILY, size, bold ? 1 : 0);
+        const px = Math.round(size * DPI_SCALE * 10) / 10;
+        return gdi.Font(FONT_FAMILY, px, bold ? 1 : 0);
     }
 
     function makeMonoFont(size, bold) {
-        return gdi.Font(MONO_FAMILY, size, bold ? 1 : 0);
+        const px = Math.round(size * DPI_SCALE * 10) / 10;
+        return gdi.Font(MONO_FAMILY, px, bold ? 1 : 0);
     }
 
     // Tactile vintage Hi-Fi receiver hardware push-button (crisp 2px bevel, zero SaaS pill bloat)
@@ -438,7 +445,7 @@ const FT_PRO = (function () {
                     const folderBase = folderPath.replace(/^.*[\\/]/, '').replace(/\s*-\s*\d+$/, '').trim();
                     const name = String(rec.STREAM_TUNEIN_NAME || rec.STREAM_CRB_NAME || folderBase || rec.STREAM_FFPROBE_NAME || 'Radio Station').trim();
                     const m3uPath = target.replace(/\.tags$/i, '.m3u8');
-                    utils.WriteTextFile(m3uPath, '#EXTM3U\r\n#EXTINF:-1,' + name + '\r\n' + url + '\r\n', true);
+                    utils.WriteTextFile(m3uPath, '#EXTM3U\r\n#EXTINF:-1,' + name + '\r\n' + url + '\r\n', false);
                     target = m3uPath;
 
                     let logo = '';
@@ -563,6 +570,15 @@ const FT_PRO = (function () {
     function openUrlExternal(url) {
         const clean = String(url || '').trim();
         if (!/^https?:\/\/[^\s"'<>|&^`]+$/i.test(clean)) return false;
+        // Prefer JSplitter's native ShellExecuteEx utils.Run() (zero ActiveX & zero Windows %ENV% expansion)
+        try {
+            if (typeof utils !== 'undefined' && typeof utils.Run === 'function') {
+                const res = utils.Run(clean);
+                if (res && res.OK !== false) return true;
+            }
+        } catch (e) {}
+        // Safe WScript.Shell fallback: reject literal %ENV_VAR% tokens to prevent environment expansion
+        if (/%[A-Za-z_][A-Za-z0-9_]*%/.test(clean)) return false;
         try {
             const sh = new ActiveXObject('WScript.Shell');
             sh.Run('"' + clean + '"', 1, false);
@@ -570,6 +586,35 @@ const FT_PRO = (function () {
         } catch (e) {
             return false;
         }
+    }
+
+    function shortUrlHash(str) {
+        let h = 2166136261 >>> 0;
+        const s = String(str || '');
+        for (let i = 0; i < s.length; i++) {
+            h ^= s.charCodeAt(i);
+            h = Math.imul(h, 16777619) >>> 0;
+        }
+        return h.toString(16).padStart(8, '0');
+    }
+
+    function deriveStationNameFromUrl(url) {
+        const raw = String(url || '').trim();
+        try {
+            const noProto = raw.replace(/^https?:\/\//i, '').split(/[?#]/)[0];
+            const parts = noProto.split('/').filter(Boolean);
+            const host = (parts[0] || '').replace(/:\d+$/, '');
+            const tail = parts.length > 1 ? parts[parts.length - 1].replace(/\.(mp3|aac|aacp|ogg|opus|flac|m3u8?|pls)$/i, '') : '';
+            const cleanTail = tail.replace(/[^A-Za-z0-9._-]+/g, ' ').trim();
+            if (cleanTail && !/^(stream|live|radio|listen|audio|icecast|play|index|;)$/i.test(cleanTail)) {
+                return host ? (cleanTail + ' (' + host + ')') : cleanTail;
+            }
+            if (host && parts.length > 1) {
+                return host + '/' + parts.slice(1).join('/');
+            }
+            if (host) return host;
+        } catch (e) {}
+        return 'Radio Station';
     }
 
     function youtubeSearchUrl(artist, title) {
@@ -614,23 +659,21 @@ const FT_PRO = (function () {
         if (!info || !info.url) return null;
         const url = String(info.url).trim();
         if (!/^https?:\/\//i.test(url)) return null;
-        let fallbackName = 'Radio Station';
-        try {
-            const host = url.replace(/^https?:\/\//i, '').split('/')[0].replace(/:\d+$/, '');
-            if (host) fallbackName = host;
-        } catch (e) {}
+        const nu = normUrl(url);
+        const hash = shortUrlHash(nu);
+        const fallbackName = deriveStationNameFromUrl(url);
         const name = String(info.name || fallbackName).trim() || fallbackName;
         const genre = String(info.genre || 'Internet Radio').trim() || 'Internet Radio';
         const directDir = STATIONS_DIR + 'direct\\';
         ensureDir(directDir);
         const safeStem = sanitizeFilename(name) || 'station';
-        const m3uPath = directDir + safeStem + '.m3u8';
+        const m3uPath = directDir + safeStem + '_' + hash + '.m3u8';
         try {
             utils.WriteTextFile(m3uPath, '#EXTM3U\r\n#EXTINF:-1,' + name + '\r\n' + url + '\r\n', false);
         } catch (e) {}
 
         const station = {
-            id: String(info.id || ('direct_' + safeStem.toLowerCase())),
+            id: String(info.id || ('direct_' + hash)),
             name: name,
             url: url,
             genre: genre,
@@ -645,9 +688,8 @@ const FT_PRO = (function () {
         };
 
         const list = loadCatalog(true).slice();
-        const key = name.toLowerCase();
-        const nu = normUrl(url);
-        const idx = list.findIndex((s) => s && (String(s.name || '').toLowerCase() === key || normUrl(s.url) === nu));
+        // Deduplicate strictly by normalized URL so two stations on the same host never overwrite each other
+        const idx = list.findIndex((s) => s && normUrl(s.url) === nu);
         if (idx >= 0) list[idx] = { ...list[idx], ...station, logo: station.logo || list[idx].logo || '' };
         else list.unshift(station);
         saveCatalog(list);
@@ -723,17 +765,24 @@ const FT_PRO = (function () {
         const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
         const results = [];
         let pendingName = '';
+        let pendingGenre = '';
         for (let i = 0; i < lines.length; i++) {
             const l = lines[i].trim();
             if (!l) continue;
             if (/^#EXTINF:/i.test(l)) {
                 const comma = l.indexOf(',');
+                const metaPart = comma >= 0 ? l.slice(0, comma) : l;
+                const grpMatch = metaPart.match(/group-title\s*=\s*"([^"]+)"/i);
+                pendingGenre = grpMatch ? grpMatch[1].trim() : '';
                 pendingName = comma >= 0 ? l.slice(comma + 1).trim() : '';
+            } else if (/^#EXTGRP:/i.test(l)) {
+                pendingGenre = l.slice(8).trim();
             } else if (l.startsWith('#')) {
                 continue;
             } else if (/^https?:\/\//i.test(l)) {
-                results.push({ name: pendingName, url: l, genre: 'Internet Radio' });
+                results.push({ name: pendingName, url: l, genre: pendingGenre || 'Internet Radio' });
                 pendingName = '';
+                pendingGenre = '';
             }
         }
         return results;
@@ -742,15 +791,26 @@ const FT_PRO = (function () {
     function parseCsvText(text) {
         const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
         const results = [];
+        let currentGroup = '';
+        const encodingRe = /^(utf-?8|utf-?16|utf-?32|ascii|latin-?1|iso-?8859-\d+|cp\d{3,4}|windows-\d{3,4})$/i;
         for (let i = 0; i < lines.length; i++) {
             const l = lines[i].trim();
             if (!l || l.startsWith('#')) continue;
             const cols = parseCsvLine(l);
             if (cols.length < 2) continue;
-            if (i === 0 && /^name$/i.test(cols[0]) && /^url$/i.test(cols[1])) continue;
+            if (/^name$/i.test(cols[0]) && /^url$/i.test(cols[1])) continue;
+            // PyRadio group header syntax: "Group Name,-"
+            if (cols[1] === '-' && cols[0]) {
+                currentGroup = cols[0];
+                continue;
+            }
             const name = cols[0];
             const url = cols[1];
-            const genre = cols[2] || 'Internet Radio';
+            const rawCol2 = String(cols[2] || '').trim();
+            // Do not misclassify PyRadio column 3 (character encoding or icon URL) as a Genre name
+            const genre = (rawCol2 && !encodingRe.test(rawCol2) && !/^https?:\/\//i.test(rawCol2))
+                ? rawCol2
+                : (currentGroup || 'Internet Radio');
             if (/^https?:\/\//i.test(url)) {
                 results.push({ name: name, url: url, genre: genre });
             }
@@ -777,13 +837,14 @@ const FT_PRO = (function () {
             const nu = normUrl(item.url);
             if (!nu || seenUrls.has(nu)) continue;
             seenUrls.add(nu);
-            const fallbackName = item.url.replace(/^https?:\/\//i, '').split('/')[0].replace(/:\d+$/, '') || 'Radio Station';
+            const hash = shortUrlHash(nu);
+            const fallbackName = deriveStationNameFromUrl(item.url);
             const name = String(item.name || fallbackName).trim() || fallbackName;
             const safeStem = sanitizeFilename(name) || ('station_' + i);
-            const m3uPath = directDir + safeStem + '.m3u8';
+            const m3uPath = directDir + safeStem + '_' + hash + '.m3u8';
             try { utils.WriteTextFile(m3uPath, '#EXTM3U\r\n#EXTINF:-1,' + name + '\r\n' + item.url + '\r\n', false); } catch (e) {}
             list.push({
-                id: 'imp_' + safeStem.toLowerCase(),
+                id: 'imp_' + hash,
                 name: name,
                 url: item.url,
                 genre: String(item.genre || 'Internet Radio').trim() || 'Internet Radio',
@@ -891,13 +952,13 @@ const FT_PRO = (function () {
     return {
         DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_WORDBREAK, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
         IDC_ARROW, IDC_HAND, MF_STRING, MF_CHECKED, MF_SEPARATOR,
-        RGB, RGBA, blendCol, withAlpha, THEME,
+        RGB, RGBA, blendCol, withAlpha, THEME, DPI_SCALE, scalePx,
         makeFont, makeMonoFont, extractAccentColor, drawRoundedCard, drawBadgePill, drawBevelButton, stationFrequency,
         safePushClip, safePopClip, createFittedBitmap, getCachedLogo, drawBitmapFit,
         evalTF, STATIONS_DIR, CATALOG_PATH, MASTER_M3U_PATH, LYRICS_DIR,
         loadCatalog, saveCatalog, findStation, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
-        openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, formatSampleRate,
+        openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
         addDirectStation, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
     };
 })();

@@ -18,8 +18,10 @@ function createProSandbox(overrides = {}) {
     repaintCount: 0,
     repaintRectCalls: [],
     readIniCalls: 0,
+    writeIniCalls: [],
     titleFormatCalls: 0,
     wshRunCalls: [],
+    utilsRunCalls: [],
     httpXhrCalls: [],
     httpAsyncCalls: [],
     downloadAsyncCalls: [],
@@ -152,6 +154,7 @@ function createProSandbox(overrides = {}) {
     },
     window: {
       ID: 1,
+      DPI: overrides.dpi ?? 96,
       Width: overrides.width ?? 1480,
       Height: overrides.height ?? 180,
       IsVisible: overrides.isVisible ?? true,
@@ -307,7 +310,10 @@ function createProSandbox(overrides = {}) {
       },
       WriteTextFile: (p, txt) => { writtenFiles.set(p, String(txt)); return true; },
       ReadINI: () => { metrics.readIniCalls++; return ''; },
-      WriteINI: () => true,
+      WriteINI: (f, sec, k, v) => { metrics.writeIniCalls.push({ f, sec, k, v }); return true; },
+      ...(overrides.enableUtilsRun ? {
+        Run: (target) => { metrics.utilsRunCalls.push(target); return { OK: true, Win32Error: 0 }; },
+      } : {}),
       SetClipboardText: (t) => { metrics.clipboardCalls.push(String(t)); },
       InputBox: (_winId, prompt, caption, defVal, errOnCancel) => {
         metrics.inputBoxCalls++;
@@ -1381,4 +1387,217 @@ test('35. Typography & WCAG 2.2 AA contrast guard: all primary, secondary, and m
     const cr = contrastRatio(theme[key], theme.surface1);
     assert.ok(cr >= 4.5, `THEME.${key} contrast vs surface1 (#131722) must be >= 4.5:1 (WCAG AA), got ${cr.toFixed(2)}:1`);
   }
+});
+
+test('36. Zero-binary clean-clone directory adding works across ALL 4 directories (CRB, TuneIn, Live365, Icecast) + pure-JS Icecast yp.xml parser', async () => {
+  const sampleYpXml = `<?xml version="1.0" encoding="UTF-8"?>
+<directory>
+  <entry>
+    <server_name>FIP &amp; Friends</server_name>
+    <listen_url>https://icecast.radiofrance.fr/fip-hifi.aac</listen_url>
+    <server_type>audio/aac</server_type>
+    <bitrate>192</bitrate>
+    <genre>Eclectic &amp; Jazz</genre>
+  </entry>
+</directory>`;
+
+  const env = createProSandbox({
+    width: 1480,
+    height: 60,
+    fileTestOverride: (p) => {
+      const s = String(p).toLowerCase();
+      if (s.endsWith('ffprobe.exe') || s.endsWith('jq.exe') || s.endsWith('xidel.exe') || s.endsWith('ic_stations.json')) return false;
+      return undefined;
+    },
+    httpHandler: (url) => {
+      if (String(url).includes('yp.xml')) return { status: 200, responseText: sampleYpXml };
+      return { status: 200, responseText: '[]' };
+    },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  env.sandbox.ensureDirModulesLoaded();
+
+  // 1) Icecast pure-JS yp.xml parsing without xidel.exe
+  env.sandbox.icecast_yp_get();
+  const icJsonPath = path.join(ROOT, 'profile\\themes\\footuner\\ic_stations.json');
+  assert.ok(env.writtenFiles.has(icJsonPath), 'Icecast must parse yp.xml in pure JS and write ic_stations.json when xidel.exe is absent');
+  const parsedIc = JSON.parse(env.writtenFiles.get(icJsonPath));
+  assert.equal(parsedIc[0][0].name, 'FIP & Friends');
+  assert.equal(parsedIc[0][0].genre, 'Eclectic & Jazz');
+
+  // 2) Zero-binary pure-JS add for TuneIn, Live365, Icecast, and CRB (zero WScript.Shell / ffprobe spawns)
+  await env.sandbox.tunein2mtag(0, 'https://stream0.wfmu.org/freeform-128k', 'WFMU Freeform', '', 's12345', 'station');
+  env.sandbox.live3652mtag({ name: 'Live365 Chill', url: 'https://streaming.live365.com/a12345', mount_id: 'a12345', genres: 'Chillout' });
+  env.sandbox.ic2mtag(parsedIc[0][0]);
+  env.sandbox.crb2mtag({ name: 'NTS 1', url: 'https://stream-relay-geo.ntslive.net/stream', stationuuid: 'nts-1', tags: 'Eclectic', codec: 'MP3', bitrate: 128 });
+
+  assert.equal(env.metrics.wshRunCalls.length, 0, 'Zero-binary clean clone must NOT spawn .bat / ffprobe / xidel processes');
+  const catPath = path.join(ROOT, 'user-data\\stations\\stations_catalog.json');
+  const saved = JSON.parse(env.writtenFiles.get(catPath)).stations;
+  assert.ok(saved.some((s) => s.url === 'https://stream0.wfmu.org/freeform-128k' && s.name === 'WFMU Freeform'));
+  assert.ok(saved.some((s) => s.url === 'https://streaming.live365.com/a12345' && s.name === 'Live365 Chill'));
+  assert.ok(saved.some((s) => s.url === 'https://icecast.radiofrance.fr/fip-hifi.aac' && s.name === 'FIP & Friends'));
+  assert.ok(saved.some((s) => s.url === 'https://stream-relay-geo.ntslive.net/stream' && s.name === 'NTS 1'));
+});
+
+test('37. Same-host direct streams never overwrite each other; PyRadio Group,- / encoding columns & M3U8 group-title parse accurately', () => {
+  const env = createProSandbox({ width: 1480, height: 60 });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+
+  // Two unnamed streams on the exact same host must stay distinct with unique .m3u8 paths
+  const s1 = vm.runInContext(`FT_PRO.addDirectStation({ url: 'https://icecast.radiofrance.fr/fip-hifi.aac' }, false)`, env.ctx);
+  const s2 = vm.runInContext(`FT_PRO.addDirectStation({ url: 'https://icecast.radiofrance.fr/fiprock-hifi.aac' }, false)`, env.ctx);
+  assert.notEqual(s1.name, s2.name, 'Distinct streams on the same host must derive distinct readable names');
+  assert.notEqual(s1.m3u8, s2.m3u8, 'Distinct streams must never overwrite each other\'s .m3u8 files');
+  const saved = JSON.parse(env.writtenFiles.get(path.join(ROOT, 'user-data\\stations\\stations_catalog.json'))).stations;
+  assert.ok(saved.some((s) => s.url === 'https://icecast.radiofrance.fr/fip-hifi.aac'));
+  assert.ok(saved.some((s) => s.url === 'https://icecast.radiofrance.fr/fiprock-hifi.aac'));
+
+  // Real PyRadio CSV with group headers ("Brazil,-") and column-3 encoding ("utf-8") must NOT create a "utf-8" genre
+  const pyCsv = [
+    '# PyRadio stations',
+    'Brazil,-',
+    'Radio USP FM,https://flow.emm.usp.br:8008/radiousp-128.mp3,utf-8',
+    'Eclectic,-',
+    'Worldwide FM,https://worldwidefm.out.airtime.pro/worldwidefm_a,cp1252',
+    'Custom Jazz,https://example.com/jazz.mp3,Smooth Jazz',
+  ].join('\r\n');
+  const parsedCsv = vm.runInContext(`FT_PRO.parseCsvText(${JSON.stringify(pyCsv)})`, env.ctx);
+  assert.equal(parsedCsv.length, 3);
+  assert.equal(parsedCsv[0].genre, 'Brazil', 'PyRadio group divider must populate station genre and skip utf-8 encoding col');
+  assert.equal(parsedCsv[1].genre, 'Eclectic', 'PyRadio group divider must apply and skip cp1252 encoding col');
+  assert.equal(parsedCsv[2].genre, 'Smooth Jazz', 'FooTuner 3-column Name,URL,Genre must still preserve explicit genre');
+
+  // M3U8 with group-title attribute must preserve group genre
+  const m3u = '#EXTM3U\r\n#EXTINF:-1 group-title="Africa",Oroko Radio\r\nhttps://oroko.out.airtime.pro/oroko_a\r\n';
+  const parsedM3u = vm.runInContext(`FT_PRO.parseM3uText(${JSON.stringify(m3u)})`, env.ctx);
+  assert.equal(parsedM3u[0].name, 'Oroko Radio');
+  assert.equal(parsedM3u[0].genre, 'Africa');
+});
+
+test('38. Cancel-safe Import/Rename InputBox (error_on_cancel=true) & REC button guards missing streamwriter.exe cleanly', () => {
+  let seenErrOnCancel = [];
+  const hdr = createProSandbox({
+    width: 1480,
+    height: 60,
+    fileTestOverride: (p) => (String(p).toLowerCase().includes('streamwriter.exe') ? false : undefined),
+    popupTrackHandler: () => 10, // Select "Import Stations..."
+    inputBoxHandler: ({ errOnCancel }) => {
+      seenErrOnCancel.push(errOnCancel);
+      if (errOnCancel) throw new Error('User cancelled');
+      return path.join(ROOT, 'user-data\\stations\\stations.csv');
+    },
+  });
+  hdr.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  hdr.sandbox.on_size(1480, 60);
+
+  // Open menu -> Import Stations -> Cancel must NOT import or crash
+  hdr.sandbox.on_mouse_rbtn_up(100, 20);
+  assert.equal(seenErrOnCancel[0], true, 'Header Import Stations InputBox must pass error_on_cancel=true');
+
+  // Click REC when streamwriter.exe is absent -> must NOT write recording=1 to settings.ini
+  const lay = hdr.sandbox.FT_HEADER.getLayoutDebug();
+  const recBtn = lay.hitZones.find((z) => z.id === 'tr_rec');
+  hdr.sandbox.on_mouse_lbtn_down(recBtn.x + 5, recBtn.y + 5);
+  hdr.sandbox.on_mouse_lbtn_up(recBtn.x + 5, recBtn.y + 5);
+  assert.equal(hdr.metrics.wshRunCalls.length, 0, 'REC must not spawn missing streamwriter.exe');
+  assert.equal(hdr.metrics.writeIniCalls.length, 0, 'REC must not persist recording=1 when streamwriter.exe is absent');
+});
+
+test('39. openUrlExternal prefers native JSplitter utils.Run() and rejects %ENV% injection in WScript.Shell fallback', () => {
+  // 1) Native utils.Run path (JSplitter v4.4+ ShellExecuteEx)
+  const nativeEnv = createProSandbox({ enableUtilsRun: true });
+  nativeEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  const ok1 = vm.runInContext(`FT_PRO.openUrlExternal('https://www.youtube.com/results?search_query=Pink%20Floyd')`, nativeEnv.ctx);
+  assert.equal(ok1, true);
+  assert.equal(nativeEnv.metrics.utilsRunCalls.length, 1, 'Must prefer native utils.Run when available');
+  assert.equal(nativeEnv.metrics.wshRunCalls.length, 0, 'Must avoid WScript.Shell when utils.Run succeeds');
+
+  // 2) WScript.Shell fallback blocks %TEMP% / %COMSPEC% environment variable expansion
+  const fallbackEnv = createProSandbox({ enableUtilsRun: false });
+  fallbackEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  const blocked = vm.runInContext(`FT_PRO.openUrlExternal('https://example.com/?q=%TEMP%')`, fallbackEnv.ctx);
+  assert.equal(blocked, false, 'WScript.Shell fallback must reject %ENV_VAR% tokens');
+  assert.equal(fallbackEnv.metrics.wshRunCalls.length, 0);
+});
+
+test('40. Unicode international artist matching (João Gilberto, Björk, Arabic) + short-artist guard + clean genre-free Copy/YT', () => {
+  // 1) Accented Latin & Arabic artists must match their own iTunes artwork; "Al" must NOT match "Metallica"
+  const env = createProSandbox({
+    width: 900,
+    height: 204,
+    tfMap: { '[%artist%]': 'João Gilberto', '[%title%]': 'Chega de Saudade' },
+    httpHandler: (url) => {
+      if (url.includes('itunes.apple.com')) {
+        return {
+          status: 200,
+          responseText: JSON.stringify({
+            results: [{ artistName: 'Joao Gilberto', trackName: 'Chega de Saudade', artworkUrl100: 'https://example.com/joao-100x100bb.jpg' }],
+          }),
+        };
+      }
+      return { status: 200, responseText: '[]' };
+    },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  assert.equal(env.metrics.downloadAsyncCalls.length, 1, 'Accented Latin artist João Gilberto must match Joao Gilberto artwork');
+  assert.equal(vm.runInContext(`artistMatchesCandidate('Björk', 'Bjork')`, env.ctx), true);
+  assert.equal(vm.runInContext(`artistMatchesCandidate('فيروز', 'فيروز')`, env.ctx), true, 'Arabic Unicode artist must match cleanly');
+  assert.equal(vm.runInContext(`artistMatchesCandidate('Al', 'Metallica')`, env.ctx), false, 'Short artist "Al" must NOT substring-match "Metallica"');
+
+  // 2) When stream sends no %artist%/%title%, COPY/YT must NOT prepend station genre ("Metal - Bear Metal Radio")
+  const noMeta = createProSandbox({
+    width: 900,
+    height: 204,
+    tfMap: { '[%path%]': 'http://stream.bearmetalradio.com:8000/stream', '[%artist%]': '', '[%title%]': '' },
+  });
+  noMeta.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  noMeta.sandbox.on_size(900, 204);
+  noMeta.runPaint();
+  vm.runInContext('copyNowPlaying()', noMeta.ctx);
+  const copied = noMeta.metrics.clipboardCalls.at(-1) || '';
+  assert.ok(!copied.includes('Metal - '), `COPY must not prepend station genre when track tags are empty, got: ${copied}`);
+});
+
+test('41. Narrow Hero keeps action buttons visible, HiDPI 150% (DPI=144) renders all 5 panels cleanly, and History YT hit-testing tracks mouse wheel scroll', () => {
+  // 1) Compact Hero (ww=380, wh=204) must still render SWAP, COPY, and YT buttons
+  const narrowHero = createProSandbox({ width: 380, height: 204, tfMap: { '[%artist%]': 'Miles Davis', '[%title%]': 'So What' } });
+  narrowHero.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  narrowHero.sandbox.on_size(380, 204);
+  narrowHero.runPaint();
+  const btns = Array.from(vm.runInContext('actionRects.map((r) => r.id)', narrowHero.ctx));
+  assert.deepEqual(btns, ['swap', 'copy', 'youtube'], `Compact 380px Hero must keep all 3 action buttons visible, got: ${JSON.stringify(btns)}`);
+
+  // 2) HiDPI 150% (window.DPI = 144) across all 5 panels with 1.5x scaled dimensions
+  const dpiPanels = [
+    ['profile/themes/footuner/js/pro/footuner_pro_header.js', 2220, 90],
+    ['profile/themes/footuner/js/pro/footuner_pro_hero.js', 1050, 306],
+    ['profile/themes/footuner/js/pro/footuner_pro_stations.js', 495, 780],
+    ['profile/themes/footuner/js/pro/footuner_pro_presets.js', 2220, 177],
+    ['profile/themes/footuner/js/pro/footuner_pro_history.js', 510, 630],
+  ];
+  for (const [rel, w, h] of dpiPanels) {
+    const pEnv = createProSandbox({ width: w, height: h, dpi: 144 });
+    pEnv.sandbox.include(path.join(ROOT, rel));
+    pEnv.sandbox.on_size(w, h);
+    pEnv.runPaint();
+    assert.ok(pEnv.drawnTexts.length > 0, `${rel} must render cleanly at 150% DPI`);
+  }
+
+  // 3) History [YT] hit-testing updates immediately on mouse-wheel scroll (before next on_paint)
+  const histPath = path.join(ROOT, 'user-data\\stations\\session_history.json');
+  const rows = Array.from({ length: 12 }, (_, i) => ({ time: `12:${String(i).padStart(2, '0')}`, title: `Track ${i}`, artist: `Artist ${i}`, station: 'FM' }));
+  const hi = createProSandbox({
+    width: 340,
+    height: 300,
+    readFileOverride: (p) => (path.resolve(p) === path.resolve(histPath) ? JSON.stringify(rows) : undefined),
+    tfMap: { '[%artist%]': '', '[%title%]': '' },
+  });
+  hi.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_history.js'));
+  hi.sandbox.on_size(340, 300);
+  hi.runPaint();
+  // Scroll down by 2 rows WITHOUT calling runPaint() again, then probe YT button in first visible slot (y=75)
+  hi.sandbox.on_mouse_wheel(-2);
+  const ytIdx = vm.runInContext('ytIdxAt(305, 75)', hi.ctx);
+  assert.equal(ytIdx, 2, `ytIdxAt must immediately reflect scrolled row index (2) before repaint, got ${ytIdx}`);
 });

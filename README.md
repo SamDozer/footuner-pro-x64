@@ -3,7 +3,7 @@
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows)](https://www.foobar2000.org/download)
 [![foobar2000 v2.26+ x64](https://img.shields.io/badge/foobar2000-v2.26%2B%20x64-22c55e)](https://www.foobar2000.org/)
 [![Columns UI + JSplitter](https://img.shields.io/badge/UI-Columns%20UI%20%2B%20JSplitter%20v4.4-f59e0b)](https://github.com/dima-lur/jsplitter)
-[![Tests: 35 Passing](https://img.shields.io/badge/Tests-35%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
+[![Tests: 41 Passing](https://img.shields.io/badge/Tests-41%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
 [![Zero Ads: Direct Streams](https://img.shields.io/badge/Streams-Ad--Free%20Direct%20URLs-38bdf8)](#importing-stations-m3u8--pyradio-csv)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
 
@@ -22,15 +22,15 @@
 
 ## Key Features
 
-- **High-Visibility Dark FM Receiver UI (Zero Fake Animations):** Dark slate (`#0d1017` / `#131722`) + emerald (`#22c55e`) + warm tungsten amber (`#f59e0b`) palette with **WCAG 2.2 AA+ text contrast** (`#f8fafc` / `#cbd5e1` / `#94a3b8` — all ≥ 6.9:1 on surface), crisp `11–20px` typography, bright graduated FM tuning scale (`88–108 MHz`), and zero fake animation timers.
-- **Rich Structured Stream Telemetry:** Color-coded live readout displaying **Station Name** (amber), **Genre / Tags**, and full **Audio Spec** (`Codec · Bitrate · Sample Rate · Channels` in cyan), plus smart ICY `"Artist - Title"` parsing and **artist-verified cover art** (rejects unrelated iTunes mismatches).
+- **High-Visibility Dark FM Receiver UI (DPI-Aware, Zero Fake Animations):** Dark slate (`#0d1017` / `#131722`) + emerald (`#22c55e`) + warm tungsten amber (`#f59e0b`) palette with **WCAG 2.2 AA+ text contrast** (`#f8fafc` / `#cbd5e1` / `#94a3b8` — all ≥ 6.9:1 on surface), crisp `11–20px` Windows DPI-aware typography (`100%`–`200%` scaling), bright graduated FM tuning scale (`88–108 MHz`), and zero fake animation timers.
+- **Rich Structured Stream Telemetry:** Color-coded live readout displaying **Station Name** (amber), **Genre / Tags**, and full **Audio Spec** (`Codec · Bitrate · Sample Rate · Channels` in cyan), plus smart ICY `"Artist - Title"` parsing and **Unicode-aware artist-verified cover art** (supports accented Latin, Arabic, CJK, and rejects unrelated iTunes mismatches).
 - **1-Click Track Discovery (Inspired by PCRadio & Tunexori):**
   - **`YT SEARCH`** button on the Now Playing faceplate and **`YT`** button on every **Broadcast Log** track row for 1-click YouTube lookup.
   - **`COPY`** button & row-click clipboard copy (`Artist - Title`).
   - **`EXPORT`** button to save detected ICY track history to human-readable **`.txt`** or **`.csv`**.
 - **Collapsible Genre Groups (Inspired by Traydio):** Toggle between flat `A-Z` and **collapsible `GRP` genre sections** (`▾` / `▸`) with station counts right in the Station Directory sidebar.
 - **PyRadio CSV & M3U8 Import / Export (Zero External Binaries Needed):**
-  - Paste any direct stream URL (`+ Stream`) or import **`.m3u` / `.m3u8`** playlists and **PyRadio `Name,URL` `.csv`** files directly from the menu — no `ffprobe.exe` or `jq.exe` required on a fresh clone.
+  - Paste any direct stream URL (`+ Stream`), add from **all 4 directories** (`RadioBrowser`, `TuneIn`, `Live365`, `Icecast` with pure-JS `yp.xml` parsing), or import **`.m3u` / `.m3u8`** (preserving `group-title`) and **PyRadio `.csv`** files (including `Group,-` dividers) — no `ffprobe.exe`, `jq.exe`, or `xidel.exe` required on a fresh clone.
   - Export your station catalog to **`.m3u8`** or **`.csv`** with one click.
 - **Built-In Sleep Timer (Inspired by Tunexori):** Set `15 / 30 / 45 / 60 / 90 min` from the header menu (`☰`) with a live `SLEEP Xm` countdown on the VFD display that cleanly stops playback on expiry.
 - **100-Slot QuickPresets Hardware Dock & 4 Radio Directories:** Instant access to **RadioBrowser (CRB)**, **TuneIn**, **Live365**, and **Icecast**, plus 100 persistent preset buttons with large crisp station logos.
@@ -61,7 +61,7 @@
 |---|---|---|
 | **Runtime** | foobar2000 32-bit x86 (`foo_spider_monkey_panel`, `foo_ui_hacks`) | **Native foobar2000 v2.26+ x64** (`PE 0x8664`) with **JSplitter v4.4.4** (`mozjs-lur-153`) |
 | **Visual Design** | Legacy Win32 light-gray toolbars & WinXP panels | **High-Visibility Dark FM Receiver UI** (`#0d1017` / `#131722` / `#22c55e` / `#f59e0b`) via Columns UI v3.7+ Dark Mode + 5 custom responsive Pro panels |
-| **Clean-Install Resilience** | Required bundled `samples/helpers.js`, `ffprobe.exe`, and `foo_runcmd` | **Self-contained JS fallbacks** (zero TDZ/missing-helper crashes on fresh clones, zero-binary direct URL & RadioBrowser add, native in-process `fb.AddLocationsAsync`) |
+| **Clean-Install Resilience** | Required bundled `samples/helpers.js`, `ffprobe.exe`, and `foo_runcmd` | **Self-contained JS fallbacks** (zero TDZ/missing-helper crashes on fresh clones, zero-binary direct URL + all 4 directories + pure-JS Icecast XML parser, native `fb.AddLocationsAsync` & `utils.Run`) |
 | **Lyrics** | Legacy `foo_uie_eslyric` v0.3.6 (stuck floating Desktop Lyric, out-of-sync `.lrc` timers) | **Docked OpenLyrics v1.14+ (x64 C++)** + automatic timestamp-stripped `.txt` radio lyrics bridge |
 | **Station Playback** | Dependent on 32-bit `foo_tags` wrappers | Native x64 **`.m3u8` & PyRadio `.csv`** catalog (`tools/sync_station_catalog.mjs` + in-app Import/Export) |
 | **Theme Portability** | Fragile binary `.dll.cfg` edits | Official Columns UI **`.fcl` theme generator** (`tools/build_footuner_pro_layout.mjs`) imported cleanly via `/columnsui:import-quiet` |
@@ -139,7 +139,7 @@ To keep plain-text radio lyrics readable from Line 1 without scrolling from the 
 │   ├── build_footuner_pro_layout.mjs      # Generates portable FooTuner_Pro_x64.fcl
 │   └── sync_station_catalog.mjs           # Migrates/deduplicates user-data/mtags -> .m3u8 & stations_catalog.json
 ├── tests/
-│   └── footuner_pro_test_suite.mjs        # 35 automated x64, FCL, TDZ, WCAG contrast, GDI+, and feature tests
+│   └── footuner_pro_test_suite.mjs        # 41 automated x64, FCL, TDZ, WCAG contrast, HiDPI, GDI+, and feature tests
 └── user-data/
     └── settings.example.ini               # Optional Last.fm / Genius API config template
 ```
@@ -157,7 +157,7 @@ node .\tools\build_footuner_pro_layout.mjs
 # 2. Re-sync station catalog from user-data/mtags (pass --check to verify live streams)
 node .\tools\sync_station_catalog.mjs
 
-# 3. Run all 35 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, GDI+, lyrics, CSV/M3U)
+# 3. Run all 41 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, HiDPI, GDI+, lyrics, CSV/M3U)
 node --test .\tests\footuner_pro_test_suite.mjs
 ```
 

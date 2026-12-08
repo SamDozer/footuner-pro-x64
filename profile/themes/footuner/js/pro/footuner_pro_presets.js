@@ -5,9 +5,9 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 
 const {
     DT_LEFT, DT_CENTER, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
-    IDC_ARROW, IDC_HAND, THEME, withAlpha, makeFont, makeMonoFont, drawBevelButton,
+    IDC_ARROW, IDC_HAND, THEME, withAlpha, scalePx, makeFont, makeMonoFont, drawBevelButton,
     getCachedLogo, drawBitmapFit, evalTF, ensureDir, STATIONS_DIR,
-    loadCatalog, findStation, playStation, handleLocationsAdded, initialsFromName, colorFromString,
+    loadCatalog, findStation, playStation, handleLocationsAdded, urlsMatch, initialsFromName, colorFromString,
 } = FT_PRO;
 
 const PRESETS_PATH = STATIONS_DIR + 'quickpresets_pro.json';
@@ -78,13 +78,13 @@ function computeLayout() {
     slotZones = [];
     if (ww < 180 || wh < 32) return;
 
-    const bankBoxW = 72;
+    const bankBoxW = scalePx(72);
     const padX = 12;
     const startX = padX + bankBoxW + 10;
     const availW = Math.max(80, ww - startX - padX);
 
-    // Spacious card count so every channel logo is large and crisp (56x56 at 108px dock height)
-    const visibleCount = availW < 680 ? 7 : (availW < 1120 ? 10 : 13);
+    // Spacious card count so every channel logo is large and crisp
+    const visibleCount = availW < scalePx(680) ? 7 : (availW < scalePx(1120) ? 10 : 13);
     pageSize = visibleCount;
     const maxPages = Math.max(1, Math.ceil(TOTAL_SLOTS / pageSize));
     if (bankIdx >= maxPages) bankIdx = 0;
@@ -92,15 +92,16 @@ function computeLayout() {
     const startSlot = bankIdx * pageSize;
     const endSlot = Math.min(TOTAL_SLOTS, startSlot + pageSize);
 
-    const bankH = Math.max(12, Math.min(28, Math.floor((wh - 22) / 2)));
+    const bankH = Math.max(12, Math.min(scalePx(28), Math.floor((wh - 22) / 2)));
     const topY = Math.floor((wh - (bankH * 2 + 6)) / 2);
-    bankZones.push({ kind: 'prev_bank', x: padX, y: topY, w: 32, h: bankH, label: '\u25C0' });
-    bankZones.push({ kind: 'next_bank', x: padX + 36, y: topY, w: 32, h: bankH, label: '\u25B6' });
-    bankZones.push({ kind: 'bank_label', x: padX, y: topY + bankH + 6, w: 68, h: bankH, label: (startSlot + 1) + '-' + endSlot });
+    const btnW = Math.floor((bankBoxW - 8) / 2);
+    bankZones.push({ kind: 'prev_bank', x: padX, y: topY, w: btnW, h: bankH, label: '\u25C0' });
+    bankZones.push({ kind: 'next_bank', x: padX + btnW + 4, y: topY, w: btnW, h: bankH, label: '\u25B6' });
+    bankZones.push({ kind: 'bank_label', x: padX, y: topY + bankH + 6, w: btnW * 2 + 4, h: bankH, label: (startSlot + 1) + '-' + endSlot });
 
     const gap = 8;
     const cardW = Math.max(48, Math.floor((availW - gap * (visibleCount - 1)) / visibleCount));
-    const cardH = Math.max(20, Math.min(102, wh - 14));
+    const cardH = Math.max(20, Math.min(scalePx(102), wh - 14));
     const cardY = Math.floor((wh - cardH) / 2);
 
     for (let i = 0; i < visibleCount; i++) {
@@ -156,7 +157,7 @@ function on_paint(gr) {
         const z = slotZones[i];
         const p = presets[z.slotIndex];
         const isHot = hotZone && hotZone.kind === 'slot' && hotZone.slotIndex === z.slotIndex;
-        const isActive = p && activeUrl && p.url && p.url.toLowerCase() === activeUrl;
+        const isActive = !!(p && activeUrl && p.url && urlsMatch(p.url, activeUrl));
 
         const bg = isActive ? THEME.surfaceActive : (isHot ? THEME.surface3 : (p ? THEME.surface2 : THEME.canvas));
         const bd = isActive ? THEME.accent : (isHot ? THEME.textMuted : (p ? THEME.border : THEME.borderSoft));
@@ -172,9 +173,9 @@ function on_paint(gr) {
             continue;
         }
 
-        const showLabel = z.h >= 48 && z.w >= 54;
-        const labelH = showLabel ? 22 : 0;
-        const iconSz = Math.max(16, Math.min(58, z.h - labelH - 14, z.w - 14));
+        const showLabel = z.h >= scalePx(48) && z.w >= scalePx(54);
+        const labelH = showLabel ? scalePx(22) : 0;
+        const iconSz = Math.max(16, Math.min(scalePx(58), z.h - labelH - scalePx(14), z.w - 14));
         const ix = z.x + Math.floor((z.w - iconSz) / 2);
         const iy = showLabel ? z.y + 7 : z.y + Math.floor((z.h - iconSz) / 2);
         const innerSz = Math.max(8, iconSz - 4);
@@ -293,7 +294,7 @@ function on_mouse_rbtn_up(x, y) {
     if (c === 1 && z) pinCurrentToSlot(z.slotIndex);
     else if (c === 2 && z && presets[z.slotIndex]) {
         try {
-            const nm = utils.InputBox(window.ID, 'Preset label:', 'Rename Preset', presets[z.slotIndex].name, false);
+            const nm = utils.InputBox(window.ID, 'Preset label:', 'Rename Preset', presets[z.slotIndex].name, true);
             if (nm && nm.trim()) { presets[z.slotIndex].name = nm.trim(); savePresets(); window.Repaint(); }
         } catch (e) {}
     } else if (c === 3 && z) {
