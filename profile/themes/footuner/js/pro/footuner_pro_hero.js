@@ -21,6 +21,8 @@ const settings_file = userdata_folder + 'settings.ini';
 const cover_cache_dir = userdata_folder + 'lastfm_cover\\';
 const shazam_script = fb.ProfilePath + 'themes\\footuner\\tools\\shazam_id.py';
 const shazam_result_file = STATIONS_DIR + 'shazam_result.json';
+const smtc_state_file = STATIONS_DIR + 'smtc_now.json';
+const smtc_exe_path = STATIONS_DIR + 'FooTuner_SMTC.exe';
 ensureDir(cover_cache_dir);
 ensureDir(STATIONS_DIR);
 ensureDir(LYRICS_DIR);
@@ -52,12 +54,17 @@ let lyricsStatus = '';
 let idStatus = '';
 let idBusy = false;
 let curIdSource = '';
+let curAlbum = '';
+let curCoverPath = '';
 let curLfmStats = '';
 let curLoved = false;
 let lastScrobbledKey = '';
 let shazamReqId = 0;
 let autoIdEnabled = true;
 try { autoIdEnabled = !!window.GetProperty('footuner.autoId', true); } catch (e) {}
+let smtcEnabled = true;
+try { smtcEnabled = !!window.GetProperty('footuner.smtcBridge', true); } catch (e) {}
+let smtcLaunched = false;
 let idDebounceTimer = null;
 let idPollTimer = null;
 let autoIdTimer = null;
@@ -756,6 +763,57 @@ function scheduleAutoId(delayMs, token) {
     }, wait);
 }
 
+function publishSmtcState(statusOverride) {
+    if (!smtcEnabled && statusOverride !== 'stopped') return false;
+    const st = String(statusOverride || (fb.IsPlaying ? (fb.IsPaused ? 'paused' : 'playing') : 'stopped')).toLowerCase();
+    const isStopped = (st === 'stopped' || !curIdSource || (!curTrackArtist && !curTrackTitle));
+    const payload = isStopped ? {
+        status: 'stopped',
+        artist: '',
+        title: '',
+        album: '',
+        station: '',
+        coverPath: '',
+        source: '',
+        ts: Math.floor(Date.now() / 1000),
+    } : {
+        status: st,
+        artist: curTrackArtist,
+        title: curTrackTitle,
+        album: curAlbum,
+        station: curStation ? curStation.name : 'Internet Radio',
+        coverPath: curCoverPath,
+        source: curIdSource,
+        ts: Math.floor(Date.now() / 1000),
+    };
+    try {
+        ensureDir(STATIONS_DIR);
+        utils.WriteTextFile(smtc_state_file, JSON.stringify(payload, null, 2), false);
+    } catch (e) {
+        return false;
+    }
+    if (!isStopped && !smtcLaunched && utils.FileTest(smtc_exe_path, 'e')) {
+        try {
+            const sh = new ActiveXObject('WScript.Shell');
+            sh.Run('"' + smtc_exe_path + '" "' + smtc_state_file + '" "' + fb.FoobarPath + 'foobar2000.exe"', 0, false);
+            smtcLaunched = true;
+        } catch (e) {}
+    }
+    return true;
+}
+
+function toggleSmtcBridge() {
+    smtcEnabled = !smtcEnabled;
+    try { window.SetProperty('footuner.smtcBridge', smtcEnabled); } catch (e) {}
+    if (!smtcEnabled) {
+        publishSmtcState('stopped');
+    } else if (curIdSource && fb.IsPlaying) {
+        smtcLaunched = false;
+        publishSmtcState(fb.IsPaused ? 'paused' : 'playing');
+    }
+    try { window.NotifyOthers('notify', smtcEnabled ? 'Windows Media / Pano Scrobbler bridge enabled' : 'Windows Media bridge disabled'); } catch (e) {}
+}
+
 function applyIdentifiedTrack(rec, token) {
     if (!rec || token !== reqToken) return false;
     const artist = String(rec.artist || '').trim();
@@ -771,6 +829,8 @@ function applyIdentifiedTrack(rec, token) {
     if (nextKey !== prevKey) {
         curTrackArtist = artist;
         curTrackTitle = title;
+        curAlbum = String(rec.album || '').trim();
+        curCoverPath = '';
         curArtist = artist || (curStation ? curStation.name : 'Internet Radio');
         curTitle = title || (curStation ? curStation.name : 'Live Stream');
         curLfmStats = '';
@@ -783,11 +843,12 @@ function applyIdentifiedTrack(rec, token) {
         if (artist && title) {
             // Always fetch Last.fm tags & listener stats (preserving direct cover art when already present)
             fetchLastFmMeta(artist, title, token, hasDirectCover);
-            syncLastFmForIdentifiedTrack(artist, title, rec.album || '', token);
+            syncLastFmForIdentifiedTrack(artist, title, curAlbum, token);
         }
         if (artist && title && artist.toLowerCase() !== title.toLowerCase()) {
             cacheCleanRadioLyrics(artist, title, token);
         }
+        publishSmtcState(fb.IsPaused ? 'paused' : 'playing');
         try {
             window.NotifyOthers('footuner_identified_track', JSON.stringify({
                 artist: artist || (curStation ? curStation.name : 'Internet Radio'),
@@ -974,13 +1035,17 @@ function refreshNowPlaying(force) {
         logoImg = null;
         invalidateScaledArt();
         accentCol = THEME.accent;
+        const wasIdActive = !!curIdSource;
         lyricsStatus = '';
         idStatus = '';
         curIdSource = '';
+        curAlbum = '';
+        curCoverPath = '';
         curLfmStats = '';
         curLoved = false;
         lastTrackKey = '';
         lastStationUrl = '';
+        if (wasIdActive) publishSmtcState('stopped');
         invalidateStaticCard();
         window.Repaint();
         return;
@@ -1035,12 +1100,16 @@ function refreshNowPlaying(force) {
     curChannels = nextChannels;
     curRating = nextRating;
     curTags = curStation && curStation.genre ? curStation.genre.split(/[,/]+/).map((s) => s.trim()).filter(Boolean).slice(0, 3) : [];
+    const hadIdSource = !!curIdSource;
     lyricsStatus = '';
     idStatus = '';
     curIdSource = '';
+    curAlbum = '';
+    curCoverPath = '';
     curLfmStats = '';
     curLoved = false;
     clearIdentifyTimers();
+    if (hadIdSource) publishSmtcState('stopped');
 
     reqToken++;
     const token = reqToken;
@@ -1359,6 +1428,10 @@ function on_download_file_done(filePath, success) {
     if (!info) return;
     pendingDownloads.delete(key);
     if (!success || info.token !== reqToken) return;
+    if (curIdSource && info.destPath) {
+        curCoverPath = info.destPath;
+        publishSmtcState(fb.IsPaused ? 'paused' : 'playing');
+    }
     loadCoverFromDiskAsync(info.destPath, info.token);
 }
 
@@ -1489,6 +1562,7 @@ function on_mouse_rbtn_up(x, y) {
     const lfmConnected = !!(lfmCfg.apiKey && lfmCfg.secret && lfmCfg.sessionKey);
     m.AppendMenuItem(0, 6, 'Identify Playing Song (Live API / Shazam)');
     m.AppendMenuItem(autoIdEnabled ? 8 : 0, 7, 'Auto-Identify Missing Stream Metadata');
+    m.AppendMenuItem(smtcEnabled ? 8 : 0, 11, 'Windows Media / Pano Scrobbler Bridge (SMTC)');
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(curLoved ? 8 : 0, 8, curLoved ? 'Unlove Track on Last.fm' : 'Love Track on Last.fm (\u2665)');
     if (lfmConnected) {
@@ -1513,6 +1587,7 @@ function on_mouse_rbtn_up(x, y) {
     else if (idx === 8) loveCurrentTrack();
     else if (idx === 9) startLastFmAuth();
     else if (idx === 10) disconnectLastFm();
+    else if (idx === 11) toggleSmtcBridge();
     else if (idx === 3) window.ShowConfigure();
     return true;
 }
@@ -1545,6 +1620,7 @@ function on_playback_dynamic_info() {
 }
 
 function on_playback_pause() {
+    if (curIdSource) publishSmtcState(fb.IsPaused ? 'paused' : 'playing');
     invalidateStaticCard();
     window.Repaint();
 }

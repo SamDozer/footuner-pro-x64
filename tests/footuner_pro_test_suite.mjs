@@ -2042,3 +2042,71 @@ test('49. Responsive Hero action row keeps ID, AUTO, and ♥ Love buttons visibl
     env.sandbox.on_script_unload();
   }
 });
+
+test('50. Windows SMTC / Pano Scrobbler bridge source (smtc_bridge.cs) & install.ps1 build hook contract', () => {
+  const csPath = path.join(ROOT, 'profile/themes/footuner/tools/smtc_bridge.cs');
+  assert.ok(fs.existsSync(csPath), 'profile/themes/footuner/tools/smtc_bridge.cs must exist');
+  const cs = fs.readFileSync(csPath, 'utf8');
+  assert.ok(cs.includes('DDB0472D-C911-4A1F-86D9-DC3D71A95F5A'), 'smtc_bridge.cs must use ISystemMediaTransportControlsInterop GUID');
+  assert.ok(cs.includes('ButtonPressed') && cs.includes('DisplayUpdater') && cs.includes('Mutex'), 'smtc_bridge.cs must hook ButtonPressed, update DisplayUpdater, and enforce singleton Mutex');
+  assert.ok(cs.includes('foobar2000'), 'smtc_bridge.cs must auto-exit when foobar2000 closes');
+
+  const ps1 = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+  assert.ok(ps1.includes('smtc_bridge.cs') && ps1.includes('FooTuner_SMTC.exe'), 'install.ps1 must compile smtc_bridge.cs into FooTuner_SMTC.exe');
+});
+
+test('51. Hero publishes identified tracks + cover art to smtc_now.json for Windows SMTC / Pano Scrobbler and stops SMTC on stop/ICY switch', () => {
+  const env = createProSandbox({
+    width: 900,
+    height: 204,
+    fileTestOverride: (p) => (String(p).endsWith('FooTuner_SMTC.exe') ? true : undefined),
+    tfMap: {
+      '[%path%]': 'https://icecast.radiofrance.fr/fipgroove-hifi.aac',
+      '[%artist%]': '',
+      '[%title%]': 'fipgroove-hifi.aac',
+    },
+    httpHandler: (url) => {
+      if (url.includes('api.radiofrance.fr/livemeta/pull/66')) {
+        return {
+          status: 200,
+          responseText: JSON.stringify({
+            levels: [{ position: 0, items: ['s1'] }],
+            steps: { s1: { authors: 'Jacob Miller', title: 'Baby I love you so', titreAlbum: 'Dub Anthology', visual: 'https://cdn.radiofrance.fr/dub.jpg', end: Math.floor(Date.now() / 1000) + 180 } },
+          }),
+        };
+      }
+      return { status: 404, responseText: '' };
+    },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  env.sandbox.on_size(900, 204);
+  env.runPaint();
+
+  env.metrics.wshRunCalls.length = 0;
+  vm.runInContext('identifyNowPlaying(true)', env.ctx);
+
+  const smtcKey = Array.from(env.writtenFiles.keys()).find((k) => String(k).endsWith('smtc_now.json'));
+  assert.ok(smtcKey, 'Hero must write user-data\\stations\\smtc_now.json when identifying a track');
+  const payload = JSON.parse(env.writtenFiles.get(smtcKey));
+  assert.equal(payload.status, 'playing');
+  assert.equal(payload.artist, 'Jacob Miller');
+  assert.equal(payload.title, 'Baby I love you so');
+  assert.equal(payload.album, 'Dub Anthology');
+  assert.ok(payload.coverPath && payload.coverPath.endsWith('.jpg'), `SMTC payload must include downloaded local coverPath, got: ${payload.coverPath}`);
+  assert.ok(env.metrics.wshRunCalls.some((c) => String(c).includes('FooTuner_SMTC.exe')), 'Hero must launch FooTuner_SMTC.exe bridge');
+
+  // Pausing playback updates smtc_now.json status to paused
+  env.sandbox.fb.IsPaused = true;
+  env.sandbox.on_playback_pause(true);
+  const pausedPayload = JSON.parse(env.writtenFiles.get(smtcKey));
+  assert.equal(pausedPayload.status, 'paused');
+
+  // Stopping playback clears SMTC status to stopped
+  env.sandbox.fb.IsPlaying = false;
+  env.sandbox.fb.IsPaused = false;
+  env.sandbox.on_playback_stop(0);
+  const stoppedPayload = JSON.parse(env.writtenFiles.get(smtcKey));
+  assert.equal(stoppedPayload.status, 'stopped');
+
+  env.sandbox.on_script_unload();
+});

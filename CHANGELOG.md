@@ -2,6 +2,17 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v2.4.0] - 2026-12-09
+
+### Added
+- **Native Windows 10/11 SMTC & Pano Scrobbler Bridge (`smtc_bridge.cs` -> `FooTuner_SMTC.exe`):**
+  - Publishes FIP/NTS/Shazam identified **Artist, Title, Album, Cover Art thumbnail, and Playing/Paused/Stopped status** directly to Windows System Media Transport Controls (SMTC) via `ISystemMediaTransportControlsInterop::GetForWindow`.
+  - Enables **100% free Last.fm, ListenBrainz, and Discord Rich Presence scrobbling** of metadata-free radio streams through **Pano Scrobbler** (`kawaiiDango/pano-scrobbler`) with **zero Last.fm Pro subscription and zero personal API key/secret**.
+  - Compiled automatically from auditable C# source (`profile/themes/footuner/tools/smtc_bridge.cs`) by `Setup_FooTuner.bat` (`install.ps1`) using Windows' built-in `.NET` compiler (`csc.exe`, ~10 KB binary, singleton Mutex, forwards media keys to foobar2000, and auto-exits when foobar2000 closes).
+  - Toggleable anytime from Hero right-click menu (`Windows Media / Pano Scrobbler Bridge (SMTC)`).
+- **Responsive Hero Action Row:** Automatically switches to compact labels (`SWAP`, `COPY`, `YT`, `ID`, `AUTO`, `♥`) below `560px` so all 6 buttons stay visible on 1280px windows and 125% DPI laptops.
+- **51 Automated Tests** passing in GitHub Actions CI.
+
 ## [v2.3.0] - 2026-12-09
 
 ### Added

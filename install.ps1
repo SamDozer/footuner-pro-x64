@@ -232,6 +232,37 @@ foreach ($c in $components) {
     if (-not $ok) { $allReady = $false }
 }
 
+# Build native Windows SMTC / Pano Scrobbler bridge (FooTuner_SMTC.exe) using built-in .NET csc.exe
+$smtcSrc = Join-Path $profileDir 'themes\footuner\tools\smtc_bridge.cs'
+$smtcExe = Join-Path $userDataDir 'stations\FooTuner_SMTC.exe'
+$cscExe  = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$winMedia = 'C:\Windows\System32\WinMetadata\Windows.Media.winmd'
+$winFound = 'C:\Windows\System32\WinMetadata\Windows.Foundation.winmd'
+$winStor  = 'C:\Windows\System32\WinMetadata\Windows.Storage.winmd'
+if ((Test-Path $smtcSrc) -and (Test-Path $cscExe) -and (Test-Path $winMedia) -and (Test-Path $winFound) -and (Test-Path $winStor)) {
+    $needsBuild = (-not (Test-Path $smtcExe)) -or ((Get-Item $smtcSrc).LastWriteTimeUtc -gt (Get-Item $smtcExe).LastWriteTimeUtc)
+    if ($needsBuild) {
+        Write-Host "[..] Building Windows Media / Pano Scrobbler SMTC bridge (FooTuner_SMTC.exe)..." -ForegroundColor Cyan
+        try {
+            Stop-Process -Name FooTuner_SMTC -Force -ErrorAction SilentlyContinue
+            & $cscExe /nologo /target:winexe /out:$smtcExe `
+                /r:'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.dll' `
+                /r:'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.InteropServices.WindowsRuntime.dll' `
+                /r:'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.WindowsRuntime.dll' `
+                /r:$winMedia /r:$winFound /r:$winStor `
+                /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll `
+                $smtcSrc | Out-Null
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $smtcExe)) {
+                Write-Host "[OK] Windows SMTC bridge ready (works with Pano Scrobbler -> Last.fm / Discord)." -ForegroundColor Green
+            }
+        } catch {
+            Write-Host "[i] Skipped optional SMTC bridge build." -ForegroundColor DarkGray
+        }
+    } else {
+        Write-Host "[OK] Windows SMTC bridge already up to date." -ForegroundColor Green
+    }
+}
+
 # Optional: migrate existing classic FooTuner mtags if present and Node.js is installed
 $mtagsDir = Join-Path $userDataDir 'mtags'
 $syncScript = Join-Path $SourceRoot 'tools\sync_station_catalog.mjs'
