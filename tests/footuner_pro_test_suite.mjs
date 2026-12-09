@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -52,6 +53,7 @@ function createProSandbox(overrides = {}) {
     notifyCalls: [],
   };
   const props = new Map(Object.entries(overrides.properties || {}));
+  const iniStore = new Map(Object.entries(overrides.iniValues || {}));
   let volume = -6;
   let lastInterpMode = 0;
 
@@ -327,8 +329,16 @@ function createProSandbox(overrides = {}) {
         return '';
       },
       WriteTextFile: (p, txt) => { writtenFiles.set(p, String(txt)); return true; },
-      ReadINI: () => { metrics.readIniCalls++; return ''; },
-      WriteINI: (f, sec, k, v) => { metrics.writeIniCalls.push({ f, sec, k, v }); return true; },
+      ReadINI: (_f, sec, k) => {
+        metrics.readIniCalls++;
+        const key = `${sec}.${k}`;
+        return iniStore.has(key) ? String(iniStore.get(key)) : '';
+      },
+      WriteINI: (f, sec, k, v) => {
+        metrics.writeIniCalls.push({ f, sec, k, v });
+        iniStore.set(`${sec}.${k}`, String(v));
+        return true;
+      },
       ...(overrides.enableUtilsRun ? {
         Run: (target) => { metrics.utilsRunCalls.push(target); return { OK: true, Win32Error: 0 }; },
       } : {}),
@@ -344,7 +354,7 @@ function createProSandbox(overrides = {}) {
         const taskId = metrics.nextTaskId++;
         metrics.httpAsyncCalls.push({ taskId, type, url, headers, postData });
         if (!overrides.deferAsyncCallbacks) {
-          const r = httpHandler(url);
+          const r = httpHandler(url, postData, type);
           if (typeof sandbox.on_http_request_done === 'function') {
             sandbox.on_http_request_done(taskId, (r.status ?? 200) === 200, r.responseText ?? '', r.status ?? 200, '{}');
           }
@@ -1865,4 +1875,154 @@ test('46. Zero-terminal double-click Setup_FooTuner.bat, curated starter_station
   const ps1 = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
   assert.ok(ps1.includes('reupen/columns_ui') && ps1.includes('dima-lur/jsplitter') && ps1.includes('jacquesh/foo_openlyrics'), 'install.ps1 must auto-fetch all 3 official x64 components');
   assert.ok(/foobar2000-v2/i.test(ps1) && /Program Files/i.test(ps1), 'install.ps1 must auto-detect standard foobar2000 x64 installs in addition to portable');
+});
+
+test('47. Pure-JS Last.fm MD5 (RFC 1321 + UTF-8), canonical api_sig signing, and compact count formatter', () => {
+  const env = createProSandbox({});
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  const FT = vm.runInContext('FT_PRO', env.ctx);
+  assert.equal(typeof FT.md5Hex, 'function', 'FT_PRO.md5Hex must exist');
+  assert.equal(typeof FT.signLastFmParams, 'function', 'FT_PRO.signLastFmParams must exist');
+  assert.equal(typeof FT.formatCompactCount, 'function', 'FT_PRO.formatCompactCount must exist');
+
+  // Official RFC 1321 vectors + UTF-8 multibyte verification against Node crypto
+  for (const sample of ['', 'a', 'abc', 'message digest', 'abcdefghijklmnopqrstuvwxyz', 'Björk - Jóga', 'عبد الحليم حافظ']) {
+    const expected = createHash('md5').update(sample, 'utf8').digest('hex');
+    assert.equal(FT.md5Hex(sample), expected, `md5Hex mismatch for "${sample}"`);
+  }
+
+  // Last.fm canonical api_sig excludes "format" and sorts keys alphabetically
+  const params = { method: 'track.scrobble', artist: 'Björk', track: 'Jóga', api_key: 'KEY123', sk: 'SESS99', timestamp: '1700000000', format: 'json' };
+  const secret = 'TOPSECRET';
+  const expectedSig = createHash('md5')
+    .update('api_keyKEY123artistBjörkmethodtrack.scrobbleskSESS99timestamp1700000000trackJógaTOPSECRET', 'utf8')
+    .digest('hex');
+  assert.equal(FT.signLastFmParams(params, secret), expectedSig, 'signLastFmParams must match Last.fm v2.0 spec');
+
+  assert.equal(FT.formatCompactCount(1450000), '1.5M');
+  assert.equal(FT.formatCompactCount(142300), '142K');
+  assert.equal(FT.formatCompactCount(950), '950');
+});
+
+test('48. Hero Last.fm integration: fetches tags/listeners on identified tracks, scrobbles+NowPlaying via signed POST (no ICY double-scrobble), Love button, and 1-click auth', () => {
+  // Part A: Identified FIP Groove track gets Last.fm tags + listener count, Now Playing, Scrobble (with dedup), and Love
+  const env = createProSandbox({
+    width: 1050,
+    height: 204,
+    iniValues: {
+      'lastfm.apikey': 'TESTKEY1234567890',
+      'lastfm.secret': 'TESTSECRET987654',
+      'lastfm.session_key': 'SESSKEY_ABC',
+      'lastfm.username': 'hossam_fm',
+    },
+    tfMap: {
+      '[%path%]': 'https://icecast.radiofrance.fr/fipgroove-hifi.aac',
+      '[%artist%]': '',
+      '[%title%]': 'fipgroove-hifi.aac',
+    },
+    httpHandler: (url, postData) => {
+      if (url.includes('api.radiofrance.fr/livemeta/pull/66')) {
+        return {
+          status: 200,
+          responseText: JSON.stringify({
+            levels: [{ position: 0, items: ['s1'] }],
+            steps: { s1: { authors: 'Jacob Miller', title: 'Baby I love you so', visual: 'https://cdn.radiofrance.fr/dub.jpg', end: Math.floor(Date.now() / 1000) + 180 } },
+          }),
+        };
+      }
+      if (url.includes('method=track.getInfo')) {
+        return {
+          status: 200,
+          responseText: JSON.stringify({
+            track: {
+              listeners: '142500',
+              playcount: '890000',
+              toptags: { tag: [{ name: 'reggae' }, { name: 'dub' }, { name: 'roots' }] },
+              album: { title: 'Dub Anthology' },
+            },
+          }),
+        };
+      }
+      if (url.includes('ws.audioscrobbler.com/2.0/') && String(postData || '').includes('method=track.updateNowPlaying')) {
+        return { status: 200, responseText: JSON.stringify({ nowplaying: { track: { '#text': 'Baby I love you so' } } }) };
+      }
+      if (url.includes('ws.audioscrobbler.com/2.0/') && String(postData || '').includes('method=track.scrobble')) {
+        return { status: 200, responseText: JSON.stringify({ scrobbles: { '@attr': { accepted: 1 } } }) };
+      }
+      if (url.includes('ws.audioscrobbler.com/2.0/') && String(postData || '').includes('method=track.love')) {
+        return { status: 200, responseText: '{}' };
+      }
+      if (url.includes('method=auth.getToken')) {
+        return { status: 200, responseText: JSON.stringify({ token: 'TOK_XYZ' }) };
+      }
+      if (url.includes('method=auth.getSession')) {
+        return { status: 200, responseText: JSON.stringify({ session: { name: 'hossam_fm', key: 'NEW_SK_777' } }) };
+      }
+      return { status: 404, responseText: '' };
+    },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  env.sandbox.on_size(1050, 204);
+  env.runPaint();
+
+  // Trigger Live API identification
+  vm.runInContext('identifyNowPlaying(true)', env.ctx);
+
+  // 1) Last.fm track.getInfo MUST still run even when Radio France provided coverUrl (populates tags & listener count)
+  const getInfoCall = env.metrics.httpAsyncCalls.find((c) => c.url.includes('method=track.getInfo'));
+  assert.ok(getInfoCall, 'Hero must query Last.fm track.getInfo even when Radio France/Shazam supplies cover art');
+  const tags = Array.from(vm.runInContext('curTags', env.ctx));
+  assert.deepEqual(tags, ['reggae', 'dub', 'roots'], `Expected Last.fm top tags, got ${JSON.stringify(tags)}`);
+  assert.ok(String(vm.runInContext('curLfmStats', env.ctx)).includes('143K') || String(vm.runInContext('curLfmStats', env.ctx)).includes('142K'), 'Hero must capture Last.fm listener stats');
+
+  // 2) Signed POST track.updateNowPlaying fired immediately for identified metadata-free stream
+  const npCall = env.metrics.httpAsyncCalls.find((c) => c.type === 1 && String(c.postData || '').includes('method=track.updateNowPlaying'));
+  assert.ok(npCall && String(npCall.postData).includes('api_sig='), 'Must send signed POST track.updateNowPlaying for identified track');
+
+  // 3) Firing scheduled scrobble timeout sends signed POST track.scrobble once (deduped)
+  for (const [id, t] of Array.from(env.metrics.activeTimeouts.entries())) {
+    if (t.ms >= 30000 && t.ms <= 45000) {
+      env.metrics.activeTimeouts.delete(id);
+      t.fn();
+    }
+  }
+  const scrobbleCalls = env.metrics.httpAsyncCalls.filter((c) => c.type === 1 && String(c.postData || '').includes('method=track.scrobble'));
+  assert.equal(scrobbleCalls.length, 1, `Expected exactly 1 track.scrobble POST, got ${scrobbleCalls.length}`);
+  assert.ok(String(scrobbleCalls[0].postData).includes('api_sig='), 'track.scrobble must include api_sig');
+
+  // 4) Love button sends signed POST track.love
+  assert.equal(vm.runInContext('loveCurrentTrack()', env.ctx), true);
+  const loveCall = env.metrics.httpAsyncCalls.find((c) => c.type === 1 && String(c.postData || '').includes('method=track.love'));
+  assert.ok(loveCall && String(loveCall.postData).includes('api_sig='), 'loveCurrentTrack must send signed POST track.love');
+
+  // 5) 1-click desktop auth flow writes session_key + username to settings.ini and cleans up timers
+  env.sandbox.FT_PRO_AUTH_TEST = vm.runInContext('startLastFmAuth()', env.ctx);
+  assert.ok(env.metrics.wshRunCalls.some((c) => String(c).includes('last.fm/api/auth/?api_key=TESTKEY1234567890&token=TOK_XYZ')), 'Auth must open Last.fm browser authorization URL');
+  for (const iv of Array.from(env.metrics.activeIntervals.values())) iv.fn();
+  assert.ok(env.metrics.writeIniCalls.some((w) => w.sec === 'lastfm' && w.k === 'session_key' && w.v === 'NEW_SK_777'), 'Auth must persist Last.fm session_key');
+  env.sandbox.on_script_unload();
+  assert.equal(env.metrics.activeIntervals.size, 0);
+  assert.equal(env.metrics.activeTimeouts.size, 0);
+
+  // Part B: Normal ICY-tagged stream must NOT double-scrobble via direct Last.fm API (foo_scrobble handles it)
+  const icyEnv = createProSandbox({
+    width: 1050,
+    height: 204,
+    iniValues: {
+      'lastfm.apikey': 'TESTKEY1234567890',
+      'lastfm.secret': 'TESTSECRET987654',
+      'lastfm.session_key': 'SESSKEY_ABC',
+    },
+    tfMap: {
+      '[%path%]': 'https://ice2.somafm.com/groovesalad-256-mp3',
+      '[%artist%]': 'Bonobo',
+      '[%title%]': 'Kiara',
+    },
+  });
+  icyEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  icyEnv.sandbox.on_size(1050, 204);
+  icyEnv.runPaint();
+  const icyWrites = icyEnv.metrics.httpAsyncCalls.filter((c) => c.type === 1 && /track\.(updateNowPlaying|scrobble)/.test(String(c.postData || '')));
+  assert.equal(icyWrites.length, 0, 'Normal ICY stream must NOT double-scrobble via direct Last.fm API');
+  icyEnv.sandbox.on_script_unload();
 });

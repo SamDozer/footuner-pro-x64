@@ -584,7 +584,7 @@ const FT_PRO = (function () {
 
     function openUrlExternal(url) {
         const clean = String(url || '').trim();
-        if (!/^https?:\/\/[^\s"'<>|&^`]+$/i.test(clean)) return false;
+        if (!/^https?:\/\/[^\s"'<>|^`;]+$/i.test(clean)) return false;
         // Prefer JSplitter's native ShellExecuteEx utils.Run() (zero ActiveX & zero Windows %ENV% expansion)
         try {
             if (typeof utils !== 'undefined' && typeof utils.Run === 'function') {
@@ -1010,6 +1010,78 @@ const FT_PRO = (function () {
         return null;
     }
 
+    function formatCompactCount(n) {
+        const num = Number(n);
+        if (!Number.isFinite(num) || num <= 0) return '';
+        if (num >= 1000000) return (Math.round(num / 100000) / 10).toFixed(1).replace(/\.0$/, '') + 'M';
+        if (num >= 1000) return Math.round(num / 1000) + 'K';
+        return String(Math.round(num));
+    }
+
+    // Compact pure-JS RFC 1321 MD5 (UTF-8 safe) for Last.fm v2.0 api_sig signing (zero external dependencies)
+    function md5Hex(input) {
+        const s = unescape(encodeURIComponent(String(input == null ? '' : input)));
+        const n = s.length;
+        const words = [];
+        for (let i = 0; i < n; i++) {
+            words[i >> 2] = (words[i >> 2] || 0) | (s.charCodeAt(i) << ((i % 4) * 8));
+        }
+        words[n >> 2] = (words[n >> 2] || 0) | (0x80 << ((n % 4) * 8));
+        const bitLen = n * 8;
+        const totalWords = (((n + 8) >> 6) + 1) * 16;
+        while (words.length < totalWords) words.push(0);
+        words[totalWords - 2] = bitLen >>> 0;
+        words[totalWords - 1] = Math.floor(bitLen / 0x100000000) >>> 0;
+
+        const K = [
+            0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+            0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+            0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+            0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+            0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+            0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+            0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+            0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+        ];
+        const S = [
+            7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+            5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+            4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+            6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+        ];
+
+        let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+        for (let i = 0; i < words.length; i += 16) {
+            let A = a0, B = b0, C = c0, D = d0;
+            for (let j = 0; j < 64; j++) {
+                let F, g;
+                if (j < 16) { F = (B & C) | ((~B) & D); g = j; }
+                else if (j < 32) { F = (D & B) | ((~D) & C); g = (5 * j + 1) % 16; }
+                else if (j < 48) { F = B ^ C ^ D; g = (3 * j + 5) % 16; }
+                else { F = C ^ (B | (~D)); g = (7 * j) % 16; }
+                const tmp = (A + F + K[j] + (words[i + g] || 0)) | 0;
+                A = D; D = C; C = B;
+                B = (B + ((tmp << S[j]) | (tmp >>> (32 - S[j])))) | 0;
+            }
+            a0 = (a0 + A) | 0; b0 = (b0 + B) | 0; c0 = (c0 + C) | 0; d0 = (d0 + D) | 0;
+        }
+        const toHex = (v) => {
+            let out = '';
+            for (let k = 0; k < 4; k++) out += ((v >>> (k * 8)) & 0xff).toString(16).padStart(2, '0');
+            return out;
+        };
+        return toHex(a0) + toHex(b0) + toHex(c0) + toHex(d0);
+    }
+
+    function signLastFmParams(params, secret) {
+        const keys = Object.keys(params || {}).filter((k) => k !== 'format' && k !== 'callback' && params[k] != null).sort();
+        let raw = '';
+        for (let i = 0; i < keys.length; i++) {
+            raw += keys[i] + String(params[keys[i]]);
+        }
+        return md5Hex(raw + String(secret || ''));
+    }
+
     function createFittedBitmap(bmp, boxW, boxH) {
         if (!bmp || !bmp.Width || !bmp.Height || boxW <= 0 || boxH <= 0) return null;
         const scale = Math.min(boxW / bmp.Width, boxH / bmp.Height);
@@ -1083,5 +1155,6 @@ const FT_PRO = (function () {
         openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
         addDirectStation, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
         isMissingTrackMeta, resolveLiveMetaAdapter, parseLiveMetaPayload,
+        md5Hex, signLastFmParams, formatCompactCount,
     };
 })();

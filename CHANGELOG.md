@@ -2,6 +2,16 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v2.3.0] - 2026-12-09
+
+### Added
+- **Direct Last.fm Integration for Identified Streams (Pure JS, Zero Extra Plugins):**
+  - **Now Playing + Auto-Scrobble (`track.updateNowPlaying` & `track.scrobble`):** When FIP/NTS Live API or Shazam identifies a song on a metadata-free stream (where `foo_scrobble` only sees the raw filename), FooTuner automatically updates Last.fm "Now Playing" and scrobbles after 35s with deduplication — without double-scrobbling normal ICY-tagged streams.
+  - **`♥` Love Button & 1-Click Last.fm Browser Sign-In:** Click `♥` (or right-click Hero → `Connect Last.fm Account...`) for guided OAuth session setup saved cleanly in gitignored `user-data/settings.ini`.
+  - **Always-On Metadata Enrichment:** Populates Hero with Last.fm top genre tags & listener counts when available, and automatically falls back to free iTunes genre + album + release year whenever Last.fm read methods return `403 Pro Required` (`error 33`) or no API key is configured.
+  - **Pure-JS RFC 1321 MD5 & Canonical `api_sig` Signing** (`FT_PRO.md5Hex` + `FT_PRO.signLastFmParams`), plus `&`-safe query URL support in `openUrlExternal`.
+- **48 Automated Tests** passing in GitHub Actions CI.
+
 ## [v2.2.0] - 2026-12-09
 
 ### Added & Improved

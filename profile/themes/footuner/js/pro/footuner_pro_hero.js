@@ -12,6 +12,7 @@ const {
     findStation, initialsFromName, ensureDir, sanitizeFilename, cleanRadioMeta,
     openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, formatSampleRate,
     isMissingTrackMeta, resolveLiveMetaAdapter, parseLiveMetaPayload,
+    md5Hex, signLastFmParams, formatCompactCount,
     USER_DATA_DIR, STATIONS_DIR, LYRICS_DIR,
 } = FT_PRO;
 
@@ -51,12 +52,17 @@ let lyricsStatus = '';
 let idStatus = '';
 let idBusy = false;
 let curIdSource = '';
+let curLfmStats = '';
+let curLoved = false;
+let lastScrobbledKey = '';
 let shazamReqId = 0;
 let autoIdEnabled = true;
 try { autoIdEnabled = !!window.GetProperty('footuner.autoId', true); } catch (e) {}
 let idDebounceTimer = null;
 let idPollTimer = null;
 let autoIdTimer = null;
+let lfmScrobbleTimer = null;
+let lfmAuthTimer = null;
 let hotStar = 0;
 let hotBtn = '';
 let downStar = 0;
@@ -79,7 +85,7 @@ let coverFileSeq = 0;
 let initRetryTimer = null;
 let inStartupInit = true;
 
-let cachedLastFmKey = null;
+let cachedLastFmCfg = null;
 
 const fDial = makeMonoFont(10.5, true);
 const fDialBold = makeMonoFont(11.5, true);
@@ -91,10 +97,22 @@ const fBtn = makeMonoFont(10.5, true);
 const fStar = makeFont(17, false);
 const fInitial = makeMonoFont(28, true);
 
+function getLastFmConfig(force) {
+    if (!force && cachedLastFmCfg !== null) return cachedLastFmCfg;
+    const read = (k) => {
+        try { return String(utils.ReadINI(settings_file, 'lastfm', k) || '').trim(); } catch (e) { return ''; }
+    };
+    cachedLastFmCfg = {
+        apiKey: read('apikey') || read('api_key'),
+        secret: read('secret') || read('api_secret'),
+        sessionKey: read('session_key') || read('sk'),
+        username: read('username'),
+    };
+    return cachedLastFmCfg;
+}
+
 function getLastFmKey() {
-    if (cachedLastFmKey !== null) return cachedLastFmKey;
-    try { cachedLastFmKey = String(utils.ReadINI(settings_file, 'lastfm', 'apikey') || '').trim(); } catch (e) { cachedLastFmKey = ''; }
-    return cachedLastFmKey;
+    return getLastFmConfig(false).apiKey;
 }
 
 function invalidateStaticCard() {
@@ -319,7 +337,7 @@ function artistMatchesCandidate(wantArtist, candArtist) {
     return hits >= Math.min(2, wTokens.length);
 }
 
-function fetchItunesArtwork(artist, title, token) {
+function fetchItunesArtwork(artist, title, token, skipCover) {
     const q = encodeURIComponent((artist + ' ' + title).trim());
     if (!q) return;
     const url = 'https://itunes.apple.com/search?term=' + q + '&entity=song&limit=5';
@@ -330,25 +348,273 @@ function fetchItunesArtwork(artist, title, token) {
             const results = (j && Array.isArray(j.results)) ? j.results : [];
             for (let i = 0; i < results.length; i++) {
                 const item = results[i];
-                if (!item || !item.artworkUrl100) continue;
+                if (!item) continue;
                 // Require matching artistName whenever provided so unrelated tracks never overwrite station art
                 if (item.artistName && !artistMatchesCandidate(artist, item.artistName)) continue;
-                const hiRes = String(item.artworkUrl100).replace('100x100bb', '600x600bb');
-                downloadImageAsync(hiRes, nextCoverDest('itunes'), token);
+                let changed = false;
+                if (item.primaryGenreName && (!curTags.length || curTags[0] === 'Internet Radio')) {
+                    curTags = [String(item.primaryGenreName).trim()];
+                    changed = true;
+                }
+                if (!curLfmStats) {
+                    const yr = String(item.releaseDate || '').slice(0, 4);
+                    const alb = String(item.collectionName || '').trim();
+                    const infoStr = (alb && /^\d{4}$/.test(yr)) ? (alb + ' (' + yr + ')') : (alb || (/^\d{4}$/.test(yr) ? yr : ''));
+                    if (infoStr) {
+                        curLfmStats = infoStr.slice(0, 38);
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    invalidateStaticCard();
+                    window.Repaint();
+                }
+                if (!skipCover && item.artworkUrl100) {
+                    const hiRes = String(item.artworkUrl100).replace('100x100bb', '600x600bb');
+                    downloadImageAsync(hiRes, nextCoverDest('itunes'), token);
+                }
                 return;
             }
         } catch (e) {}
     });
 }
 
-function fetchLastFmMeta(artist, title, token) {
+function httpPostAsync(url, postData, headers, cb) {
+    const hdrObj = Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'FooTunerPro/2.3' }, headers || {});
+    try {
+        if (typeof utils.HTTPRequestAsync === 'function') {
+            const hdrStr = JSON.stringify(hdrObj);
+            let handledSync = false;
+            const prevSync = activeSyncHttpCb;
+            activeSyncHttpCb = (st, body) => {
+                handledSync = true;
+                cb(st, body);
+            };
+            let taskId = -1;
+            try {
+                taskId = utils.HTTPRequestAsync(1, url, hdrStr, String(postData || ''));
+            } finally {
+                activeSyncHttpCb = prevSync;
+            }
+            if (handledSync) return;
+            if (typeof taskId === 'number' && taskId >= 0) {
+                pruneMap(pendingHttp, 32);
+                pendingHttp.set(taskId, cb);
+                return;
+            }
+        }
+    } catch (e) {}
+    try {
+        const xhr = new ActiveXObject('Microsoft.XMLHTTP');
+        xhr.open('POST', url, true);
+        const ks = Object.keys(hdrObj);
+        for (let i = 0; i < ks.length; i++) {
+            try { xhr.setRequestHeader(ks[i], hdrObj[ks[i]]); } catch (e) {}
+        }
+        let done = false;
+        xhr.onreadystatechange = function () {
+            if (xhr.readyState === 4 && !done) {
+                done = true;
+                let st = 0, txt = '';
+                try { st = xhr.status; txt = xhr.responseText || ''; } catch (e) {}
+                cb(st, txt);
+            }
+        };
+        xhr.send(String(postData || ''));
+    } catch (e) {
+        cb(0, '');
+    }
+}
+
+function encodeFormBody(params) {
+    return Object.keys(params)
+        .filter((k) => params[k] != null)
+        .map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(String(params[k])))
+        .join('&');
+}
+
+function callLastFmWrite(method, extraParams, cb) {
+    const cfg = getLastFmConfig(false);
+    if (!cfg.apiKey || !cfg.secret || !cfg.sessionKey) {
+        if (cb) cb(false, 'not_connected');
+        return false;
+    }
+    const params = Object.assign({ method: method, api_key: cfg.apiKey, sk: cfg.sessionKey }, extraParams || {});
+    params.api_sig = signLastFmParams(params, cfg.secret);
+    params.format = 'json';
+    httpPostAsync('https://ws.audioscrobbler.com/2.0/', encodeFormBody(params), null, (st, body) => {
+        let ok = false;
+        let err = '';
+        if (st >= 200 && st < 300 && body) {
+            try {
+                const j = JSON.parse(body);
+                if (j && j.error) err = String(j.message || ('Error ' + j.error));
+                else ok = true;
+            } catch (e) { ok = true; }
+        }
+        if (cb) cb(ok, err);
+    });
+    return true;
+}
+
+function syncLastFmForIdentifiedTrack(artist, title, album, token) {
+    if (lfmScrobbleTimer) { clearTimeout(lfmScrobbleTimer); lfmScrobbleTimer = null; }
+    const cfg = getLastFmConfig(false);
+    if (!cfg.apiKey || !cfg.secret || !cfg.sessionKey || !artist || !title) return false;
+
+    const cleanA = cleanRadioMeta(artist) || artist;
+    const cleanT = cleanRadioMeta(title) || title;
+    const npParams = { artist: cleanA, track: cleanT };
+    if (album) npParams.album = album;
+    callLastFmWrite('track.updateNowPlaying', npParams, (ok) => {
+        if (!ok || token !== reqToken) return;
+        if (!idStatus || idStatus === 'LIVE API' || idStatus === 'SHAZAM ID') {
+            idStatus = (idStatus ? (idStatus + ' \u00B7 ') : '') + 'LFM';
+            invalidateStaticCard();
+            window.Repaint();
+        }
+    });
+
+    const startTs = Math.floor(Date.now() / 1000);
+    const scrobbleKey = (cleanA + '|' + cleanT).toLowerCase();
+    lfmScrobbleTimer = setTimeout(() => {
+        lfmScrobbleTimer = null;
+        if (token !== reqToken || !fb.IsPlaying || fb.IsPaused) return;
+        if (lastScrobbledKey === scrobbleKey) return;
+        const scParams = { artist: cleanA, track: cleanT, timestamp: String(startTs), chosenByUser: '0' };
+        if (album) scParams.album = album;
+        callLastFmWrite('track.scrobble', scParams, (ok) => {
+            if (!ok || token !== reqToken) return;
+            lastScrobbledKey = scrobbleKey;
+            idStatus = 'SCROBBLED';
+            invalidateStaticCard();
+            window.Repaint();
+        });
+    }, 35000);
+    return true;
+}
+
+function loveCurrentTrack() {
+    const a = cleanRadioMeta(curTrackArtist) || curTrackArtist;
+    const t = cleanRadioMeta(curTrackTitle) || curTrackTitle;
+    if (!a || !t) {
+        try { window.NotifyOthers('notify', 'Identify or play a tagged track first to love on Last.fm'); } catch (e) {}
+        return false;
+    }
+    const cfg = getLastFmConfig(false);
+    if (!cfg.apiKey || !cfg.secret || !cfg.sessionKey) {
+        startLastFmAuth();
+        return false;
+    }
+    const method = curLoved ? 'track.unlove' : 'track.love';
+    const nextLoved = !curLoved;
+    const token = reqToken;
+    return callLastFmWrite(method, { artist: a, track: t }, (ok) => {
+        if (!ok || token !== reqToken) return;
+        curLoved = nextLoved;
+        invalidateStaticCard();
+        window.Repaint();
+        try { window.NotifyOthers('notify', (curLoved ? 'Loved on Last.fm: ' : 'Unloved on Last.fm: ') + a + ' - ' + t); } catch (e) {}
+    });
+}
+
+function startLastFmAuth() {
+    if (lfmAuthTimer) { clearInterval(lfmAuthTimer); lfmAuthTimer = null; }
+    let cfg = getLastFmConfig(true);
+    try {
+        if (!cfg.apiKey) {
+            openUrlExternal('https://www.last.fm/api/accounts');
+            const enteredKey = String(utils.InputBox(window.ID, 'Enter your Last.fm API Key (from last.fm/api/accounts):', 'FooTuner Pro - Connect Last.fm', '', true) || '').trim();
+            if (!enteredKey) return false;
+            utils.WriteINI(settings_file, 'lastfm', 'apikey', enteredKey);
+            cfg = getLastFmConfig(true);
+        }
+        if (!cfg.secret) {
+            const enteredSec = String(utils.InputBox(window.ID, 'Enter your Last.fm Shared Secret (from last.fm/api/accounts):', 'FooTuner Pro - Connect Last.fm', '', true) || '').trim();
+            if (!enteredSec) return false;
+            utils.WriteINI(settings_file, 'lastfm', 'secret', enteredSec);
+            cfg = getLastFmConfig(true);
+        }
+    } catch (e) {
+        return false;
+    }
+
+    const tokParams = { method: 'auth.getToken', api_key: cfg.apiKey };
+    tokParams.api_sig = signLastFmParams(tokParams, cfg.secret);
+    tokParams.format = 'json';
+    const tokUrl = 'https://ws.audioscrobbler.com/2.0/?' + encodeFormBody(tokParams);
+    httpGetAsync(tokUrl, null, (st, body) => {
+        if (st < 200 || st >= 300 || !body) {
+            idStatus = 'Last.fm token failed';
+            invalidateStaticCard();
+            window.Repaint();
+            return;
+        }
+        let authToken = '';
+        try { authToken = String((JSON.parse(body) || {}).token || '').trim(); } catch (e) {}
+        if (!authToken) return;
+        openUrlExternal('https://www.last.fm/api/auth/?api_key=' + encodeURIComponent(cfg.apiKey) + '&token=' + encodeURIComponent(authToken));
+        idStatus = 'Approve Last.fm in browser...';
+        invalidateStaticCard();
+        window.Repaint();
+
+        let attempts = 0;
+        lfmAuthTimer = setInterval(() => {
+            attempts++;
+            if (attempts > 30) {
+                clearInterval(lfmAuthTimer);
+                lfmAuthTimer = null;
+                idStatus = 'Last.fm sign-in timed out';
+                invalidateStaticCard();
+                window.Repaint();
+                return;
+            }
+            const sParams = { method: 'auth.getSession', api_key: cfg.apiKey, token: authToken };
+            sParams.api_sig = signLastFmParams(sParams, cfg.secret);
+            sParams.format = 'json';
+            httpGetAsync('https://ws.audioscrobbler.com/2.0/?' + encodeFormBody(sParams), null, (sst, sbody) => {
+                if (sst < 200 || sst >= 300 || !sbody) return;
+                try {
+                    const data = JSON.parse(sbody);
+                    const sess = data && data.session;
+                    if (sess && sess.key) {
+                        if (lfmAuthTimer) { clearInterval(lfmAuthTimer); lfmAuthTimer = null; }
+                        utils.WriteINI(settings_file, 'lastfm', 'session_key', String(sess.key));
+                        utils.WriteINI(settings_file, 'lastfm', 'username', String(sess.name || ''));
+                        getLastFmConfig(true);
+                        idStatus = 'LFM: ' + (sess.name || 'Connected');
+                        invalidateStaticCard();
+                        window.Repaint();
+                        try { window.NotifyOthers('notify', 'Connected Last.fm account: ' + (sess.name || 'OK')); } catch (e) {}
+                    }
+                } catch (e) {}
+            });
+        }, 3000);
+    });
+    return true;
+}
+
+function disconnectLastFm() {
+    if (lfmAuthTimer) { clearInterval(lfmAuthTimer); lfmAuthTimer = null; }
+    if (lfmScrobbleTimer) { clearTimeout(lfmScrobbleTimer); lfmScrobbleTimer = null; }
+    try {
+        utils.WriteINI(settings_file, 'lastfm', 'session_key', '');
+        utils.WriteINI(settings_file, 'lastfm', 'username', '');
+    } catch (e) {}
+    getLastFmConfig(true);
+    idStatus = 'Last.fm disconnected';
+    invalidateStaticCard();
+    window.Repaint();
+}
+
+function fetchLastFmMeta(artist, title, token, skipCover) {
     const apiKey = getLastFmKey();
     const cleanA = cleanRadioMeta(artist);
     const cleanT = cleanRadioMeta(title);
     if (!cleanA || !cleanT) return;
 
     if (!apiKey) {
-        fetchItunesArtwork(cleanA, cleanT, token);
+        fetchItunesArtwork(cleanA, cleanT, token, skipCover);
         return;
     }
     const url = 'https://ws.audioscrobbler.com/2.0/?method=track.getInfo&api_key=' + encodeURIComponent(apiKey)
@@ -357,12 +623,14 @@ function fetchLastFmMeta(artist, title, token) {
         + '&autocorrect=1&format=json';
     httpGetAsync(url, null, (st, body) => {
         if (token !== reqToken) return;
-        let foundArt = false;
+        let foundArt = !!skipCover;
+        let foundMeta = false;
         if (st === 200 && body) {
             try {
                 const data = JSON.parse(body);
                 const tr = data && data.track;
                 if (tr) {
+                    let changed = false;
                     const rawTag = tr.toptags && tr.toptags.tag;
                     const arr = Array.isArray(rawTag) ? rawTag : (rawTag ? [rawTag] : []);
                     const tags = [];
@@ -371,22 +639,35 @@ function fetchLastFmMeta(artist, title, token) {
                     }
                     if (tags.length) {
                         curTags = tags;
+                        changed = true;
+                        foundMeta = true;
+                    }
+                    const lCount = formatCompactCount(tr.listeners);
+                    if (lCount) {
+                        curLfmStats = lCount + ' listeners';
+                        changed = true;
+                        foundMeta = true;
+                    }
+                    if (changed) {
                         invalidateStaticCard();
                         window.Repaint();
                     }
-                    const imgs = tr.album && Array.isArray(tr.album.image) ? tr.album.image : [];
-                    for (let k = imgs.length - 1; k >= 0; k--) {
-                        const u = imgs[k] && imgs[k]['#text'];
-                        if (u && /^https?:\/\//i.test(u) && !u.includes('2a96cbd8b46e442fc41c2b86b821562f')) {
-                            foundArt = true;
-                            downloadImageAsync(u, nextCoverDest('lfm'), token);
-                            break;
+                    if (!skipCover) {
+                        const imgs = tr.album && Array.isArray(tr.album.image) ? tr.album.image : [];
+                        for (let k = imgs.length - 1; k >= 0; k--) {
+                            const u = imgs[k] && imgs[k]['#text'];
+                            if (u && /^https?:\/\//i.test(u) && !u.includes('2a96cbd8b46e442fc41c2b86b821562f')) {
+                                foundArt = true;
+                                downloadImageAsync(u, nextCoverDest('lfm'), token);
+                                break;
+                            }
                         }
                     }
                 }
             } catch (e) {}
         }
-        if (!foundArt) fetchItunesArtwork(cleanA, cleanT, token);
+        // Fallback to free iTunes metadata/art when Last.fm returns 403 Pro Required or no tags
+        if (!foundArt || !foundMeta) fetchItunesArtwork(cleanA, cleanT, token, foundArt);
     });
 }
 
@@ -452,6 +733,7 @@ function clearIdentifyTimers() {
     if (idDebounceTimer) { clearTimeout(idDebounceTimer); idDebounceTimer = null; }
     if (idPollTimer) { clearInterval(idPollTimer); idPollTimer = null; }
     if (autoIdTimer) { clearTimeout(autoIdTimer); autoIdTimer = null; }
+    if (lfmScrobbleTimer) { clearTimeout(lfmScrobbleTimer); lfmScrobbleTimer = null; }
     idBusy = false;
 }
 
@@ -491,11 +773,17 @@ function applyIdentifiedTrack(rec, token) {
         curTrackTitle = title;
         curArtist = artist || (curStation ? curStation.name : 'Internet Radio');
         curTitle = title || (curStation ? curStation.name : 'Live Stream');
+        curLfmStats = '';
+        curLoved = false;
         lyricsStatus = '';
-        if (rec.coverUrl && /^https?:\/\//i.test(rec.coverUrl)) {
+        const hasDirectCover = !!(rec.coverUrl && /^https?:\/\//i.test(rec.coverUrl));
+        if (hasDirectCover) {
             downloadImageAsync(rec.coverUrl, nextCoverDest('id'), token);
-        } else if (artist && title) {
-            fetchLastFmMeta(artist, title, token);
+        }
+        if (artist && title) {
+            // Always fetch Last.fm tags & listener stats (preserving direct cover art when already present)
+            fetchLastFmMeta(artist, title, token, hasDirectCover);
+            syncLastFmForIdentifiedTrack(artist, title, rec.album || '', token);
         }
         if (artist && title && artist.toLowerCase() !== title.toLowerCase()) {
             cacheCleanRadioLyrics(artist, title, token);
@@ -689,6 +977,8 @@ function refreshNowPlaying(force) {
         lyricsStatus = '';
         idStatus = '';
         curIdSource = '';
+        curLfmStats = '';
+        curLoved = false;
         lastTrackKey = '';
         lastStationUrl = '';
         invalidateStaticCard();
@@ -748,6 +1038,8 @@ function refreshNowPlaying(force) {
     lyricsStatus = '';
     idStatus = '';
     curIdSource = '';
+    curLfmStats = '';
+    curLoved = false;
     clearIdentifyTimers();
 
     reqToken++;
@@ -935,6 +1227,7 @@ function drawStaticHero(gr) {
         if (stationLabel) segs.push({ text: stationLabel, col: THEME.amber, font: fMetaBold });
         if (genreLabel) segs.push({ text: genreLabel, col: THEME.textSecondary, font: fMeta });
         if (specLabel) segs.push({ text: specLabel, col: THEME.info, font: fMetaBold });
+        if (curLfmStats) segs.push({ text: curLfmStats, col: THEME.textSecondary, font: fMeta });
 
         for (let i = 0; i < segs.length; i++) {
             if (mx >= maxRight - 24) break;
@@ -974,6 +1267,7 @@ function drawStaticHero(gr) {
             { id: 'youtube', label: tightRow ? 'YT' : 'YT SEARCH', active: false, activeCol: THEME.danger },
             { id: 'identify', label: idBusy ? 'ID...' : (tightRow ? 'ID' : 'ID SONG'), active: !!idBusy, activeCol: THEME.accent },
             { id: 'autoid', label: autoIdEnabled ? 'AUTO:ON' : 'AUTO:OFF', active: !!autoIdEnabled, activeCol: THEME.amber },
+            { id: 'love', label: curLoved ? '\u2665 LOVED' : '\u2665', active: !!curLoved, activeCol: THEME.danger },
         ];
         const btnPad = tightRow ? scalePx(10) : scalePx(14);
         const btnGap = tightRow ? scalePx(5) : scalePx(7);
@@ -1182,14 +1476,25 @@ function on_mouse_lbtn_up(x, y) {
             identifyNowPlaying(true);
         } else if (curBtn === 'autoid') {
             toggleAutoId();
+        } else if (curBtn === 'love') {
+            loveCurrentTrack();
         }
     }
 }
 
 function on_mouse_rbtn_up(x, y) {
     const m = window.CreatePopupMenu();
+    const lfmCfg = getLastFmConfig(false);
+    const lfmConnected = !!(lfmCfg.apiKey && lfmCfg.secret && lfmCfg.sessionKey);
     m.AppendMenuItem(0, 6, 'Identify Playing Song (Live API / Shazam)');
     m.AppendMenuItem(autoIdEnabled ? 8 : 0, 7, 'Auto-Identify Missing Stream Metadata');
+    m.AppendMenuItem(0x800, 0, '');
+    m.AppendMenuItem(curLoved ? 8 : 0, 8, curLoved ? 'Unlove Track on Last.fm' : 'Love Track on Last.fm (\u2665)');
+    if (lfmConnected) {
+        m.AppendMenuItem(0, 10, 'Disconnect Last.fm (' + (lfmCfg.username || 'Connected') + ')');
+    } else {
+        m.AppendMenuItem(0, 9, 'Connect Last.fm Account (Scrobble Identified Tracks)...');
+    }
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 1, 'Refresh Cover Art & Lyrics');
     m.AppendMenuItem(0, 4, 'Copy Artist - Title');
@@ -1204,6 +1509,9 @@ function on_mouse_rbtn_up(x, y) {
     else if (idx === 5) lookupNowPlayingYouTube();
     else if (idx === 6) identifyNowPlaying(true);
     else if (idx === 7) toggleAutoId();
+    else if (idx === 8) loveCurrentTrack();
+    else if (idx === 9) startLastFmAuth();
+    else if (idx === 10) disconnectLastFm();
     else if (idx === 3) window.ShowConfigure();
     return true;
 }
@@ -1247,6 +1555,7 @@ function on_playback_stop(reason) {
 
 function on_script_unload() {
     if (initRetryTimer) { clearTimeout(initRetryTimer); initRetryTimer = null; }
+    if (lfmAuthTimer) { clearInterval(lfmAuthTimer); lfmAuthTimer = null; }
     clearIdentifyTimers();
     staticCardBmp = null;
     staticCardDirty = true;
