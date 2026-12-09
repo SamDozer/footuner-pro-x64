@@ -2026,3 +2026,19 @@ test('48. Hero Last.fm integration: fetches tags/listeners on identified tracks,
   assert.equal(icyWrites.length, 0, 'Normal ICY stream must NOT double-scrobble via direct Last.fm API');
   icyEnv.sandbox.on_script_unload();
 });
+
+test('49. Responsive Hero action row keeps ID, AUTO, and ♥ Love buttons visible on standard 1280px windows and 125% DPI laptops', () => {
+  for (const [w, dpi] of [[600, 96], [640, 96], [770, 120]]) {
+    const env = createProSandbox({ width: w, height: 204, dpi });
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+    env.sandbox.on_size(w, 204);
+    env.runPaint();
+    const ids = Array.from(vm.runInContext('actionRects.map((r) => r.id)', env.ctx));
+    assert.deepEqual(
+      ids,
+      ['swap', 'copy', 'youtube', 'identify', 'autoid', 'love'],
+      `Hero at ${w}px / DPI=${dpi} must keep all 6 buttons visible, got: ${JSON.stringify(ids)}`
+    );
+    env.sandbox.on_script_unload();
+  }
+});

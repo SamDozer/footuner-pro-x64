@@ -1245,12 +1245,13 @@ function drawStaticHero(gr) {
         }
     }
 
-    // Bottom tactile row: 5-star Rating + SWAP A/T + COPY + YT (YouTube lookup) + Lyrics status
+    // Bottom tactile row: 5-star Rating + SWAP + COPY + YT + ID + AUTO + Last.fm Love (responsive across 100%-150% DPI)
     starRects = [];
     actionRects = [];
     if (rowY + rowH <= cardY + cardH - 2) {
-        const tightRow = infoW < scalePx(350);
-        const starW = tightRow ? scalePx(18) : scalePx(22);
+        const tightRow = infoW < scalePx(560);
+        const veryTight = infoW < scalePx(280);
+        const starW = veryTight ? scalePx(17) : (tightRow ? scalePx(18) : scalePx(22));
         let sx = infoX;
         for (let s = 1; s <= 5; s++) {
             const r = { idx: s, x: sx, y: rowY, w: starW, h: rowH };
@@ -1266,11 +1267,11 @@ function drawStaticHero(gr) {
             { id: 'copy', label: 'COPY', active: false, activeCol: THEME.accent },
             { id: 'youtube', label: tightRow ? 'YT' : 'YT SEARCH', active: false, activeCol: THEME.danger },
             { id: 'identify', label: idBusy ? 'ID...' : (tightRow ? 'ID' : 'ID SONG'), active: !!idBusy, activeCol: THEME.accent },
-            { id: 'autoid', label: autoIdEnabled ? 'AUTO:ON' : 'AUTO:OFF', active: !!autoIdEnabled, activeCol: THEME.amber },
-            { id: 'love', label: curLoved ? '\u2665 LOVED' : '\u2665', active: !!curLoved, activeCol: THEME.danger },
+            { id: 'autoid', label: tightRow ? 'AUTO' : (autoIdEnabled ? 'AUTO:ON' : 'AUTO:OFF'), active: !!autoIdEnabled, activeCol: THEME.amber },
+            { id: 'love', label: (!tightRow && curLoved) ? '\u2665 LOVED' : '\u2665', active: !!curLoved, activeCol: THEME.danger },
         ];
         const btnPad = tightRow ? scalePx(10) : scalePx(14);
-        const btnGap = tightRow ? scalePx(5) : scalePx(7);
+        const btnGap = tightRow ? scalePx(4) : scalePx(7);
         for (let b = 0; b < buttons.length; b++) {
             const btn = buttons[b];
             const bw = Math.ceil(gr.CalcTextWidth(btn.label, fBtn)) + btnPad;
