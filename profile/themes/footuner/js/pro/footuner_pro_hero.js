@@ -12,10 +12,10 @@ const {
     findStation, initialsFromName, ensureDir, sanitizeFilename, cleanRadioMeta,
     openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, formatSampleRate,
     isMissingTrackMeta, resolveLiveMetaAdapter, parseLiveMetaPayload,
-    STATIONS_DIR, LYRICS_DIR,
+    USER_DATA_DIR, STATIONS_DIR, LYRICS_DIR,
 } = FT_PRO;
 
-const userdata_folder = fb.FoobarPath + 'user-data\\';
+const userdata_folder = USER_DATA_DIR;
 const settings_file = userdata_folder + 'settings.ini';
 const cover_cache_dir = userdata_folder + 'lastfm_cover\\';
 const shazam_script = fb.ProfilePath + 'themes\\footuner\\tools\\shazam_id.py';

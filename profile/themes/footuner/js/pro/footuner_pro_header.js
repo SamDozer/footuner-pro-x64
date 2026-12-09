@@ -15,8 +15,8 @@ const ffprobe_exe = fb.ProfilePath + 'themes\\footuner\\bin\\ffprobe.exe';
 const jq_exe = fb.ProfilePath + 'themes\\footuner\\bin\\jq.exe';
 const download_vbs = fb.ProfilePath + 'themes\\footuner\\bin\\download.vbs';
 const temp_folder = fb.ProfilePath + 'themes\\footuner\\temp\\';
-const mtags_folder = fb.FoobarPath + 'user-data\\mtags\\';
-const recordings_folder = fb.FoobarPath + 'user-data\\recordings\\';
+const mtags_folder = FT_PRO.USER_DATA_DIR + 'mtags\\';
+const recordings_folder = FT_PRO.USER_DATA_DIR + 'recordings\\';
 
 function _ftReportStatus(msg) {
     statustext = String(msg || '');
@@ -289,7 +289,7 @@ var FT_HEADER = (function () {
     } = FT_PRO;
 
     // Derive paths directly (never inspect tunein.js/icecast.js lexical consts -> eliminates SpiderMonkey TDZ risk)
-    const hdrSettingsFile = fb.FoobarPath + 'user-data\\settings.ini';
+    const hdrSettingsFile = FT_PRO.USER_DATA_DIR + 'settings.ini';
     const hdrUrlBat = '"' + fb.ProfilePath + 'themes\\footuner\\bin\\url2mtag.bat"';
 
     let ww = 0, wh = 0;

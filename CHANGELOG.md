@@ -2,6 +2,15 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v2.2.0] - 2026-12-09
+
+### Added & Improved
+- **Zero-Terminal 2-Click Setup (`Setup_FooTuner.bat`):** Unzip anywhere and double-click `Setup_FooTuner.bat` — no PowerShell commands, no `-ExecutionPolicy Bypass` typing, and no manual plugin hunting.
+- **Standard AND Portable 64-bit foobar2000 Support:** Automatically detects existing Standard installs (`C:\Program Files\foobar2000` + `%APPDATA%\foobar2000-v2`) as well as Portable installs; `FT_PRO.USER_DATA_DIR` automatically resolves a writable data directory on both layouts.
+- **Automatic Official x64 Component Installer:** `install.ps1` automatically downloads, extracts native x64 (`PE 0x8664`) DLLs for **Columns UI**, **JSplitter**, and **OpenLyrics** from their official GitHub Releases if missing, and auto-enables `shazamio` if Python is installed.
+- **14 Curated Ad-Free Starter Stations:** Fresh installs now auto-seed `profile/themes/footuner/starter_stations.json` (FIP, FIP Groove, FIP Jazz, FIP Rock, FIP Electro, FIP World, NTS 1 & 2, SomaFM Groove Salad & Drone Zone, Radio Paradise, WFMU, KEXP, Worldwide FM) so music plays immediately on first launch.
+- **46 Automated Tests** passing in GitHub Actions CI.
+
 ## [v2.1.0] - 2026-12-08
 
 ### Added

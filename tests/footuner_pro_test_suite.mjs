@@ -187,9 +187,9 @@ function createProSandbox(overrides = {}) {
       },
     },
     fb: {
-      FoobarPath: ROOT + '\\',
-      ProfilePath: PROFILE,
-      ComponentPath: PROFILE,
+      FoobarPath: overrides.foobarPath ?? (ROOT + '\\'),
+      ProfilePath: overrides.profilePath ?? PROFILE,
+      ComponentPath: overrides.profilePath ?? PROFILE,
       IsPlaying: overrides.isPlaying ?? true,
       IsPaused: overrides.isPaused ?? false,
       get Volume() { return volume; },
@@ -1806,4 +1806,63 @@ test('44. History records & deduplicates Hero identified tracks via on_notify_da
   assert.ok(fs.existsSync(scriptPath), 'profile/themes/footuner/tools/shazam_id.py must exist');
   const pySrc = fs.readFileSync(scriptPath, 'utf8');
   assert.ok(pySrc.includes('Shazam') && pySrc.includes('http://') && pySrc.includes('https://'), 'shazam_id.py must validate HTTP(S) URLs and use Shazam');
+});
+
+test('45. Standard (non-portable C:\\Program Files) foobar2000 resolves writable ProfilePath\\user-data and auto-seeds curated starter stations', () => {
+  // 1) Standard installed foobar2000 (FoobarPath in Program Files, ProfilePath in AppData)
+  const stdProfile = 'C:\\Users\\TestUser\\AppData\\Roaming\\foobar2000-v2\\';
+  const starterPath = path.join(ROOT, 'profile\\themes\\footuner\\starter_stations.json');
+  const stdEnv = createProSandbox({
+    foobarPath: 'C:\\Program Files\\foobar2000\\',
+    profilePath: stdProfile,
+    fileTestOverride: (p) => {
+      if (String(p).toLowerCase().endsWith('stations_catalog.json')) return false;
+      if (String(p).toLowerCase().endsWith('starter_stations.json')) return fs.existsSync(starterPath);
+      return undefined;
+    },
+    readFileOverride: (p) => {
+      if (String(p).toLowerCase().endsWith('starter_stations.json') && fs.existsSync(starterPath)) {
+        return fs.readFileSync(starterPath, 'utf8');
+      }
+      return undefined;
+    },
+  });
+  stdEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  const FT = vm.runInContext('FT_PRO', stdEnv.ctx);
+  assert.equal(FT.USER_DATA_DIR, stdProfile + 'user-data\\', `Standard install must store user-data under ProfilePath, got: ${FT.USER_DATA_DIR}`);
+  assert.equal(FT.STATIONS_DIR, stdProfile + 'user-data\\stations\\');
+
+  // Auto-seed starter stations on fresh install with empty catalog
+  const seeded = FT.loadCatalog(true);
+  assert.ok(Array.isArray(seeded) && seeded.length >= 10, `Fresh install must auto-seed >= 10 curated starter stations, got ${seeded?.length}`);
+  assert.ok(seeded.some((s) => /fip groove/i.test(s.name)), 'Starter catalog must include FIP Groove');
+  assert.ok(seeded.some((s) => /nts/i.test(s.name)), 'Starter catalog must include NTS Radio');
+
+  // 2) Portable install keeps existing FoobarPath\\user-data\\ location
+  const portEnv = createProSandbox({});
+  portEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  const FTP = vm.runInContext('FT_PRO', portEnv.ctx);
+  assert.equal(FTP.USER_DATA_DIR, ROOT + '\\user-data\\', 'Portable install must preserve FoobarPath\\user-data\\');
+});
+
+test('46. Zero-terminal double-click Setup_FooTuner.bat, curated starter_stations.json, and auto-component installer contract', () => {
+  const batPath = path.join(ROOT, 'Setup_FooTuner.bat');
+  assert.ok(fs.existsSync(batPath), 'Setup_FooTuner.bat must exist in repo root for zero-terminal double-click install');
+  const bat = fs.readFileSync(batPath, 'utf8');
+  assert.ok(/ExecutionPolicy\s+Bypass/i.test(bat) && /install\.ps1/i.test(bat), 'Setup_FooTuner.bat must invoke install.ps1 with -ExecutionPolicy Bypass');
+
+  const starterPath = path.join(ROOT, 'profile/themes/footuner/starter_stations.json');
+  assert.ok(fs.existsSync(starterPath), 'starter_stations.json must exist');
+  const starter = JSON.parse(fs.readFileSync(starterPath, 'utf8'));
+  assert.ok(Array.isArray(starter.stations) && starter.stations.length >= 10, 'starter_stations.json must contain >= 10 stations');
+  const urls = new Set();
+  for (const s of starter.stations) {
+    assert.ok(s.name && /^https?:\/\//i.test(s.url), `Invalid starter station: ${JSON.stringify(s)}`);
+    assert.ok(!urls.has(s.url), `Duplicate starter URL: ${s.url}`);
+    urls.add(s.url);
+  }
+
+  const ps1 = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+  assert.ok(ps1.includes('reupen/columns_ui') && ps1.includes('dima-lur/jsplitter') && ps1.includes('jacquesh/foo_openlyrics'), 'install.ps1 must auto-fetch all 3 official x64 components');
+  assert.ok(/foobar2000-v2/i.test(ps1) && /Program Files/i.test(ps1), 'install.ps1 must auto-detect standard foobar2000 x64 installs in addition to portable');
 });

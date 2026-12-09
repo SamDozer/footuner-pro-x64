@@ -201,9 +201,14 @@ const FT_PRO = (function () {
         }
     }
 
-    // Station catalog cache with O(1) URL lookup maps (x64 native: user-data/stations/stations_catalog.json)
-    const STATIONS_DIR = fb.FoobarPath + 'user-data\\stations\\';
+    // Station catalog cache with O(1) URL lookup maps (works on BOTH Portable & Standard C:\Program Files installs)
+    const _fbRootLow = String(fb.FoobarPath || '').toLowerCase();
+    const _profLow = String(fb.ProfilePath || '').toLowerCase();
+    const IS_PORTABLE_LAYOUT = !!(_fbRootLow && _profLow.indexOf(_fbRootLow) === 0);
+    const USER_DATA_DIR = IS_PORTABLE_LAYOUT ? (fb.FoobarPath + 'user-data\\') : (fb.ProfilePath + 'user-data\\');
+    const STATIONS_DIR = USER_DATA_DIR + 'stations\\';
     const CATALOG_PATH = STATIONS_DIR + 'stations_catalog.json';
+    const STARTER_CATALOG_PATH = fb.ProfilePath + 'themes\\footuner\\starter_stations.json';
     const MASTER_M3U_PATH = STATIONS_DIR + 'Internet Radio.m3u8';
     const LYRICS_DIR = fb.ProfilePath + 'lyrics\\';
 
@@ -255,6 +260,16 @@ const FT_PRO = (function () {
                     _catalogCache = parsed.stations;
                     _catalogStamp = now;
                     rebuildCatalogIndex(_catalogCache);
+                    return _catalogCache;
+                }
+            } else if (utils.FileTest(STARTER_CATALOG_PATH, 'e')) {
+                const rawSeed = String(utils.ReadTextFile(STARTER_CATALOG_PATH) || '').replace(/^\uFEFF/, '');
+                const parsedSeed = JSON.parse(rawSeed);
+                if (parsedSeed && Array.isArray(parsedSeed.stations) && parsedSeed.stations.length) {
+                    _catalogCache = parsedSeed.stations.slice();
+                    _catalogStamp = now;
+                    rebuildCatalogIndex(_catalogCache);
+                    saveCatalog(_catalogCache);
                     return _catalogCache;
                 }
             }
@@ -1062,7 +1077,7 @@ const FT_PRO = (function () {
         RGB, RGBA, blendCol, withAlpha, THEME, DPI_SCALE, scalePx,
         makeFont, makeMonoFont, extractAccentColor, drawRoundedCard, drawBadgePill, drawBevelButton, stationFrequency,
         safePushClip, safePopClip, createFittedBitmap, getCachedLogo, drawBitmapFit,
-        evalTF, STATIONS_DIR, CATALOG_PATH, MASTER_M3U_PATH, LYRICS_DIR,
+        evalTF, USER_DATA_DIR, STATIONS_DIR, CATALOG_PATH, MASTER_M3U_PATH, LYRICS_DIR,
         loadCatalog, saveCatalog, findStation, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,

@@ -1,0 +1,132 @@
+{
+  "version": 2,
+  "description": "Curated commercial-free & high-quality starter stations for FooTuner Pro x64",
+  "stations": [
+    {
+      "id": "starter_fip_main",
+      "name": "FIP (Radio France)",
+      "url": "https://icecast.radiofrance.fr/fip-hifi.aac",
+      "genre": "Eclectic",
+      "format": "AAC",
+      "bitrate": "192",
+      "online": true
+    },
+    {
+      "id": "starter_fip_groove",
+      "name": "FIP Groove",
+      "url": "https://icecast.radiofrance.fr/fipgroove-hifi.aac",
+      "genre": "Funk / Soul / Groove",
+      "format": "AAC",
+      "bitrate": "192",
+      "online": true
+    },
+    {
+      "id": "starter_fip_jazz",
+      "name": "FIP Jazz",
+      "url": "https://icecast.radiofrance.fr/fipjazz-hifi.aac",
+      "genre": "Jazz",
+      "format": "AAC",
+      "bitrate": "192",
+      "online": true
+    },
+    {
+      "id": "starter_fip_rock",
+      "name": "FIP Rock",
+      "url": "https://icecast.radiofrance.fr/fiprock-hifi.aac",
+      "genre": "Rock / Indie",
+      "format": "AAC",
+      "bitrate": "192",
+      "online": true
+    },
+    {
+      "id": "starter_fip_electro",
+      "name": "FIP Electro",
+      "url": "https://icecast.radiofrance.fr/fipelectro-hifi.aac",
+      "genre": "Electronic",
+      "format": "AAC",
+      "bitrate": "192",
+      "online": true
+    },
+    {
+      "id": "starter_fip_world",
+      "name": "FIP World",
+      "url": "https://icecast.radiofrance.fr/fipworld-hifi.aac",
+      "genre": "World",
+      "format": "AAC",
+      "bitrate": "192",
+      "online": true
+    },
+    {
+      "id": "starter_nts_1",
+      "name": "NTS Radio 1",
+      "url": "https://stream-relay-geo.ntslive.net/stream",
+      "genre": "Eclectic",
+      "format": "MP3",
+      "bitrate": "128",
+      "online": true
+    },
+    {
+      "id": "starter_nts_2",
+      "name": "NTS Radio 2",
+      "url": "https://stream-relay-geo.ntslive.net/stream2",
+      "genre": "Eclectic",
+      "format": "MP3",
+      "bitrate": "128",
+      "online": true
+    },
+    {
+      "id": "starter_somafm_groovesalad",
+      "name": "SomaFM Groove Salad",
+      "url": "https://ice2.somafm.com/groovesalad-256-mp3",
+      "genre": "Ambient / Chill",
+      "format": "MP3",
+      "bitrate": "256",
+      "online": true
+    },
+    {
+      "id": "starter_somafm_dronezone",
+      "name": "SomaFM Drone Zone",
+      "url": "https://ice2.somafm.com/dronezone-256-mp3",
+      "genre": "Ambient / Chill",
+      "format": "MP3",
+      "bitrate": "256",
+      "online": true
+    },
+    {
+      "id": "starter_radio_paradise",
+      "name": "Radio Paradise Main Mix",
+      "url": "https://stream.radioparadise.com/aac-320",
+      "genre": "Eclectic",
+      "format": "AAC",
+      "bitrate": "320",
+      "online": true
+    },
+    {
+      "id": "starter_wfmu",
+      "name": "WFMU Freeform",
+      "url": "https://stream0.wfmu.org/freeform-high.aac",
+      "genre": "Freeform / Indie",
+      "format": "AAC",
+      "bitrate": "128",
+      "online": true
+    },
+    {
+      "id": "starter_kexp",
+      "name": "KEXP 90.3 FM Seattle",
+      "url": "https://kexp.streamguys1.com/kexp160.aac",
+      "genre": "Rock / Indie",
+      "format": "AAC",
+      "bitrate": "160",
+      "online": true
+    },
+    {
+      "id": "starter_worldwide_fm",
+      "name": "Worldwide FM",
+      "url": "https://worldwidefm.out.airtime.pro/worldwidefm_a",
+      "genre": "World / Jazz",
+      "format": "MP3",
+      "bitrate": "192",
+      "online": true
+    }
+  ]
+}

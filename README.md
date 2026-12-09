@@ -6,10 +6,10 @@
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows)](https://www.foobar2000.org/download)
 [![foobar2000 v2.26+ x64](https://img.shields.io/badge/foobar2000-v2.26%2B%20x64-22c55e)](https://www.foobar2000.org/)
 [![Columns UI + JSplitter](https://img.shields.io/badge/UI-Columns%20UI%20%2B%20JSplitter%20v4.4-f59e0b)](https://github.com/dima-lur/jsplitter)
-[![Tests: 44 Passing](https://img.shields.io/badge/Tests-44%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
+[![Tests: 46 Passing](https://img.shields.io/badge/Tests-46%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
 
-> **Quick Download:** Grab **[FooTuner-Pro-x64-v2.1.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** from Releases, extract into your portable `foobar2000 x64` folder, and run `.\install.ps1`. See [CHANGELOG.md](CHANGELOG.md) for release notes, [CONTRIBUTING.md](CONTRIBUTING.md) to help improve it, or share station packs in [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
+> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v2.2.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.bat`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics), and pre-loads 14 ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
 
 > **Upstream Attribution:** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** project by **[smoralis / zeremy](https://github.com/smoralis/footuner)**. This repository modernizes FooTuner for **native 64-bit foobar2000 v2.26+**, replaces deprecated 32-bit components (`foo_spider_monkey_panel`, `foo_uie_eslyric`, `foo_uie_panel_splitter`, `foo_ui_hacks`, `foo_tags`), delivers a **high-contrast Vintage Dark FM Receiver UI** (WCAG 2.2 AA+ legibility), and brings the best discovery workflows from modern open-source radio players (**Traydio**, **PCRadio**, **Tunexori**, **PyRadio**, **Shortwave**) straight into foobar2000.
 
@@ -74,32 +74,30 @@
 
 ---
 
-## Quick Start (3 Steps — foobar2000 v2.26+ x64 Portable)
+## Quick Start (2 Clicks — Standard OR Portable 64-bit foobar2000)
 
-### 1. Install foobar2000 x64 & Required Components
+You do **not** need PowerShell commands, Portable mode, or manual plugin hunting:
 
-1. Download and install **foobar2000 v2.26+ (64-bit / x64)** in **Portable mode** from [foobar2000.org](https://www.foobar2000.org/download).
-2. Install these native **x64** `.fb2k-component` packages (`File -> Preferences -> Components -> Install...`):
+1. Make sure you have **64-bit foobar2000 v2.26+** installed (Standard `C:\Program Files\foobar2000` or Portable — from [foobar2000.org](https://www.foobar2000.org/download)).
+2. Download and unzip **[FooTuner-Pro-x64-v2.2.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.bat`**.
 
-| Component | Purpose | Download |
-|---|---|---|
-| **Columns UI** (`foo_ui_columns` v3.7+) | Native Windows 11 Dark Mode & modular layout host | [yuo.be/columns-ui](https://yuo.be/columns-ui) |
-| **JSplitter** (`foo_uie_jsplitter` v4.4+) | Native x64 SpiderMonkey JS panel engine | [github.com/dima-lur/jsplitter](https://github.com/dima-lur/jsplitter) |
-| **OpenLyrics** (`foo_openlyrics` v1.14+) | Native x64 docked dark lyrics panel (zero desktop popups) | [github.com/jacquesh/foo_openlyrics](https://github.com/jacquesh/foo_openlyrics/releases) |
-| **External Tags** (`foo_external_tags`) | Optional native x64 `.tags` metadata support | [foobar2000.org/components](https://www.foobar2000.org/components/view/foo_external_tags) |
-| **Console Panel** (`foo_uie_console` v3.1+) | Optional docked Console inspector tab | [yuo.be/columns-ui](https://yuo.be/columns-ui) |
+`Setup_FooTuner.bat` automatically:
+- Finds your 64-bit foobar2000 install (Standard or Portable, or lets you pick your folder).
+- Downloads and installs **Columns UI**, **JSplitter**, and **OpenLyrics** (x64) straight from their official GitHub Releases if missing.
+- Copies the dark FM receiver theme + **14 pre-loaded ad-free starter stations** (FIP, FIP Groove, FIP Jazz, NTS 1 & 2, SomaFM, Radio Paradise, WFMU, KEXP, Worldwide FM).
+- Auto-enables universal Shazam song ID (`shazamio`) if Python is already installed (FIP & NTS live song ID work out of the box even without Python).
+- Imports `FooTuner_Pro_x64.fcl` and launches foobar2000. *(If foobar2000 asks you to choose a UI module on first boot, pick **Columns UI**.)*
 
-### 2. Copy Theme Files & Import the Official `.fcl` Layout
+<details>
+<summary>Manual Install (for users who prefer installing components by hand)</summary>
 
-1. Clone this repository into your portable foobar2000 x64 folder (or copy `profile/`, `tools/`, `tests/`, and `user-data/settings.example.ini` into it).
-2. *(Optional)* Copy `user-data/settings.example.ini` to `user-data/settings.ini` and add a free Last.fm API key (if omitted, `footuner_pro_hero.js` automatically falls back to artist-verified iTunes 600×600 artwork).
-3. Launch foobar2000 once, select **Columns UI** as your User Interface Module, and import the portable theme cleanly with one command:
+1. Install **Columns UI** (`foo_ui_columns` v3.7+, [GitHub](https://github.com/reupen/columns_ui/releases)), **JSplitter** (`foo_uie_jsplitter` v4.4+, [GitHub](https://github.com/dima-lur/jsplitter/releases)), and **OpenLyrics** (`foo_openlyrics` v1.14+, [GitHub](https://github.com/jacquesh/foo_openlyrics/releases)) via `File -> Preferences -> Components -> Install...`.
+2. Copy `profile/themes/footuner` and `profile/layouts/FooTuner_Pro_x64.fcl` into your foobar2000 profile folder (`%APPDATA%\foobar2000-v2\` for standard installs, or `.\profile\` for portable).
+3. Switch UI to **Columns UI** and import `FooTuner_Pro_x64.fcl` via `File -> Preferences -> Display -> Columns UI -> Main -> Import...`.
 
-```powershell
-.\foobar2000.exe /columnsui:import-quiet "$PWD\profile\layouts\FooTuner_Pro_x64.fcl"
-```
+</details>
 
-### 3. Add Stations (Zero External Binaries Needed)
+### Adding More Stations (Zero External Binaries Needed)
 
 You can populate your Station Directory in **four ways**:
 - **Browse live directories:** Click **`RadioBrowser`**, **`TuneIn`**, **`Live365`**, or **`Icecast`** in the top bar.

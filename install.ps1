@@ -1,91 +1,284 @@
-<#
+﻿<#
 .SYNOPSIS
-    1-Click installer & preflight checker for FooTuner Pro x64 on portable foobar2000 v2.26+ (64-bit).
+    1-Click installer for FooTuner Pro x64 on Windows (Standard OR Portable foobar2000 v2.26+ 64-bit).
 .DESCRIPTION
-    Extract the FooTuner Pro x64 release ZIP into your portable foobar2000 x64 folder,
-    then run .\install.ps1 to verify x64 binaries/components, initialize user-data/settings.ini,
-    and import profile\layouts\FooTuner_Pro_x64.fcl cleanly via Columns UI.
+    Just double-click Setup_FooTuner.bat!
+    - Auto-detects existing 64-bit foobar2000 (Portable OR Standard C:\Program Files\foobar2000).
+    - Auto-downloads and installs missing x64 components (Columns UI, JSplitter, OpenLyrics)
+      directly from their official GitHub Releases.
+    - Copies the dark FM receiver theme, curated ad-free starter stations, and imports FooTuner_Pro_x64.fcl.
+    - Optionally enables universal Shazam song ID automatically if Python is installed.
 #>
 param(
-    [string]$TargetDir = $PSScriptRoot,
-    [switch]$SkipImport
+    [string]$TargetDir = '',
+    [switch]$SkipImport,
+    [switch]$SkipDownloads,
+    [switch]$NonInteractive
 )
 
 $ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-Write-Host "`n=== FooTuner Pro x64 Installer ===" -ForegroundColor Green
-Write-Host "Target folder: $TargetDir"
+$SourceRoot = $PSScriptRoot
 
-$fbExe = Join-Path $TargetDir 'foobar2000.exe'
-if (-not (Test-Path $fbExe)) {
-    Write-Host "[!] foobar2000.exe was not found in '$TargetDir'." -ForegroundColor Yellow
-    Write-Host "    1. Install foobar2000 v2.26+ (64-bit x64) in Portable mode from: https://www.foobar2000.org/download"
-    Write-Host "    2. Extract this FooTuner Pro x64 release directly into that portable foobar2000 folder."
-    Write-Host "    3. Re-run .\install.ps1"
-    exit 1
-}
-
-# Verify PE Machine == 0x8664 (native x64)
-$bytes = [System.IO.File]::ReadAllBytes($fbExe)
-$peOff = [BitConverter]::ToInt32($bytes, 0x3C)
-$machine = [BitConverter]::ToUInt16($bytes, $peOff + 4)
-if ($machine -ne 0x8664) {
-    Write-Host "[!] Detected 32-bit foobar2000.exe (PE Machine 0x$($machine.ToString('X4')))." -ForegroundColor Red
-    Write-Host "    FooTuner Pro x64 requires native 64-bit foobar2000 v2.26+ x64."
-    exit 1
-}
-Write-Host "[OK] Native 64-bit foobar2000.exe verified (PE 0x8664)." -ForegroundColor Green
-
-# Check required x64 user components
-$compRoot = Join-Path $TargetDir 'profile\user-components-x64'
-$required = @(
-    @{ Id = 'foo_ui_columns';    Name = 'Columns UI v3.7+';  Url = 'https://yuo.be/columns-ui' },
-    @{ Id = 'foo_uie_jsplitter'; Name = 'JSplitter v4.4+';   Url = 'https://github.com/dima-lur/jsplitter' },
-    @{ Id = 'foo_openlyrics';    Name = 'OpenLyrics v1.14+'; Url = 'https://github.com/jacquesh/foo_openlyrics/releases' }
-)
-$missing = @()
-foreach ($c in $required) {
-    $dll = Join-Path $compRoot "$($c.Id)\$($c.Id).dll"
-    if (Test-Path $dll) {
-        Write-Host "[OK] Component found: $($c.Name) ($($c.Id))" -ForegroundColor Green
-    } else {
-        $missing += $c
-        Write-Host "[MISSING] $($c.Name) ($($c.Id)) -> $($c.Url)" -ForegroundColor Yellow
+function Test-PeX64([string]$FilePath) {
+    if (-not (Test-Path $FilePath)) { return $false }
+    try {
+        $bytes = [System.IO.File]::ReadAllBytes($FilePath)
+        if ($bytes.Length -lt 64) { return $false }
+        $peOff = [BitConverter]::ToInt32($bytes, 0x3C)
+        if ($peOff -lt 0 -or ($peOff + 6) -gt $bytes.Length) { return $false }
+        return ([BitConverter]::ToUInt16($bytes, $peOff + 4) -eq 0x8664)
+    } catch {
+        return $false
     }
 }
 
-# Ensure user-data/settings.ini exists (never overwrite existing user settings)
-$userData = Join-Path $TargetDir 'user-data'
-New-Item -ItemType Directory -Path (Join-Path $userData 'stations') -Force | Out-Null
-$settingsIni = Join-Path $userData 'settings.ini'
-$exampleIni  = Join-Path $userData 'settings.example.ini'
-if (-not (Test-Path $settingsIni) -and (Test-Path $exampleIni)) {
-    Copy-Item $exampleIni $settingsIni
-    Write-Host "[OK] Created user-data\settings.ini from template." -ForegroundColor Green
+function Find-FoobarDir([string]$ExplicitDir) {
+    if ($ExplicitDir) {
+        if (Test-Path (Join-Path $ExplicitDir 'foobar2000.exe')) { return $ExplicitDir }
+        return $null
+    }
+    $candidates = @(
+        $SourceRoot,
+        (Split-Path -Parent $SourceRoot),
+        (Join-Path $env:ProgramFiles 'foobar2000'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\foobar2000')
+    )
+    foreach ($dir in $candidates) {
+        if ($dir -and (Test-Path (Join-Path $dir 'foobar2000.exe'))) {
+            return $dir
+        }
+    }
+    if (-not $NonInteractive -and -not $SkipImport) {
+        try {
+            Add-Type -AssemblyName System.Windows.Forms
+            $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+            $dlg.Description = 'Select your 64-bit foobar2000 folder (containing foobar2000.exe), or click Cancel to download foobar2000 x64.'
+            $dlg.ShowNewFolderButton = $false
+            if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+                if (Test-Path (Join-Path $dlg.SelectedPath 'foobar2000.exe')) {
+                    return $dlg.SelectedPath
+                }
+            }
+        } catch {}
+    }
+    return $null
 }
 
-if ($missing.Count -gt 0) {
-    Write-Host "`nInstall the missing x64 .fb2k-component package(s) above via:" -ForegroundColor Yellow
-    Write-Host "  foobar2000 -> File -> Preferences -> Components -> Install..."
-    Write-Host "Then switch UI to Columns UI and re-run .\install.ps1 to import the dark FM receiver layout."
-    exit 0
+function Install-GitHubComponent {
+    param(
+        [string]$Id,
+        [string]$DisplayName,
+        [string]$Repo,
+        [string]$FallbackUrl,
+        [string]$CompRoot
+    )
+    $destDir = Join-Path $CompRoot $Id
+    $destDll = Join-Path $destDir "$Id.dll"
+    if (Test-Path $destDll) {
+        if (Test-PeX64 $destDll) {
+            Write-Host "[OK] Component ready: $DisplayName ($Id)" -ForegroundColor Green
+            return $true
+        }
+        Write-Host "[!] Found non-x64 $Id.dll — replacing with native x64 release..." -ForegroundColor Yellow
+    }
+
+    if ($SkipDownloads) {
+        Write-Host "[MISSING] $DisplayName ($Id) -> https://github.com/$Repo/releases" -ForegroundColor Yellow
+        return $false
+    }
+
+    Write-Host "[..] Downloading $DisplayName from github.com/$Repo..." -ForegroundColor Cyan
+    $downloadUrl = $FallbackUrl
+    try {
+        $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ 'User-Agent' = 'FooTunerPro-Installer' } -TimeoutSec 15
+        $asset = $rel.assets | Where-Object { $_.name -match '\.fb2k-component$' -and $_.name -notmatch '_RU\.fb2k-component$' } | Select-Object -First 1
+        if ($asset -and $asset.browser_download_url) {
+            $downloadUrl = $asset.browser_download_url
+        }
+    } catch {
+        Write-Host "    (Using pinned fallback release URL)" -ForegroundColor DarkGray
+    }
+
+    $tmpBase = Join-Path ([System.IO.Path]::GetTempPath()) ("footuner_" + $Id + "_" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    $tmpZip  = $tmpBase + '.zip'
+    try {
+        Invoke-WebRequest -Uri $downloadUrl -OutFile $tmpZip -UseBasicParsing -TimeoutSec 60
+        New-Item -ItemType Directory -Path $tmpBase -Force | Out-Null
+        Expand-Archive -Path $tmpZip -DestinationPath $tmpBase -Force
+
+        New-Item -ItemType Directory -Path $destDir -Force | Out-Null
+        # Copy support directories & non-arch files first (docs, samples, schemes, etc.)
+        Get-ChildItem -Path $tmpBase | Where-Object { $_.Name -notin @('x64', 'arm64') } | ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination (Join-Path $destDir $_.Name) -Recurse -Force
+        }
+        # Overlay native x64 binaries (replaces root 32-bit DLLs in universal .fb2k-component archives)
+        $x64Sub = Join-Path $tmpBase 'x64'
+        if (Test-Path $x64Sub) {
+            Get-ChildItem -Path $x64Sub | ForEach-Object {
+                Copy-Item -Path $_.FullName -Destination (Join-Path $destDir $_.Name) -Recurse -Force
+            }
+        }
+
+        if (-not (Test-PeX64 $destDll)) {
+            throw "Extracted $Id.dll is missing or not x64 (PE 0x8664)."
+        }
+        Write-Host "[OK] Installed x64 component: $DisplayName" -ForegroundColor Green
+        return $true
+    } catch {
+        Write-Host "[!] Could not auto-install $DisplayName ($($_.Exception.Message))" -ForegroundColor Yellow
+        Write-Host "    Manual download: https://github.com/$Repo/releases/latest" -ForegroundColor DarkYellow
+        return $false
+    } finally {
+        Remove-Item -Path $tmpZip -Force -ErrorAction SilentlyContinue
+        Remove-Item -Path $tmpBase -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Write-Host "`n==========================================" -ForegroundColor Green
+Write-Host "   FooTuner Pro x64 - 1-Click Setup" -ForegroundColor Green
+Write-Host "==========================================" -ForegroundColor Green
+
+$fbDir = Find-FoobarDir $TargetDir
+if (-not $fbDir) {
+    Write-Host "`n[!] 64-bit foobar2000 was not found on this PC." -ForegroundColor Yellow
+    Write-Host "    1. Download and install foobar2000 v2.26+ (64-bit / x64) from:"
+    Write-Host "       https://www.foobar2000.org/download" -ForegroundColor Cyan
+    Write-Host "       (Both Standard and Portable installs are supported!)"
+    Write-Host "    2. Double-click Setup_FooTuner.bat again."
+    if (-not $NonInteractive -and -not $SkipImport) {
+        try { Start-Process 'https://www.foobar2000.org/download' } catch {}
+    }
+    exit 1
+}
+
+$fbExe = Join-Path $fbDir 'foobar2000.exe'
+if (-not (Test-PeX64 $fbExe)) {
+    Write-Host "`n[!] Detected 32-bit foobar2000.exe at: $fbDir" -ForegroundColor Red
+    Write-Host "    FooTuner Pro x64 requires native 64-bit foobar2000 v2.26+ (x64)."
+    Write-Host "    Download 64-bit foobar2000 from: https://www.foobar2000.org/download" -ForegroundColor Cyan
+    exit 1
+}
+
+# Detect Portable vs Standard installation cleanly
+$isPortable = (Test-Path (Join-Path $fbDir 'portable_mode_enabled')) -or (Test-Path (Join-Path $fbDir 'profile'))
+if ($isPortable) {
+    $profileDir  = Join-Path $fbDir 'profile'
+    $userDataDir = Join-Path $fbDir 'user-data'
+    $modeLabel   = 'Portable'
+} else {
+    $profileDir  = Join-Path $env:APPDATA 'foobar2000-v2'
+    $userDataDir = Join-Path $profileDir 'user-data'
+    $modeLabel   = 'Standard (AppData\Roaming\foobar2000-v2)'
+}
+
+Write-Host "[OK] Found 64-bit foobar2000 ($modeLabel): $fbDir" -ForegroundColor Green
+Write-Host "     Profile folder: $profileDir" -ForegroundColor DarkGray
+
+# Close running foobar2000 cleanly before copying DLLs / importing layout
+if (-not $SkipImport) {
+    $running = Get-Process foobar2000 -ErrorAction SilentlyContinue
+    if ($running) {
+        Write-Host "[..] Closing running foobar2000 cleanly..." -ForegroundColor Cyan
+        try {
+            Start-Process -FilePath $fbExe -ArgumentList '/exit' -WorkingDirectory $fbDir -Wait -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 1200
+        } catch {}
+    }
+}
+
+# Copy FooTuner theme, tools, and FCL layout into the active foobar2000 profile folder
+New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $userDataDir 'stations') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $profileDir 'lyrics') -Force | Out-Null
+
+$srcTheme = Join-Path $SourceRoot 'profile\themes\footuner'
+$dstTheme = Join-Path $profileDir 'themes\footuner'
+if ((Test-Path $srcTheme) -and ([IO.Path]::GetFullPath($srcTheme).TrimEnd('\') -ine [IO.Path]::GetFullPath($dstTheme).TrimEnd('\'))) {
+    Write-Host "[..] Installing FooTuner Pro theme files..." -ForegroundColor Cyan
+    New-Item -ItemType Directory -Path (Split-Path -Parent $dstTheme) -Force | Out-Null
+    Copy-Item -Path $srcTheme -Destination (Split-Path -Parent $dstTheme) -Recurse -Force
+}
+
+$srcFcl = Join-Path $SourceRoot 'profile\layouts\FooTuner_Pro_x64.fcl'
+$dstLayouts = Join-Path $profileDir 'layouts'
+$dstFcl = Join-Path $dstLayouts 'FooTuner_Pro_x64.fcl'
+if ((Test-Path $srcFcl) -and ([IO.Path]::GetFullPath($srcFcl) -ine [IO.Path]::GetFullPath($dstFcl))) {
+    New-Item -ItemType Directory -Path $dstLayouts -Force | Out-Null
+    Copy-Item -Path $srcFcl -Destination $dstFcl -Force
+}
+Write-Host "[OK] Theme and layout files ready." -ForegroundColor Green
+
+# Ensure user-data\settings.ini exists (never overwrite existing user settings)
+$settingsIni = Join-Path $userDataDir 'settings.ini'
+$exampleIni  = Join-Path $SourceRoot 'user-data\settings.example.ini'
+if (-not (Test-Path $settingsIni) -and (Test-Path $exampleIni)) {
+    Copy-Item $exampleIni $settingsIni
+    Write-Host "[OK] Created settings.ini template." -ForegroundColor Green
+}
+
+# Auto-install missing x64 components from official GitHub Releases
+$compRoot = Join-Path $profileDir 'user-components-x64'
+New-Item -ItemType Directory -Path $compRoot -Force | Out-Null
+$components = @(
+    @{ Id = 'foo_ui_columns';    Name = 'Columns UI';  Repo = 'reupen/columns_ui';       Fallback = 'https://github.com/reupen/columns_ui/releases/download/v3.7.1/foo_ui_columns-3.7.1.x86-x64.fb2k-component' },
+    @{ Id = 'foo_uie_jsplitter'; Name = 'JSplitter';   Repo = 'dima-lur/jsplitter';      Fallback = 'https://github.com/dima-lur/jsplitter/releases/download/v4.4.6/foo_uie_jsplitter_4.4.6.fb2k-component' },
+    @{ Id = 'foo_openlyrics';    Name = 'OpenLyrics';  Repo = 'jacquesh/foo_openlyrics'; Fallback = 'https://github.com/jacquesh/foo_openlyrics/releases/download/v1.14/foo_openlyrics-v1.14.fb2k-component' }
+)
+$allReady = $true
+foreach ($c in $components) {
+    $ok = Install-GitHubComponent -Id $c.Id -DisplayName $c.Name -Repo $c.Repo -FallbackUrl $c.Fallback -CompRoot $compRoot
+    if (-not $ok) { $allReady = $false }
 }
 
 # Optional: migrate existing classic FooTuner mtags if present and Node.js is installed
-$mtagsDir = Join-Path $userData 'mtags'
-$syncScript = Join-Path $TargetDir 'tools\sync_station_catalog.mjs'
+$mtagsDir = Join-Path $userDataDir 'mtags'
+$syncScript = Join-Path $SourceRoot 'tools\sync_station_catalog.mjs'
 if ((Test-Path $mtagsDir) -and (Test-Path $syncScript) -and (Get-Command node -ErrorAction SilentlyContinue)) {
     Write-Host "[..] Syncing existing stations from user-data\mtags..." -ForegroundColor Cyan
-    node $syncScript $TargetDir
+    node $syncScript $fbDir
 }
 
-# Import official portable Columns UI .fcl layout
-$fclPath = Join-Path $TargetDir 'profile\layouts\FooTuner_Pro_x64.fcl'
-if (-not $SkipImport -and (Test-Path $fclPath)) {
-    Write-Host "[..] Importing Columns UI layout: FooTuner_Pro_x64.fcl..." -ForegroundColor Cyan
-    Start-Process -FilePath $fbExe -ArgumentList "/columnsui:import-quiet `"$fclPath`"" -WorkingDirectory $TargetDir
-    Write-Host "[OK] Layout import triggered! If foobar2000 asks for a UI module on first boot, choose 'Columns UI' and re-run .\install.ps1." -ForegroundColor Green
+# Optional: auto-enable universal Shazam song ID if Python is already installed (zero manual pip commands)
+if (-not $SkipImport -and -not $SkipDownloads) {
+    $pyCmd = Get-Command py -ErrorAction SilentlyContinue
+    if (-not $pyCmd) { $pyCmd = Get-Command python -ErrorAction SilentlyContinue }
+    if ($pyCmd) {
+        & $pyCmd.Source -c "import shazamio" 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "[OK] Universal Shazam song ID (shazamio) already ready." -ForegroundColor Green
+        } else {
+            Write-Host "[..] Enabling universal Shazam song ID (installing shazamio)..." -ForegroundColor Cyan
+            try {
+                & $pyCmd.Source -m pip install --quiet shazamio 2>$null
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Host "[OK] Universal Shazam song ID enabled!" -ForegroundColor Green
+                } else {
+                    Write-Host "[i] Skipped optional Shazam install (FIP & NTS live song ID still work out of the box)." -ForegroundColor DarkYellow
+                }
+            } catch {
+                Write-Host "[i] Skipped optional Shazam install (FIP & NTS live song ID still work out of the box)." -ForegroundColor DarkYellow
+            }
+        }
+    } else {
+        Write-Host "[i] Live song ID works out of the box for FIP / Radio France & NTS." -ForegroundColor DarkCyan
+        Write-Host "    (Install Python 3 if you ever want universal Shazam ID for every other station.)" -ForegroundColor DarkGray
+    }
 }
 
-Write-Host "`nOptional: for universal Shazam song ID on stations without ICY metadata, run: py -m pip install shazamio" -ForegroundColor DarkCyan
-Write-Host "Done! Enjoy FooTuner Pro x64." -ForegroundColor Green
+if (-not $allReady) {
+    Write-Host "`n[!] One or more components could not be downloaded automatically (check internet connection)." -ForegroundColor Yellow
+    Write-Host "    Download them manually from the links above, then double-click Setup_FooTuner.bat again."
+    exit 1
+}
+
+# Import official Columns UI .fcl layout and launch foobar2000
+if (-not $SkipImport -and (Test-Path $dstFcl)) {
+    Write-Host "`n[..] Importing dark FM receiver layout and launching foobar2000..." -ForegroundColor Cyan
+    Start-Process -FilePath $fbExe -ArgumentList "/columnsui:import-quiet `"$dstFcl`"" -WorkingDirectory $fbDir
+    Write-Host "[OK] Done! If foobar2000 asks you to pick a User Interface Module on first start, choose 'Columns UI'." -ForegroundColor Green
+    Write-Host "     14 ad-free starter stations (FIP, NTS, SomaFM, Radio Paradise, WFMU, KEXP) are pre-loaded and ready!" -ForegroundColor Green
+} else {
+    Write-Host "`n[OK] Preflight & setup check complete!" -ForegroundColor Green
+}
