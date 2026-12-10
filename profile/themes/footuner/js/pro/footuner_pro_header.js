@@ -690,6 +690,26 @@ var FT_HEADER = (function () {
         }
     }
 
+    // Optional foo_utag (smoralis/foo_utag): its Search window covers Radio Browser, TuneIn, Icecast, RCAST and Live365
+    const UTAG_SEARCH_CMD = 'File/Utag Input/Search Directories...';
+    function isUtagInstalled() {
+        const candidates = [
+            fb.ProfilePath + 'user-components-x64\\foo_utag\\foo_utag.dll',
+            fb.ProfilePath + 'user-components\\foo_utag\\foo_utag.dll',
+            fb.FoobarPath + 'components\\foo_utag.dll',
+        ];
+        for (let i = 0; i < candidates.length; i++) {
+            try { if (utils.FileTest(candidates[i], 'e')) return true; } catch (e) {}
+        }
+        return false;
+    }
+
+    function openUtagSearch() {
+        let ok = false;
+        try { ok = !!fb.RunMainMenuCommand(UTAG_SEARCH_CMD); } catch (e) {}
+        if (!ok) setTempStatus('foo_utag search unavailable');
+    }
+
     function showAppMenu(x, y) {
         try {
             const m = window.CreatePopupMenu();
@@ -704,6 +724,8 @@ var FT_HEADER = (function () {
 
             m.AppendMenuItem(0, 1, 'Load All Internet Radio Stations (.m3u8)');
             m.AppendMenuItem(0, 2, 'Add Radio Stream by URL...');
+            const hasUtag = isUtagInstalled();
+            m.AppendMenuItem(hasUtag ? 0 : 1, 13, hasUtag ? 'Search Station Directories (foo_utag)...' : 'Search Station Directories (needs foo_utag)');
             m.AppendMenuItem(0, 10, 'Import Stations (.m3u8 / PyRadio .csv)...');
             m.AppendMenuItem(0, 11, 'Export Stations to M3U8');
             m.AppendMenuItem(0, 12, 'Export Stations to CSV (PyRadio format)');
@@ -717,6 +739,7 @@ var FT_HEADER = (function () {
             const idx = m.TrackPopupMenu(x, y);
             if (idx === 1) loadAllRadioPlaylist();
             else if (idx === 2) addStreamByUrl();
+            else if (idx === 13) openUtagSearch();
             else if (idx === 10) importStationsDialog();
             else if (idx === 11) {
                 const r = exportCatalogToM3u();

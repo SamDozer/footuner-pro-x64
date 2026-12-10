@@ -2208,3 +2208,40 @@ test('54. REC prefers foo_liquidsoap_record, falls back to StreamWriter, else re
   assert.ok(!none.metrics.writeIniCalls.some((c) => JSON.stringify(c).includes('"recording",1')), 'Recording flag must stay off');
   none.sandbox.on_script_unload();
 });
+
+test('55. Header menu offers foo_utag directory search only when foo_utag is installed', () => {
+  const findItem = (env) => env.metrics.popupTrackCalls.flatMap((c) => c.items).find((i) => i.id === 13);
+
+  // Installed: item enabled and runs the foo_utag main menu command
+  const mainCmds = [];
+  const yes = createProSandbox({
+    width: 1480, height: 54,
+    fileTestOverride: (p) => (/foo_utag\.dll$/i.test(String(p)) ? true : undefined),
+    popupTrackHandler: ({ items }) => (items.some((i) => i.id === 13) ? 13 : 0),
+  });
+  yes.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  yes.sandbox.fb.RunMainMenuCommand = (cmd) => { mainCmds.push(cmd); return true; };
+  yes.sandbox.on_size(1480, 54);
+  yes.sandbox.on_mouse_rbtn_up(10, 10);
+  const enabled = findItem(yes);
+  assert.ok(enabled, 'foo_utag item present');
+  assert.equal(enabled.flags, 0, 'Enabled when foo_utag.dll exists');
+  assert.deepEqual(mainCmds, ['File/Utag Input/Search Directories...']);
+  yes.sandbox.on_script_unload();
+
+  // Not installed: item shown greyed out, command never run
+  const no = createProSandbox({
+    width: 1480, height: 54,
+    fileTestOverride: (p) => (/foo_utag\.dll$/i.test(String(p)) ? false : undefined),
+  });
+  no.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  let ran = false;
+  no.sandbox.fb.RunMainMenuCommand = () => { ran = true; return true; };
+  no.sandbox.on_size(1480, 54);
+  no.sandbox.on_mouse_rbtn_up(10, 10);
+  const greyed = findItem(no);
+  assert.equal(greyed.flags, 1, 'Greyed out (MF_GRAYED) without foo_utag');
+  assert.match(greyed.text, /needs foo_utag/);
+  assert.equal(ran, false);
+  no.sandbox.on_script_unload();
+});
