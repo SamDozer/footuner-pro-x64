@@ -327,6 +327,7 @@ if (-not $allReady) {
 # Import official Columns UI .fcl layout and launch foobar2000
 if (-not $SkipImport -and (Test-Path $dstFcl)) {
     Write-Host "`n[..] Importing dark FM receiver layout and launching foobar2000..." -ForegroundColor Cyan
+    Write-Host "     Note: this sets Columns UI playlist columns to Stream / Time and hides the status pane (View > Status pane brings it back)." -ForegroundColor DarkGray
     Start-Process -FilePath $fbExe -ArgumentList "/columnsui:import-quiet `"$dstFcl`"" -WorkingDirectory $fbDir
     Write-Host "[OK] Done! If foobar2000 asks you to pick a User Interface Module on first start, choose 'Columns UI'." -ForegroundColor Green
     Write-Host "     14 ad-free starter stations (FIP, NTS, SomaFM, Radio Paradise, WFMU, KEXP) are pre-loaded and ready!" -ForegroundColor Green

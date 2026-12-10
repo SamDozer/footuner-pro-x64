@@ -2133,3 +2133,46 @@ test('52. Same stream added as http and https stays one station and keeps its na
   const imp = vm.runInContext(`FT_PRO.importStationsFromFile(${JSON.stringify(m3uPath)})`, env.ctx);
   assert.equal(imp.added, 0, 'Importing a scheme/case variant of an existing stream must be skipped');
 });
+
+test('53. FCL sets radio playlist columns (Stream, Time), turns grouping off and hides the status pane (Columns UI reader layout)', () => {
+  const fcl = fs.readFileSync(path.join(ROOT, 'profile/layouts/FooTuner_Pro_x64.fcl'));
+  const guidHex = (g) => {
+    const p = g.split('-');
+    const b = Buffer.alloc(16);
+    b.writeUInt32LE(parseInt(p[0], 16), 0); b.writeUInt16LE(parseInt(p[1], 16), 4); b.writeUInt16LE(parseInt(p[2], 16), 6);
+    Buffer.from(p[3] + p[4], 'hex').copy(b, 8);
+    return b.toString('hex');
+  };
+  // Walk header -> panel list -> datasets exactly as Columns UI fcl.cpp does
+  let o = 16 + 4 + 4;
+  const panelCount = fcl.readUInt32LE(o); o += 4;
+  for (let i = 0; i < panelCount; i++) { o += 16; o += 4 + fcl.readUInt32LE(o); }
+  const dsCount = fcl.readUInt32LE(o); o += 4;
+  const ds = {};
+  for (let i = 0; i < dsCount; i++) {
+    const g = fcl.subarray(o, o + 16).toString('hex'); o += 16;
+    o += 4 + fcl.readUInt32LE(o);                 // name
+    o += 4 + 4 * fcl.readUInt32LE(o);             // panel indices
+    const len = fcl.readUInt32LE(o); o += 4;
+    ds[g] = fcl.subarray(o, o + len); o += len;
+  }
+  assert.equal(o, fcl.length, 'FCL must be fully consumed with no trailing bytes');
+  const items = (buf) => { const out = []; let p = 0; while (p < buf.length) { const id = buf.readUInt32LE(p); const n = buf.readUInt32LE(p + 4); out.push({ id, data: buf.subarray(p + 8, p + 8 + n) }); p += 8 + n; } assert.equal(p, buf.length); return out; };
+
+  const cols = ds[guidHex('2415AAE7-7F5E-4AD8-94E2-1E730A2139EF')];
+  assert.ok(cols, 'Columns dataset present');
+  assert.equal(cols.readUInt32LE(0), 2);
+  const colItems = items(cols.subarray(4)).map((c) => items(c.data));
+  const field = (c, id) => c.find((x) => x.id === id).data;
+  assert.equal(field(colItems[0], 0).toString('utf8'), 'Stream');
+  assert.equal(field(colItems[1], 0).toString('utf8'), 'Time');
+  assert.equal(field(colItems[1], 7).readUInt32LE(0), 2, 'Time column right-aligned');
+  for (const c of colItems) assert.equal(field(c, 11).length, 1, 'is_shown is a 1-byte bool');
+
+  const groups = items(ds[guidHex('A89F68C6-B40A-4200-BA2A-68999F704FFD')]);
+  assert.deepEqual(groups.map((g) => g.id), [1], 'Only show_groups is sent, user group scripts untouched');
+  assert.equal(groups[0].data[0], 0);
+
+  const misc = items(ds[guidHex('78AA8894-4B2C-477D-B233-E7A7A7663D24')]);
+  assert.deepEqual(misc.map((m) => [m.id, m.data.length, m.data[0]]), [[1, 1, 0]], 'Only status pane off');
+});

@@ -57,7 +57,64 @@ const GUIDS = {
     JSPLITTER: 'B42C29E2-486B-46CF-AA2C-F66FB1201BAD',
     OPENLYRICS: '6E24D0BE-AD68-4BC9-A062-2EC7B353D5BD',
     CONSOLE: '3C85D0A9-19D5-4144-BCC2-949AB764233A',
+    DATASET_PV_COLUMNS: '2415AAE7-7F5E-4AD8-94E2-1E730A2139EF',
+    DATASET_PV_GROUPS: 'A89F68C6-B40A-4200-BA2A-68999F704FFD',
+    DATASET_MISC_LAYOUT: '78AA8894-4B2C-477D-B233-E7A7A7663D24',
 };
+
+function fclStr(id, s) {
+    return fclItem(id, Buffer.from(String(s || ''), 'utf8'));
+}
+
+function i32(v) {
+    const b = Buffer.alloc(4);
+    b.writeInt32LE(v | 0, 0);
+    return b;
+}
+
+// Columns UI fcl_titles.cpp PlaylistViewColumnsDataSet (global playlist columns).
+// Radio-friendly: what is playing + elapsed time, instead of empty Artist/#/Album/Year/Length.
+function buildPlaylistColumnsPayload() {
+    const ALIGN_LEFT = 0;
+    const ALIGN_RIGHT = 2;
+    const columns = [
+        { title: 'Stream', display: '[%artist% - ]%title%', width: 420, weight: 1, align: ALIGN_LEFT },
+        { title: 'Time', display: '$if(%isplaying%,%playback_time%,)', width: 70, weight: 0, align: ALIGN_RIGHT },
+    ];
+    const parts = [u32(columns.length)];
+    for (const c of columns) {
+        const col = Buffer.concat([
+            fclStr(0, c.title),          // identifier_name
+            fclStr(1, c.display),        // identifier_display
+            fclStr(4, ''),               // identifier_style
+            fclStr(12, ''),              // identifier_edit_field
+            fclStr(9, ''),               // identifier_filter
+            fclStr(2, ''),               // identifier_sort
+            fclItem(5, u8(0)),           // identifier_use_style
+            fclItem(3, u8(0)),           // identifier_use_sort
+            fclItem(11, u8(1)),          // identifier_show
+            fclItem(8, u32(0)),          // identifier_filter_type = FILTER_NONE
+            fclItem(7, u32(c.align)),    // identifier_alignment
+            fclItem(10, u32(c.weight)),  // identifier_resize (weight)
+            fclItem(6, i32(c.width)),    // identifier_width
+            fclItem(13, u32(96)),        // identifier_width_dpi
+        ]);
+        parts.push(fclItem(0, col));     // identifier_column
+    }
+    return Buffer.concat(parts);
+}
+
+// Columns UI PlaylistViewGroupsDataSet: only turn grouping off (removes the "<no artist>" header).
+// Group definitions are not sent, so a user's own group scripts are kept.
+function buildPlaylistGroupsPayload() {
+    return fclItem(1, u8(0)); // identifier_show_groups = false
+}
+
+// Columns UI MiscLayoutDataSet: hide the stock status pane ("1 item selected / Length") that repeats the hero.
+// Users can bring it back via View > Status pane.
+function buildMiscLayoutPayload() {
+    return fclItem(1, u8(0)); // identifier_status_pane = false
+}
 
 function buildJSplitterPanelData(panelGuid, panelName, scriptRelPath) {
     const script = [
@@ -254,6 +311,9 @@ function buildFclFile() {
         { guid: GUIDS.DATASET_COLOURS, name: 'Colours (unified)', panelIndices: [], data: coloursData },
         { guid: GUIDS.DATASET_TOOLBARS, name: 'Toolbars', panelIndices: [7], data: toolbarsData },
         { guid: GUIDS.DATASET_LAYOUT, name: 'Layout', panelIndices: [0, 1, 2, 3, 4, 5, 6], data: layoutData },
+        { guid: GUIDS.DATASET_PV_COLUMNS, name: 'Columns', panelIndices: [], data: buildPlaylistColumnsPayload() },
+        { guid: GUIDS.DATASET_PV_GROUPS, name: 'Groups', panelIndices: [], data: buildPlaylistGroupsPayload() },
+        { guid: GUIDS.DATASET_MISC_LAYOUT, name: 'Misc layout', panelIndices: [], data: buildMiscLayoutPayload() },
     ];
 
     const dsParts = [u32(datasets.length)];
