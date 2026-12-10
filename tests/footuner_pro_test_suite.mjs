@@ -2369,3 +2369,20 @@ test('58. ID errors read clearly: a network timeout says so and retries once aft
   assert.equal(svc.status, 'Shazam service error', 'Raw exception text must not reach the hero');
   env.sandbox.on_script_unload();
 });
+
+test('59. Lyrics status says only that the file was saved: FooTuner cannot know the lyrics panel shows it', () => {
+  const env = createProSandbox({
+    width: 900, height: 204,
+    tfMap: { '[%path%]': 'https://radio.example.org/live', '[%artist%]': 'Wings', '[%title%]': 'Maybe Im Amazed' },
+    httpHandler: (url) => (url.includes('lrclib.net')
+      ? { status: 200, responseText: JSON.stringify([{ plainLyrics: 'Baby, I am amazed at the way you love me all the time' }]) }
+      : { status: 200, responseText: '{}' }),
+    // No lyric file yet on the first look, so the LRCLIB path runs
+    fileTestOverride: (p) => (/Wings - Maybe Im Amazed\.txt$/.test(String(p)) ? false : undefined),
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  env.sandbox.on_size(900, 204);
+  env.runPaint();
+  assert.equal(vm.runInContext('lyricsStatus', env.ctx), 'Lyrics saved');
+  env.sandbox.on_script_unload();
+});

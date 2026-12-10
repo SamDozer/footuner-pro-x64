@@ -707,7 +707,7 @@ function cacheCleanRadioLyrics(artist, title, token) {
     } catch (e) {}
 
     if (utils.FileTest(txtPath, 'e')) {
-        lyricsStatus = 'Lyrics Cached';
+        lyricsStatus = 'Lyrics saved';
         invalidateStaticCard();
         window.Repaint();
         return;
@@ -732,7 +732,7 @@ function cacheCleanRadioLyrics(artist, title, token) {
             }
             if (text) {
                 utils.WriteTextFile(txtPath, text + '\n', true);
-                lyricsStatus = 'Lyrics Ready';
+                lyricsStatus = 'Lyrics saved';
                 invalidateStaticCard();
                 window.Repaint();
             }

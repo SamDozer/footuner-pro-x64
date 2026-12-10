@@ -2,6 +2,11 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [Unreleased]
+
+### Fixed
+- **"Lyrics Ready" showed when the lyrics panel had nothing.** The label meant only that FooTuner saved a lyrics file. It now says "Lyrics saved". If the panel stays empty, right-click it and pick "Search for lyrics".
+
 ## [v2.5.1] - 2026-12-10
 
 ### Added
