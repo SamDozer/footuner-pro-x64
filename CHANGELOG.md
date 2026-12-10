@@ -2,6 +2,14 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [Unreleased]
+
+### Added
+- **8 more starter stations** for new installs: dublab, KCRW Eclectic 24, BBC Radio 6 Music, Radio alHara (Bethlehem), Oroko Radio (Accra), Le Grigri (Paris), and the NTS Infinite Mixtapes Slow Focus and Expansions. Fresh installs now start with 22 stations.
+
+### Fixed
+- **Worldwide FM starter station** used an old airtime.pro link that no longer resolves. It now uses the stream link from the station's own site.
+
 ## [v2.5.0] - 2026-12-10
 
 ### Fixed
