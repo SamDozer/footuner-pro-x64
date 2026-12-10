@@ -2,7 +2,7 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
-## [Unreleased]
+## [v2.5.3] - 2026-12-10
 
 ### Fixed
 - **Setup crashed on PCs with Python but without shazamio.** The check for the optional Shazam package stopped setup with a `NativeCommandError` before the layout was imported. Run `Setup_FooTuner.bat` again after updating.
