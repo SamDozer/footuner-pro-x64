@@ -2,7 +2,7 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
-## [Unreleased]
+## [v2.8.0] - 2026-12-10
 
 ### Added
 - **Install foobar2000 from the setup window.** If you don't have it, the button runs the official 64-bit installer through `winget` (or opens the download page when `winget` is missing). You see foobar2000's own installer and licence.
