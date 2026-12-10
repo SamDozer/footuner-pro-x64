@@ -2,6 +2,11 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [Unreleased]
+
+### Changed
+- **Setup installs foo_utag** (x64, from smoralis/foo_utag releases, pinned fallback 1.0.20), so `Search Station Directories` works out of the box. It is optional: if the download fails, setup still finishes.
+
 ## [v2.5.0] - 2026-12-10
 
 ### Fixed

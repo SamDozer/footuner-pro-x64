@@ -235,12 +235,13 @@ $components = @(
     @{ Id = 'foo_ui_columns';    Name = 'Columns UI';  Repo = 'reupen/columns_ui';       Fallback = 'https://github.com/reupen/columns_ui/releases/download/v3.7.1/foo_ui_columns-3.7.1.x86-x64.fb2k-component' },
     @{ Id = 'foo_uie_jsplitter'; Name = 'JSplitter';   Repo = 'dima-lur/jsplitter';      Fallback = 'https://github.com/dima-lur/jsplitter/releases/download/v4.4.6/foo_uie_jsplitter_4.4.6.fb2k-component' },
     @{ Id = 'foo_openlyrics';    Name = 'OpenLyrics';  Repo = 'jacquesh/foo_openlyrics'; Fallback = 'https://github.com/jacquesh/foo_openlyrics/releases/download/v1.14/foo_openlyrics-v1.14.fb2k-component' },
-    @{ Id = 'foo_uie_console';   Name = 'Console panel'; Page = 'https://www.foobar2000.org/components/view/foo_uie_console'; Fallback = 'https://www.foobar2000.org/getcomponent/cb012a1bed244d557245ccf06f1ac401/foo_uie_console-3.1.0.x86-x64.fb2k-component' }
+    @{ Id = 'foo_uie_console';   Name = 'Console panel'; Page = 'https://www.foobar2000.org/components/view/foo_uie_console'; Fallback = 'https://www.foobar2000.org/getcomponent/cb012a1bed244d557245ccf06f1ac401/foo_uie_console-3.1.0.x86-x64.fb2k-component' },
+    @{ Id = 'foo_utag';          Name = 'foo_utag (station directory search)'; Repo = 'smoralis/foo_utag'; Fallback = 'https://github.com/smoralis/foo_utag/releases/download/1.0.20/foo_utag.1.0.20.fb2k-component'; Optional = $true }
 )
 $allReady = $true
 foreach ($c in $components) {
     $ok = Install-GitHubComponent -Id $c.Id -DisplayName $c.Name -Repo $c.Repo -PageUrl $c.Page -FallbackUrl $c.Fallback -CompRoot $compRoot
-    if (-not $ok) { $allReady = $false }
+    if (-not $ok -and -not $c.Optional) { $allReady = $false }
 }
 
 # Build native Windows SMTC / Pano Scrobbler bridge (FooTuner_SMTC.exe) using built-in .NET csc.exe
