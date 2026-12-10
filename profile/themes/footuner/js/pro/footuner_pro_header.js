@@ -466,8 +466,15 @@ var FT_HEADER = (function () {
             } else {
                 const np = fb.GetNowPlaying();
                 if (!np) { setTempStatus('Play a station first to record'); return; }
+                // Preferred: optional foo_liquidsoap_record component (its own window has Stop and settings)
+                let lsOk = false;
+                try { lsOk = !!fb.RunContextCommandWithMetadb('Record with Liquidsoap (start now)', np); } catch (e) {}
+                if (lsOk) {
+                    setTempStatus('Recording with Liquidsoap (stop it in its window)');
+                    return;
+                }
                 if (!utils.FileTest(swPath, 'e')) {
-                    setTempStatus('Optional StreamWriter not installed');
+                    setTempStatus('No recorder installed (see README: Recording)');
                     return;
                 }
                 const streamUrl = evalTF('[%path%]', np);
@@ -598,7 +605,7 @@ var FT_HEADER = (function () {
             { id: 'tr_next', w: smSz, h: smSz, kind: 'icon', icon: 'next', tip: 'Next Station', gap: 10 },
         ];
         if (showRec) {
-            trItems.push({ id: 'tr_rec', w: recW, h: pillH, kind: 'rec', label: 'REC', tip: 'Record Stream with StreamWriter', gap: 0 });
+            trItems.push({ id: 'tr_rec', w: recW, h: pillH, kind: 'rec', label: 'REC', tip: 'Record stream (Liquidsoap Record or StreamWriter)', gap: 0 });
         }
         for (let i = 0; i < trItems.length; i++) {
             const item = trItems[i];

@@ -2176,3 +2176,35 @@ test('53. FCL sets radio playlist columns (Stream, Time), turns grouping off and
   const misc = items(ds[guidHex('78AA8894-4B2C-477D-B233-E7A7A7663D24')]);
   assert.deepEqual(misc.map((m) => [m.id, m.data.length, m.data[0]]), [[1, 1, 0]], 'Only status pane off');
 });
+
+test('54. REC prefers foo_liquidsoap_record, falls back to StreamWriter, else reports no recorder (no process spawned)', () => {
+  const clickRec = (env) => {
+    env.sandbox.on_size(1480, 54);
+    env.runPaint();
+    const z = env.sandbox.FT_HEADER.getLayoutDebug().hitZones.find((h) => h.id === 'tr_rec');
+    assert.ok(z, 'REC hit zone present');
+    env.sandbox.on_mouse_lbtn_down(z.x + 2, z.y + 2);
+    env.sandbox.on_mouse_lbtn_up(z.x + 2, z.y + 2);
+  };
+
+  // 1) Liquidsoap component installed: context command succeeds, StreamWriter is never launched
+  const ls = createProSandbox({ width: 1480, height: 54 });
+  ls.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  ls.sandbox.fb.RunContextCommandWithMetadb = (cmd) => { ls.metrics.contextCmdCalls.push(cmd); return cmd === 'Record with Liquidsoap (start now)'; };
+  clickRec(ls);
+  assert.deepEqual(ls.metrics.contextCmdCalls, ['Record with Liquidsoap (start now)']);
+  assert.equal(ls.metrics.wshRunCalls.length, 0, 'StreamWriter must not start when Liquidsoap handled it');
+  ls.sandbox.on_script_unload();
+
+  // 2) Neither recorder installed: no process spawned, recording flag stays off
+  const none = createProSandbox({
+    width: 1480, height: 54,
+    fileTestOverride: (p) => (/streamwriter[\\/]/i.test(String(p)) ? false : undefined),
+  });
+  none.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  clickRec(none);
+  assert.deepEqual(none.metrics.contextCmdCalls, ['Record with Liquidsoap (start now)'], 'Liquidsoap is tried first');
+  assert.equal(none.metrics.wshRunCalls.length, 0, 'No recorder process may be spawned');
+  assert.ok(!none.metrics.writeIniCalls.some((c) => JSON.stringify(c).includes('"recording",1')), 'Recording flag must stay off');
+  none.sandbox.on_script_unload();
+});
