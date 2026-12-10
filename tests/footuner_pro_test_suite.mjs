@@ -2480,3 +2480,27 @@ test('62. Setup window: the .bat opens it with a text-setup fallback, it passes 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('63. Setup_FooTuner.exe builds with the Windows compiler, runs the setup script next to it, and falls back to the .bat', { skip: process.platform !== 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft exe '));
+  try {
+    execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'tools', 'build_release.ps1'), '-ExeOnly', '-OutDir', dir], { encoding: 'utf8' });
+    const exe = path.join(dir, 'Setup_FooTuner.exe');
+    assert.ok(fs.existsSync(exe), 'Launcher compiled');
+
+    // The stand-in script records that it ran and which apartment it got (Windows Forms needs STA)
+    fs.writeFileSync(path.join(dir, 'Setup_FooTuner.ps1'), "[Threading.Thread]::CurrentThread.GetApartmentState().ToString() | Out-File (Join-Path $PSScriptRoot 'ran.txt') -Encoding ascii\r\nexit 0\r\n");
+    execFileSync(exe, [], { timeout: 60000 });
+    assert.equal(fs.readFileSync(path.join(dir, 'ran.txt'), 'utf8').trim(), 'STA');
+
+    // A window that cannot start hands over to the .bat
+    fs.writeFileSync(path.join(dir, 'Setup_FooTuner.ps1'), 'exit 2\r\n');
+    fs.writeFileSync(path.join(dir, 'Setup_FooTuner.bat'), '@echo off\r\necho fallback> "%~dp0fallback.txt"\r\nexit\r\n');
+    assert.throws(() => execFileSync(exe, [], { timeout: 60000 }), (e) => e.status === 2);
+    const until = Date.now() + 20000;
+    while (!fs.existsSync(path.join(dir, 'fallback.txt')) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    assert.ok(fs.existsSync(path.join(dir, 'fallback.txt')), '.bat fallback ran');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  }
+});

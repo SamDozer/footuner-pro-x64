@@ -81,7 +81,7 @@ You do **not** need PowerShell commands, Portable mode, or manual plugin hunting
 1. Make sure you have **64-bit foobar2000 v2.26+** installed (Standard `C:\Program Files\foobar2000` or Portable — from [foobar2000.org](https://www.foobar2000.org/download)).
 2. Download and unzip **[FooTuner-Pro-x64-v2.6.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.bat`**.
 
-`Setup_FooTuner.bat` opens a setup window. Check the foobar2000 folder, tick the optional extras and press **Install**. If something fails, **Copy log** gives you the text to paste into an issue. Setup then:
+`Setup_FooTuner.exe` (in the release zip) and `Setup_FooTuner.bat` open the same setup window. The exe is not code-signed, so Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or use the `.bat`. Check the foobar2000 folder, tick the optional extras and press **Install**. If something fails, **Copy log** gives you the text to paste into an issue. Setup then:
 - Finds your 64-bit foobar2000 install (Standard or Portable, or lets you pick your folder).
 - Downloads and installs **Columns UI**, **JSplitter**, **OpenLyrics**, the **Console panel** and the optional **foo_utag** (x64) from their official GitHub Releases / foobar2000.org pages if missing. If foo_utag fails to download, setup still finishes.
 - Copies the dark FM receiver theme + **22 pre-loaded ad-free starter stations** (FIP and five FIP channels, NTS 1 & 2, two NTS Infinite Mixtapes, SomaFM, Radio Paradise, WFMU, KEXP, Worldwide FM, dublab, KCRW Eclectic 24, BBC Radio 6 Music, Radio alHara, Oroko Radio, Le Grigri).
@@ -177,7 +177,7 @@ node .\tools\build_footuner_pro_layout.mjs
 # 2. Re-sync station catalog from user-data/mtags (pass --check to verify live streams)
 node .\tools\sync_station_catalog.mjs
 
-# 3. Run all 62 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, HiDPI, GDI+, lyrics, CSV/M3U)
+# 3. Run all 63 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, HiDPI, GDI+, lyrics, CSV/M3U)
 node --test .\tests\footuner_pro_test_suite.mjs
 ```
 
