@@ -969,6 +969,14 @@ const FT_PRO = (function () {
             const ch = /stream2/i.test(low) ? 1 : 0;
             return { provider: 'nts', channelIdx: ch, apiUrl: 'https://www.nts.live/api/v2/live' };
         }
+        // BBC radio (HLS on akamaized.net, or proxies that keep the service id such as station=bbc_6music)
+        const bbc = low.match(/(?:^|[\/=])(bbc_[a-z0-9_]+?)(?=\.isml|[\/&?.-]|$)/);
+        if (bbc && /akamaized\.net|bbc\.co\.uk|bbci\.co\.uk|lsn\.lv/.test(low)) {
+            return { provider: 'bbc', serviceId: bbc[1], apiUrl: 'https://rms.api.bbc.co.uk/v2/services/' + bbc[1] + '/segments/latest?experience=domestic&offset=0&limit=1' };
+        }
+        if (/kexp[a-z0-9.-]*\.streamguys1\.com\//.test(low)) {
+            return { provider: 'kexp', apiUrl: 'https://api.kexp.org/v2/plays/?limit=1' };
+        }
         return null;
     }
 
@@ -1017,6 +1025,42 @@ const FT_PRO = (function () {
                 coverUrl: coverUrl,
                 nextRefreshSec: 90,
                 source: 'nts',
+            };
+        }
+
+        if (adapter.provider === 'bbc') {
+            // Only a segment the BBC marks as now playing (speech and news have none)
+            const items = Array.isArray(data.data) ? data.data : [];
+            const seg = items.find((it) => it && it.offset && it.offset.now_playing && it.titles);
+            if (!seg) return null;
+            const artist = String(seg.titles.primary || '').trim();
+            const title = String(seg.titles.secondary || '').trim();
+            if (!artist && !title) return null;
+            const img = String(seg.image_url || '').trim();
+            return {
+                artist: artist,
+                title: title,
+                album: '',
+                coverUrl: /^https?:\/\//i.test(img) ? img.replace('{recipe}', '400x400') : '',
+                nextRefreshSec: 60,
+                source: 'bbc',
+            };
+        }
+
+        if (adapter.provider === 'kexp') {
+            // Latest play only counts when it is a song (an "airbreak" means the DJ is talking)
+            const play = Array.isArray(data.results) ? data.results[0] : null;
+            if (!play || play.play_type !== 'trackplay') return null;
+            const artist = String(play.artist || '').trim();
+            const title = String(play.song || '').trim();
+            if (!artist && !title) return null;
+            return {
+                artist: artist,
+                title: title,
+                album: String(play.album || '').trim(),
+                coverUrl: String(play.image_uri || play.thumbnail_uri || '').trim(),
+                nextRefreshSec: 60,
+                source: 'kexp',
             };
         }
         return null;

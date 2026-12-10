@@ -6,9 +6,14 @@ All notable changes to **FooTuner Pro x64** are documented here.
 
 ### Added
 - **8 more starter stations** for new installs: dublab, KCRW Eclectic 24, BBC Radio 6 Music, Radio alHara (Bethlehem), Oroko Radio (Accra), Le Grigri (Paris), and the NTS Infinite Mixtapes Slow Focus and Expansions. Fresh installs now start with 22 stations.
+- **Live song info for BBC radio and KEXP.** When the stream sends no song title, FooTuner asks the station's own now-playing API, so the hero, YT SEARCH, COPY, lyrics and scrobbling get the song without Shazam or Python.
 
 ### Fixed
 - **Worldwide FM starter station** used an old airtime.pro link that no longer resolves. It now uses the stream link from the station's own site.
+- **YT SEARCH and COPY used the station name** (or "Live Stream") when no song was known. Now YT SEARCH identifies the song first and then opens YouTube, and COPY copies nothing until a song is known.
+- **Shazam ID failed on HLS streams** such as BBC 6 Music when ffmpeg was not installed: it read the playlist text instead of audio. It now downloads the newest audio segments itself.
+- **ID error messages** were raw Python errors. They now say "Network timeout, retrying", "Stream unreachable" or "Shazam service error", and a network failure is retried once after 20 seconds.
+- **Test 12** read the user's own station list and failed when the first stations had no logos. It now uses its own sample list. 58 tests.
 
 ## [v2.5.0] - 2026-12-10
 

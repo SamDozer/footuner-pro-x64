@@ -60,6 +60,10 @@ let curLfmStats = '';
 let curLoved = false;
 let lastScrobbledKey = '';
 let shazamReqId = 0;
+// reqToken of a YT SEARCH that is waiting for the song to be identified (0 = none)
+let pendingYtToken = 0;
+// reqToken that already used its one quick retry after a network error
+let netRetryToken = 0;
 let autoIdEnabled = true;
 try { autoIdEnabled = !!window.GetProperty('footuner.autoId', true); } catch (e) {}
 let smtcEnabled = true;
@@ -742,6 +746,7 @@ function clearIdentifyTimers() {
     if (autoIdTimer) { clearTimeout(autoIdTimer); autoIdTimer = null; }
     if (lfmScrobbleTimer) { clearTimeout(lfmScrobbleTimer); lfmScrobbleTimer = null; }
     idBusy = false;
+    pendingYtToken = 0;
 }
 
 function getActiveStreamUrl() {
@@ -824,7 +829,7 @@ function applyIdentifiedTrack(rec, token) {
     const nextKey = (artist + '|' + title).toLowerCase();
     curIdSource = String(rec.source || 'shazam');
     idBusy = false;
-    idStatus = curIdSource === 'radiofrance' ? 'LIVE API' : (curIdSource === 'nts' ? 'NTS LIVE' : 'SHAZAM ID');
+    idStatus = (curIdSource === 'radiofrance' || curIdSource === 'bbc' || curIdSource === 'kexp') ? 'LIVE API' : (curIdSource === 'nts' ? 'NTS LIVE' : 'SHAZAM ID');
 
     if (nextKey !== prevKey) {
         curTrackArtist = artist;
@@ -862,6 +867,10 @@ function applyIdentifiedTrack(rec, token) {
 
     invalidateStaticCard();
     window.Repaint();
+    if (pendingYtToken && pendingYtToken === token) {
+        pendingYtToken = 0;
+        openYouTubeForSong();
+    }
     if (autoIdEnabled) {
         scheduleAutoId((rec.nextRefreshSec || 65) * 1000, token);
     }
@@ -873,6 +882,7 @@ function launchShazamIdentify(streamUrl, token) {
     if (!/^https?:\/\/[^\s"'<>|&^`]+$/i.test(cleanUrl) || /%[A-Za-z_][A-Za-z0-9_]*%/.test(cleanUrl)) {
         idBusy = false;
         idStatus = 'Unsupported stream URL';
+        cancelPendingYouTube();
         invalidateStaticCard();
         window.Repaint();
         return false;
@@ -880,6 +890,7 @@ function launchShazamIdentify(streamUrl, token) {
     if (!utils.FileTest(shazam_script, 'e')) {
         idBusy = false;
         idStatus = 'shazam_id.py missing';
+        cancelPendingYouTube();
         invalidateStaticCard();
         window.Repaint();
         return false;
@@ -901,6 +912,7 @@ function launchShazamIdentify(streamUrl, token) {
     } catch (e) {
         idBusy = false;
         idStatus = 'Python unavailable';
+        cancelPendingYouTube();
         invalidateStaticCard();
         window.Repaint();
         return false;
@@ -934,15 +946,24 @@ function launchShazamIdentify(streamUrl, token) {
                     }
                     if (data.status === 'nomatch') {
                         idStatus = 'No Shazam match';
+                        cancelPendingYouTube();
                         invalidateStaticCard();
                         window.Repaint();
                         if (autoIdEnabled) scheduleAutoId(65000, token);
                         return;
                     }
-                    idStatus = String(data.message || 'Shazam failed').slice(0, 38);
+                    const isNet = data.code === 'network_timeout' || data.code === 'network_error';
+                    const quickRetry = isNet && autoIdEnabled && netRetryToken !== token;
+                    if (isNet) idStatus = String(data.message || 'Network error') + (quickRetry ? ', retrying' : '');
+                    else if (data.code === 'shazam_error') idStatus = 'Shazam service error';
+                    else idStatus = String(data.message || 'Shazam failed').slice(0, 38);
+                    cancelPendingYouTube();
                     invalidateStaticCard();
                     window.Repaint();
-                    if (autoIdEnabled && data.code !== 'missing_shazamio' && data.code !== 'invalid_url') {
+                    if (quickRetry) {
+                        netRetryToken = token;
+                        scheduleAutoId(20000, token);
+                    } else if (autoIdEnabled && data.code !== 'missing_shazamio' && data.code !== 'invalid_url') {
                         scheduleAutoId(90000, token);
                     }
                     return;
@@ -954,6 +975,7 @@ function launchShazamIdentify(streamUrl, token) {
             idPollTimer = null;
             idBusy = false;
             idStatus = 'ID timed out';
+            cancelPendingYouTube();
             invalidateStaticCard();
             window.Repaint();
             if (autoIdEnabled) scheduleAutoId(75000, token);
@@ -1464,10 +1486,19 @@ function actionAt(x, y) {
     return '';
 }
 
+// True when the stream or an ID gave a real song, not the station name, a file name or nothing
+function hasSongInfo() {
+    return !isMissingTrackMeta(curTrackArtist, curTrackTitle, curStation ? curStation.name : '', getActiveStreamUrl());
+}
+
 function copyNowPlaying() {
-    // Use real track metadata when present so we never copy "Station Genre - Station Name"
+    // Only real song metadata: never the station name or "Live Stream"
+    if (!hasSongInfo()) {
+        window.NotifyOthers('notify', 'No song info yet: press ID SONG');
+        return false;
+    }
     const a = curTrackArtist;
-    const t = curTrackTitle || curTitle;
+    const t = curTrackTitle;
     const label = (a && t && a.toLowerCase() !== t.toLowerCase()) ? (a + ' - ' + t) : (t || a || '');
     if (!label) return false;
     try {
@@ -1479,14 +1510,34 @@ function copyNowPlaying() {
     }
 }
 
-function lookupNowPlayingYouTube() {
-    const a = curTrackArtist;
-    const t = curTrackTitle || curTitle;
-    const url = youtubeSearchUrl(a, t);
+function openYouTubeForSong() {
+    const url = youtubeSearchUrl(curTrackArtist, curTrackTitle);
     if (!url) return false;
     const ok = openUrlExternal(url);
     if (ok) window.NotifyOthers('notify', 'Opening YouTube lookup...');
     return ok;
+}
+
+function lookupNowPlayingYouTube() {
+    if (hasSongInfo()) return openYouTubeForSong();
+    // No song yet: identify it first, then open YouTube (never search the station name)
+    pendingYtToken = reqToken;
+    if (!identifyNowPlaying(true)) {
+        if (pendingYtToken) {
+            pendingYtToken = 0;
+            window.NotifyOthers('notify', 'No song info yet');
+        }
+        return false;
+    }
+    if (pendingYtToken) window.NotifyOthers('notify', 'Identifying the song for YouTube...');
+    return true;
+}
+
+// An ID attempt ended without a song: drop a waiting YT SEARCH
+function cancelPendingYouTube() {
+    if (!pendingYtToken) return;
+    pendingYtToken = 0;
+    window.NotifyOthers('notify', 'No song info yet, YouTube search skipped');
 }
 
 function on_mouse_move(x, y) {

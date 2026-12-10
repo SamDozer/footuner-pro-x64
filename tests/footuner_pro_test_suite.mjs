@@ -9,6 +9,19 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PROFILE = path.join(ROOT, 'profile') + '\\';
 
+// Small catalog with logos, used when the local user-data catalog is absent (clean clone / CI) or a test must not depend on it
+function stubCatalogJson() {
+  const stubLogo = path.join(ROOT, 'profile', 'themes', 'footuner', 'images', 'stub', 'radioonline.png');
+  return JSON.stringify({
+    version: 2,
+    stations: [
+      { id: '103fm', name: '103 FM', url: 'https://stream.zeno.fm/hm25xdd8mg0uv', genre: 'Pop', format: 'MP3', bitrate: '128', logo: stubLogo, online: true },
+      { id: 'vmfm', name: 'VMFM 91.7', url: 'https://wvmw.streamguys1.com/live', genre: 'Alternative', format: 'AAC', bitrate: '128', logo: stubLogo, online: true },
+      { id: 'epic', name: 'Epic Rock Radio', url: 'https://securestreams6.autopo.st:2222/stream', genre: 'Metal', format: 'MP3', bitrate: '128', logo: stubLogo, online: true },
+    ],
+  });
+}
+
 function createProSandbox(overrides = {}) {
   const writtenFiles = new Map();
   const drawnTexts = [];
@@ -316,15 +329,7 @@ function createProSandbox(overrides = {}) {
         if (writtenFiles.has(p)) return String(writtenFiles.get(p));
         if (fs.existsSync(p)) return fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '');
         if (/[\\/]user-data[\\/]stations[\\/]stations_catalog\.json$/i.test(String(p || ''))) {
-          const stubLogo = path.join(ROOT, 'profile', 'themes', 'footuner', 'images', 'stub', 'radioonline.png');
-          return JSON.stringify({
-            version: 2,
-            stations: [
-              { id: '103fm', name: '103 FM', url: 'https://stream.zeno.fm/hm25xdd8mg0uv', genre: 'Pop', format: 'MP3', bitrate: '128', logo: stubLogo, online: true },
-              { id: 'vmfm', name: 'VMFM 91.7', url: 'https://wvmw.streamguys1.com/live', genre: 'Alternative', format: 'AAC', bitrate: '128', logo: stubLogo, online: true },
-              { id: 'epic', name: 'Epic Rock Radio', url: 'https://securestreams6.autopo.st:2222/stream', genre: 'Metal', format: 'MP3', bitrate: '128', logo: stubLogo, online: true },
-            ],
-          });
+          return stubCatalogJson();
         }
         return '';
       },
@@ -639,7 +644,11 @@ test('11. Native in-process station playback (zero foobar2000.exe process spawns
 
 test('12. Pre-scaled bitmap caching: zero HighQualityBicubic resampling in on_paint & aspect-ratio preservation in Hero', () => {
   // Stations sidebar: paint 6 times -> logos resized once, never bicubic-scaled inside on_paint
-  const stEnv = createProSandbox({ width: 310, height: 520 });
+  // Fixed catalog with logos, so the user's own station list cannot change the result
+  const stEnv = createProSandbox({
+    width: 310, height: 520,
+    readFileOverride: (p) => (/stations_catalog\.json$/i.test(String(p)) ? stubCatalogJson() : undefined),
+  });
   stEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
   stEnv.sandbox.on_size(310, 520);
   stEnv.runPaint();
@@ -2244,4 +2253,119 @@ test('55. Header menu offers foo_utag directory search only when foo_utag is ins
   assert.match(greyed.text, /needs foo_utag/);
   assert.equal(ran, false);
   no.sandbox.on_script_unload();
+});
+
+test('56. YT SEARCH and COPY never use the station name: with no song known they identify first, then search the song', () => {
+  const ytCalls = (env) => env.metrics.wshRunCalls.filter((c) => String(c).includes('youtube.com/results'));
+  const bbcUrl = 'https://as-hls-ww-live.akamaized.net/pool_81827798/live/ww/bbc_6music/bbc_6music.isml/bbc_6music-audio=320000.norewind.m3u8';
+
+  // A) BBC 6 Music sends no song title. YT SEARCH asks the BBC now-playing API, then opens YouTube for the song.
+  const bbc = createProSandbox({
+    width: 900, height: 204,
+    tfMap: { '[%path%]': bbcUrl, '[%artist%]': '', '[%title%]': '' },
+    httpHandler: (url) => {
+      if (url.includes('rms.api.bbc.co.uk/v2/services/bbc_6music/segments/latest')) {
+        return { status: 200, responseText: JSON.stringify({ data: [{ segment_type: 'music', titles: { primary: 'Kraftwerk', secondary: 'Tour De France' }, image_url: 'https://ichef.bbci.co.uk/images/ic/{recipe}/p0jr7rk8.jpg', offset: { start: 5586, end: 5772, now_playing: true } }] }) };
+      }
+      return { status: 404, responseText: '' };
+    },
+  });
+  bbc.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  bbc.sandbox.on_size(900, 204);
+  bbc.runPaint();
+  bbc.metrics.wshRunCalls.length = 0;
+  bbc.metrics.clipboardCalls.length = 0;
+  vm.runInContext('lookupNowPlayingYouTube()', bbc.ctx);
+  const opened = ytCalls(bbc);
+  assert.equal(opened.length, 1, `YouTube must open once, for the identified song, got: ${JSON.stringify(opened)}`);
+  assert.ok(opened[0].includes('search_query=Kraftwerk%20Tour%20De%20France'), `Must search the song, got: ${opened[0]}`);
+  assert.equal(vm.runInContext('copyNowPlaying()', bbc.ctx), true);
+  assert.equal(bbc.metrics.clipboardCalls.at(-1), 'Kraftwerk - Tour De France');
+  bbc.sandbox.on_script_unload();
+
+  // B) Unknown stream, no song, Shazam finds nothing: nothing is searched or copied.
+  let shazamPayload;
+  const gen = createProSandbox({
+    width: 900, height: 204,
+    tfMap: { '[%path%]': 'https://radio.example.org/live', '[%artist%]': '', '[%title%]': '' },
+    readFileOverride: (p) => (String(p).endsWith('shazam_result.json') ? shazamPayload : undefined),
+  });
+  gen.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  gen.sandbox.on_size(900, 204);
+  gen.runPaint();
+  gen.metrics.wshRunCalls.length = 0;
+  gen.metrics.clipboardCalls.length = 0;
+  assert.equal(vm.runInContext('copyNowPlaying()', gen.ctx), false, 'COPY must not copy the station name');
+  assert.equal(gen.metrics.clipboardCalls.length, 0);
+  vm.runInContext('lookupNowPlayingYouTube()', gen.ctx);
+  assert.ok(gen.metrics.wshRunCalls.some((c) => String(c).includes('shazam_id.py')), 'YT SEARCH with no song must start identification');
+  assert.equal(ytCalls(gen).length, 0, 'YouTube must not open before a song is known');
+  shazamPayload = JSON.stringify({ status: 'nomatch', token: String(vm.runInContext('shazamReqId', gen.ctx)) });
+  for (const t of Array.from(gen.metrics.activeIntervals.values())) t.fn();
+  assert.equal(ytCalls(gen).length, 0, 'No match must not open YouTube');
+  gen.sandbox.on_script_unload();
+  assert.equal(gen.metrics.activeIntervals.size, 0);
+});
+
+test('57. BBC and KEXP now-playing adapters: URL matching, songs, DJ breaks and malformed payloads', () => {
+  const env = createProSandbox({ width: 900, height: 204 });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  const FT = vm.runInContext('FT_PRO', env.ctx);
+
+  const six = FT.resolveLiveMetaAdapter('https://as-hls-ww-live.akamaized.net/pool_81827798/live/ww/bbc_6music/bbc_6music.isml/bbc_6music-audio%3d320000.norewind.m3u8');
+  assert.equal(six?.provider, 'bbc');
+  assert.equal(six?.serviceId, 'bbc_6music');
+  assert.ok(six.apiUrl.startsWith('https://rms.api.bbc.co.uk/v2/services/bbc_6music/segments/latest'));
+  assert.equal(FT.resolveLiveMetaAdapter('https://lsn.lv/bbcradio.m3u8?station=bbc_radio_two&bitrate=320000')?.serviceId, 'bbc_radio_two');
+  assert.equal(FT.resolveLiveMetaAdapter('https://example.org/bbc_6music.mp3'), null, 'BBC ids on other hosts must not match');
+  assert.equal(FT.resolveLiveMetaAdapter('https://kexp.streamguys1.com/kexp160.aac')?.provider, 'kexp');
+  assert.equal(FT.resolveLiveMetaAdapter('https://kexp-mp3-128.streamguys1.com/kexp128.mp3')?.provider, 'kexp');
+
+  // BBC: only the segment marked now_playing, with the image recipe filled in
+  const bbcSong = FT.parseLiveMetaPayload(six, JSON.stringify({ data: [{ segment_type: 'music', titles: { primary: 'Kraftwerk', secondary: 'Tour De France' }, image_url: 'https://ichef.bbci.co.uk/images/ic/{recipe}/p0jr7rk8.jpg', offset: { now_playing: true } }] }));
+  assert.equal(bbcSong?.artist, 'Kraftwerk');
+  assert.equal(bbcSong?.title, 'Tour De France');
+  assert.equal(bbcSong?.coverUrl, 'https://ichef.bbci.co.uk/images/ic/400x400/p0jr7rk8.jpg');
+  assert.equal(bbcSong?.source, 'bbc');
+  assert.equal(FT.parseLiveMetaPayload(six, JSON.stringify({ data: [{ titles: { primary: 'Old', secondary: 'Song' }, offset: { now_playing: false } }] })), null, 'Finished song is not now playing');
+  assert.equal(FT.parseLiveMetaPayload(six, JSON.stringify({ data: [] })), null);
+  assert.equal(FT.parseLiveMetaPayload(six, '<html>'), null);
+
+  // KEXP: song plays only; an airbreak means the DJ is talking
+  const kexp = FT.resolveLiveMetaAdapter('https://kexp.streamguys1.com/kexp160.aac');
+  const kSong = FT.parseLiveMetaPayload(kexp, JSON.stringify({ results: [{ play_type: 'trackplay', artist: 'Gladys Knight & the Pips', song: 'On and On', album: 'Claudine', image_uri: 'https://archive.org/thumb500.jpg' }] }));
+  assert.equal(kSong?.artist, 'Gladys Knight & the Pips');
+  assert.equal(kSong?.title, 'On and On');
+  assert.equal(kSong?.album, 'Claudine');
+  assert.equal(kSong?.coverUrl, 'https://archive.org/thumb500.jpg');
+  assert.equal(FT.parseLiveMetaPayload(kexp, JSON.stringify({ results: [{ play_type: 'airbreak' }] })), null);
+  assert.equal(FT.parseLiveMetaPayload(kexp, '{broken'), null);
+});
+
+test('58. ID errors read clearly: a network timeout says so and retries once after 20s, other errors keep the normal pace', () => {
+  let shazamPayload;
+  const env = createProSandbox({
+    width: 900, height: 204,
+    tfMap: { '[%path%]': 'https://radio.example.org/live', '[%artist%]': '', '[%title%]': '' },
+    readFileOverride: (p) => (String(p).endsWith('shazam_result.json') ? shazamPayload : undefined),
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  env.sandbox.on_size(900, 204);
+  env.runPaint();
+  const failWith = (code, message) => {
+    vm.runInContext('identifyNowPlaying(true)', env.ctx);
+    shazamPayload = JSON.stringify({ status: 'error', code, message, token: String(vm.runInContext('shazamReqId', env.ctx)) });
+    for (const t of Array.from(env.metrics.activeIntervals.values())) t.fn();
+    const retry = vm.runInContext('autoIdTimer', env.ctx);
+    return { status: String(vm.runInContext('idStatus', env.ctx)), retryMs: retry ? env.metrics.activeTimeouts.get(retry)?.ms : null };
+  };
+
+  const first = failWith('network_timeout', 'Network timeout');
+  assert.equal(first.status, 'Network timeout, retrying');
+  assert.equal(first.retryMs, 20000, 'First network failure retries after 20s');
+  const second = failWith('network_timeout', 'Network timeout');
+  assert.equal(second.retryMs, 90000, 'Only one quick retry per station');
+  const svc = failWith('shazam_error', 'Cannot connect to host amp.shazam.com:443 ssl:default [getaddrinfo failed]');
+  assert.equal(svc.status, 'Shazam service error', 'Raw exception text must not reach the hero');
+  env.sandbox.on_script_unload();
 });
