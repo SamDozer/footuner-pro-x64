@@ -242,9 +242,9 @@ function buildLayoutDatasetPayload() {
     ]);
 
     const rightInspector = buildTabStack([
-        { guid: GUIDS.OPENLYRICS, data: Buffer.alloc(0), title: 'Lyrics' },
-        { guid: GUIDS.JSPLITTER, data: historyData, title: 'Track History' },
-        { guid: GUIDS.CONSOLE, data: Buffer.alloc(0), title: 'Console' },
+        { guid: GUIDS.OPENLYRICS, data: Buffer.alloc(0), title: 'LYRICS' },
+        { guid: GUIDS.JSPLITTER, data: historyData, title: 'HISTORY' },
+        { guid: GUIDS.CONSOLE, data: Buffer.alloc(0), title: 'CONSOLE' },
     ], 0);
 
     const middleWorkspace = buildFlatSplitter([
