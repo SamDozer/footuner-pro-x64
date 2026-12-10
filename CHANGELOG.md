@@ -2,7 +2,7 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
-## [Unreleased]
+## [v2.7.0] - 2026-12-10
 
 ### Added
 - **`Setup_FooTuner.exe`** in the release zip opens the setup window without a console. It is built from `tools/setup_launcher.cs` by `tools/build_release.ps1` and is not code-signed, so Windows SmartScreen may warn. `Setup_FooTuner.bat` still works.
