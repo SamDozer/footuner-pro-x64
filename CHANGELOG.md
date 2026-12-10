@@ -2,6 +2,11 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [Unreleased]
+
+### Added
+- **Setup window.** `Setup_FooTuner.bat` now opens a window: pick the foobar2000 folder, tick foo_utag and Shazam, press Install, and copy the log if something fails. If the window cannot start, the text setup runs as before.
+
 ## [v2.5.3] - 2026-12-10
 
 ### Fixed

@@ -13,7 +13,10 @@ param(
     [string]$TargetDir = '',
     [switch]$SkipImport,
     [switch]$SkipDownloads,
-    [switch]$NonInteractive
+    [switch]$NonInteractive,
+    [switch]$Shazam,      # install shazamio without asking (the setup window's checkbox)
+    [switch]$SkipUtag,    # leave out the optional foo_utag station search
+    [switch]$DetectOnly   # print the foobar2000 folder setup would use, and change nothing
 )
 
 $ErrorActionPreference = 'Stop'
@@ -146,6 +149,12 @@ function Install-GitHubComponent {
     }
 }
 
+if ($DetectOnly) {
+    $found = Find-FoobarDir $TargetDir
+    if ($found) { $found; exit 0 }
+    exit 1
+}
+
 Write-Host "`n==========================================" -ForegroundColor Green
 Write-Host "   FooTuner Pro x64 - 1-Click Setup" -ForegroundColor Green
 Write-Host "==========================================" -ForegroundColor Green
@@ -239,6 +248,7 @@ $components = @(
     @{ Id = 'foo_utag';          Name = 'foo_utag (station directory search)'; Repo = 'smoralis/foo_utag'; Fallback = 'https://github.com/smoralis/foo_utag/releases/download/1.0.20/foo_utag.1.0.20.fb2k-component'; Optional = $true }
 )
 $allReady = $true
+if ($SkipUtag) { $components = @($components | Where-Object { $_.Id -ne 'foo_utag' }) }
 foreach ($c in $components) {
     $ok = Install-GitHubComponent -Id $c.Id -DisplayName $c.Name -Repo $c.Repo -PageUrl $c.Page -FallbackUrl $c.Fallback -CompRoot $compRoot
     if (-not $ok -and -not $c.Optional) { $allReady = $false }
@@ -302,7 +312,9 @@ if (-not $SkipImport -and -not $SkipDownloads) {
     if ($pyCmd) {
         $hasShazam = Test-PyExit $pyCmd.Source @('-c', 'import shazamio')
         $answer = 'n'
-        if (-not $hasShazam -and -not $NonInteractive) {
+        if (-not $hasShazam -and $Shazam) {
+            $answer = 'y'
+        } elseif (-not $hasShazam -and -not $NonInteractive) {
             Write-Host "`n[?] Optional: enable Shazam song ID for every station? (installs the Python package 'shazamio')" -ForegroundColor Cyan
             Write-Host "    FIP & NTS live song ID already work without it." -ForegroundColor DarkGray
             $answer = Read-Host "    Install shazamio now? [y/N]"

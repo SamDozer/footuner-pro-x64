@@ -2429,12 +2429,13 @@ test('61. Setup survives a Python without shazamio: the optional Shazam step nev
   try {
     // A "py" that behaves like a real Python without the module: writes a traceback to stderr and exits 1
     fs.writeFileSync(path.join(dir, 'py.cmd'), '@echo off\r\necho Traceback (most recent call last): 1>&2\r\nexit /b 1\r\n');
-    const run = (nonInteractive, answer) => {
+    const run = (nonInteractive, answer, extra = '') => {
       const script = path.join(dir, 'run.ps1');
       fs.writeFileSync(script, '﻿' + [
         "$ErrorActionPreference = 'Stop'",
         '$SkipImport = $false; $SkipDownloads = $false',
         '$NonInteractive = $' + nonInteractive,
+        extra,
         "function Read-Host { '" + answer + "' }",
         // Point the script at the stand-in Python instead of whatever is installed on this machine
         "function Get-Command { [pscustomobject]@{ Name = 'py'; Source = '" + path.join(dir, 'py.cmd') + "' } }",
@@ -2447,6 +2448,34 @@ test('61. Setup survives a Python without shazamio: the optional Shazam step nev
     };
     assert.match(run('true', ''), /Skipped optional Shazam ID[\s\S]*REACHED-IMPORT/);
     assert.match(run('false', 'y'), /Skipped optional Shazam install[\s\S]*REACHED-IMPORT/, 'A failing pip must not stop setup either');
+    // The setup window's checkbox: -Shazam installs without asking (the failing stand-in pip is reported, not fatal)
+    assert.match(run('true', 'no', '$Shazam = $true'), /installing shazamio[\s\S]*Skipped optional Shazam install[\s\S]*REACHED-IMPORT/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('62. Setup window: the .bat opens it with a text-setup fallback, it passes the choices to install.ps1, and -DetectOnly changes nothing', { skip: process.platform !== 'win32' }, () => {
+  const bat = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.bat'), 'utf8');
+  assert.match(bat, /-STA -File "%~dp0Setup_FooTuner\.ps1"/);
+  assert.match(bat, /if not errorlevel 1 exit \/b[\s\S]*-File "%~dp0install\.ps1"/, 'Text setup runs if the window cannot start');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft gui '));
+  try {
+    fs.writeFileSync(path.join(dir, 'foobar2000.exe'), 'x');
+    const ps = (args) => execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', ...args], { encoding: 'utf8', cwd: dir });
+    assert.equal(ps(['-File', path.join(ROOT, 'install.ps1'), '-DetectOnly', '-NonInteractive', '-TargetDir', dir]).trim(), dir);
+    assert.deepEqual(fs.readdirSync(dir), ['foobar2000.exe'], '-DetectOnly writes nothing');
+
+    const script = path.join(dir, 'args.ps1');
+    fs.writeFileSync(script, '\uFEFF' + [
+      ". '" + path.join(ROOT, 'Setup_FooTuner.ps1') + "' -NoShow",
+      "Get-SetupArgs 'C:\\a b\\' $true $false",
+      "Get-SetupArgs 'C:\\a b' $false $true",
+    ].join('\r\n'));
+    const [plain, other] = ps(['-STA', '-File', script]).trim().split(/\r?\n/);
+    assert.match(plain, /install\.ps1" -NonInteractive -TargetDir "C:\\a b"$/, 'Trailing backslash must not escape the closing quote');
+    assert.match(other, /-TargetDir "C:\\a b" -SkipUtag -Shazam$/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
