@@ -331,7 +331,11 @@ if (-not $SkipImport -and (Test-Path $dstFcl)) {
     Write-Host "     Note: this sets Columns UI playlist columns to Stream / Time and hides the status pane (View > Status pane brings it back)." -ForegroundColor DarkGray
     Start-Process -FilePath $fbExe -ArgumentList "/columnsui:import-quiet `"$dstFcl`"" -WorkingDirectory $fbDir
     Write-Host "[OK] Done! If foobar2000 asks you to pick a User Interface Module on first start, choose 'Columns UI'." -ForegroundColor Green
-    Write-Host "     14 ad-free starter stations (FIP, NTS, SomaFM, Radio Paradise, WFMU, KEXP) are pre-loaded and ready!" -ForegroundColor Green
+    $starterCount = 0
+    try { $starterCount = @((Get-Content -Raw -Encoding UTF8 (Join-Path $profileDir 'themes\footuner\starter_stations.json') | ConvertFrom-Json).stations).Count } catch {}
+    if ($starterCount -gt 0) {
+        Write-Host "     $starterCount ad-free starter stations (FIP, NTS, BBC 6 Music, KEXP, WFMU, SomaFM and more) are pre-loaded on a fresh install." -ForegroundColor Green
+    }
 } else {
     Write-Host "`n[OK] Preflight & setup check complete!" -ForegroundColor Green
 }
