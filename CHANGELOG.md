@@ -2,11 +2,6 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
-## [Unreleased]
-
-### Changed
-- **Setup installs foo_utag** (x64, from smoralis/foo_utag releases, pinned fallback 1.0.20), so `Search Station Directories` works out of the box. It is optional: if the download fails, setup still finishes.
-
 ## [v2.5.0] - 2026-12-10
 
 ### Fixed
@@ -20,7 +15,7 @@ All notable changes to **FooTuner Pro x64** are documented here.
 - **`REC` button:** uses the optional `foo_liquidsoap_record` component when it is installed, falls back to StreamWriter, and otherwise says no recorder is installed.
 
 ### Added
-- **Optional foo_utag directory search** in the header menu (`☰`), greyed out when foo_utag is not installed.
+- **foo_utag directory search** in the header menu (`☰`). Setup installs foo_utag (x64, from smoralis/foo_utag releases, pinned fallback 1.0.20). It is optional: if the download fails, setup still finishes and the menu item is greyed out.
 - README sections on optional components, light menus, and the Columns UI settings the layout changes. Credits for smoralis's components with license links.
 - **55 automated tests.**
 
