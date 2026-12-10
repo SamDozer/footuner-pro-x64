@@ -2386,3 +2386,35 @@ test('59. Lyrics status says only that the file was saved: FooTuner cannot know 
   assert.equal(vm.runInContext('lyricsStatus', env.ctx), 'Lyrics saved');
   env.sandbox.on_script_unload();
 });
+
+test('60. Clicking "Lyrics saved" (or the menu item) opens the saved lyrics file; nothing opens without one', () => {
+  const run = [];
+  const env = createProSandbox({
+    width: 1100, height: 204,
+    tfMap: { '[%path%]': 'https://radio.example.org/live', '[%artist%]': 'Wings', '[%title%]': 'Maybe Im Amazed' },
+    httpHandler: (url) => (url.includes('lrclib.net')
+      ? { status: 200, responseText: JSON.stringify([{ plainLyrics: 'Baby, I am amazed at the way you love me all the time' }]) }
+      : { status: 200, responseText: '{}' }),
+    fileTestOverride: (p) => (/Wings - Maybe Im Amazed\.txt$/.test(String(p)) ? false : undefined),
+    popupTrackHandler: ({ items }) => (items.some((i) => i.id === 12) ? 12 : 0),
+  });
+  env.sandbox.utils.Run = (target) => { run.push(String(target)); return { OK: true }; };
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  env.sandbox.on_size(1100, 204);
+  env.runPaint();
+  env.runPaint();
+  const r = vm.runInContext('lyricsRect', env.ctx);
+  assert.ok(r && r.w > 0, 'A clickable area must cover the lyrics status');
+  env.sandbox.on_mouse_lbtn_down(r.x + 2, r.y + 2);
+  env.sandbox.on_mouse_lbtn_up(r.x + 2, r.y + 2);
+  assert.equal(run.length, 1);
+  assert.ok(run[0].endsWith('Wings - Maybe Im Amazed.txt'), `Opens the saved file, got ${run[0]}`);
+  env.sandbox.on_mouse_rbtn_up(10, 10);
+  assert.equal(run.length, 2, 'Right-click item opens it too');
+  vm.runInContext("lyricsStatus = ''; invalidateStaticCard()", env.ctx);
+  env.runPaint();
+  assert.equal(vm.runInContext('lyricsRect', env.ctx), null, 'No click area without saved lyrics');
+  assert.equal(vm.runInContext('openSavedLyrics()', env.ctx), false);
+  assert.equal(run.length, 2);
+  env.sandbox.on_script_unload();
+});

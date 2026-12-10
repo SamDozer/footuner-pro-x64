@@ -80,6 +80,10 @@ let downStar = 0;
 let downBtn = '';
 let starRects = [];
 let actionRects = [];
+// Click area of the "Lyrics saved" note, and the file it opens
+let lyricsRect = null;
+let lyricsPath = '';
+let downLyrics = false;
 let staticCardBmp = null;
 let staticCardDirty = true;
 let staticCardW = 0;
@@ -708,6 +712,7 @@ function cacheCleanRadioLyrics(artist, title, token) {
 
     if (utils.FileTest(txtPath, 'e')) {
         lyricsStatus = 'Lyrics saved';
+        lyricsPath = txtPath;
         invalidateStaticCard();
         window.Repaint();
         return;
@@ -733,6 +738,7 @@ function cacheCleanRadioLyrics(artist, title, token) {
             if (text) {
                 utils.WriteTextFile(txtPath, text + '\n', true);
                 lyricsStatus = 'Lyrics saved';
+                lyricsPath = txtPath;
                 invalidateStaticCard();
                 window.Repaint();
             }
@@ -1339,6 +1345,7 @@ function drawStaticHero(gr) {
     // Bottom tactile row: 5-star Rating + SWAP + COPY + YT + ID + AUTO + Last.fm Love (responsive across 100%-150% DPI)
     starRects = [];
     actionRects = [];
+    lyricsRect = null;
     if (rowY + rowH <= cardY + cardH - 2) {
         const tightRow = infoW < scalePx(560);
         const veryTight = infoW < scalePx(280);
@@ -1378,10 +1385,15 @@ function drawStaticHero(gr) {
             sx += bw + btnGap;
         }
 
-        const rightNote = idStatus ? (lyricsStatus ? (idStatus + ' \u00B7 ' + lyricsStatus) : idStatus) : (lyricsStatus ? ('\u266B ' + lyricsStatus) : '');
+        const lyricsNote = lyricsStatus ? (lyricsStatus + ' \u2197') : '';
+        const rightNote = idStatus ? (lyricsNote ? (idStatus + ' \u00B7 ' + lyricsNote) : idStatus) : (lyricsNote ? ('\u266B ' + lyricsNote) : '');
         if (rightNote && sx + scalePx(60) < infoX + infoW) {
             const noteCol = idBusy ? THEME.amber : THEME.accent;
             gr.GdiDrawText(rightNote, fMetaBold, noteCol, sx + 4, rowY, infoX + infoW - sx - 4, rowH, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            if (lyricsNote) {
+                const noteW = Math.min(infoX + infoW - sx - 4, Math.ceil(gr.CalcTextWidth(rightNote, fMetaBold)));
+                lyricsRect = { x: sx + 4, y: rowY, w: noteW, h: rowH };
+            }
         }
     }
 }
@@ -1478,6 +1490,22 @@ function starAt(x, y) {
     return 0;
 }
 
+function lyricsAt(x, y) {
+    const r = lyricsRect;
+    return !!(r && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h);
+}
+
+// Opens the saved .txt in the default text editor (the lyrics panel may not have loaded it)
+function openSavedLyrics() {
+    if (!lyricsStatus || !lyricsPath) return false;
+    try {
+        const res = utils.Run(lyricsPath);
+        return !!(res && res.OK !== false);
+    } catch (e) {
+        return false;
+    }
+}
+
 function actionAt(x, y) {
     for (let i = 0; i < actionRects.length; i++) {
         const r = actionRects[i];
@@ -1546,7 +1574,7 @@ function on_mouse_move(x, y) {
     if (nextStar !== hotStar || nextBtn !== hotBtn) {
         hotStar = nextStar;
         hotBtn = nextBtn;
-        window.SetCursor((hotStar || hotBtn) ? IDC_HAND : IDC_ARROW);
+        window.SetCursor((hotStar || hotBtn || lyricsAt(x, y)) ? IDC_HAND : IDC_ARROW);
         invalidateStaticCard();
         window.Repaint();
     }
@@ -1567,6 +1595,7 @@ function on_mouse_leave() {
 function on_mouse_lbtn_down(x, y) {
     downStar = starAt(x, y);
     downBtn = downStar ? '' : actionAt(x, y);
+    downLyrics = lyricsAt(x, y);
 }
 
 function on_mouse_lbtn_up(x, y) {
@@ -1586,6 +1615,12 @@ function on_mouse_lbtn_up(x, y) {
             invalidateStaticCard();
             window.Repaint();
         }
+        return;
+    }
+    const wasLyrics = downLyrics;
+    downLyrics = false;
+    if (wasLyrics && lyricsAt(x, y)) {
+        openSavedLyrics();
         return;
     }
     const curBtn = actionAt(x, y);
@@ -1623,13 +1658,15 @@ function on_mouse_rbtn_up(x, y) {
     }
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 1, 'Refresh Cover Art & Lyrics');
+    m.AppendMenuItem(lyricsStatus ? 0 : 1, 12, 'Open Saved Lyrics');
     m.AppendMenuItem(0, 4, 'Copy Artist - Title');
     m.AppendMenuItem(0, 5, 'Search Playing Track on YouTube');
     m.AppendMenuItem(curReverse ? 8 : 0, 2, 'Swap Stream Artist / Title');
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 3, 'Configure Tuner Faceplate...');
     const idx = m.TrackPopupMenu(x, y);
-    if (idx === 1) refreshNowPlaying(true);
+    if (idx === 12) openSavedLyrics();
+    else if (idx === 1) refreshNowPlaying(true);
     else if (idx === 2) { curReverse = curReverse ? 0 : 1; refreshNowPlaying(true); }
     else if (idx === 4) copyNowPlaying();
     else if (idx === 5) lookupNowPlayingYouTube();
