@@ -2,6 +2,23 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v2.5.0] - 2026-12-10
+
+### Fixed
+- **Layout import failed on clean PCs** with "required panel not installed: Console". Setup now installs the x64 Console panel (`foo_uie_console`) from foobar2000.org, with a pinned fallback link.
+- **Duplicate stations for http/https:** adding or importing the same stream with a different scheme (or a trailing slash) no longer creates a second catalog entry. Re-adding a stream without a name keeps its existing name, so the hero shows "FIP Groove" rather than "fipgroove-hifi.aac".
+
+### Changed
+- **Python is never installed silently.** Setup asks `Install shazamio now? [y/N]` (default No) and skips it in non-interactive runs.
+- **Cleaner playlist area:** the layout sets the playlist columns to **Stream / Time**, turns off grouping (no `<no artist>` header; your group scripts are kept) and hides the stock status pane. Setup prints a note because these are global Columns UI settings.
+- **Inspector tabs** use short labels: `LYRICS`, `HISTORY`, `CONSOLE`.
+- **`REC` button:** uses the optional `foo_liquidsoap_record` component when it is installed, falls back to StreamWriter, and otherwise says no recorder is installed.
+
+### Added
+- **Optional foo_utag directory search** in the header menu (`☰`), greyed out when foo_utag is not installed.
+- README sections on optional components, light menus, and the Columns UI settings the layout changes. Credits for smoralis's components with license links.
+- **55 automated tests.**
+
 ## [v2.4.0] - 2026-12-09
 
 ### Added
