@@ -9,7 +9,7 @@
 [![Tests: 51 Passing](https://img.shields.io/badge/Tests-51%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
 
-> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v2.4.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.bat`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads 14 ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
+> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v2.4.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.bat`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics, Console panel), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads 14 ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
 
 > **Upstream Attribution:** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** project by **[smoralis / zeremy](https://github.com/smoralis/footuner)**. This repository modernizes FooTuner for **native 64-bit foobar2000 v2.26+**, replaces deprecated 32-bit components (`foo_spider_monkey_panel`, `foo_uie_eslyric`, `foo_uie_panel_splitter`, `foo_ui_hacks`, `foo_tags`), delivers a **high-contrast Vintage Dark FM Receiver UI** (WCAG 2.2 AA+ legibility), and brings the best discovery workflows from modern open-source radio players (**Traydio**, **PCRadio**, **Tunexori**, **PyRadio**, **Shortwave**) straight into foobar2000.
 
@@ -79,19 +79,19 @@
 You do **not** need PowerShell commands, Portable mode, or manual plugin hunting:
 
 1. Make sure you have **64-bit foobar2000 v2.26+** installed (Standard `C:\Program Files\foobar2000` or Portable — from [foobar2000.org](https://www.foobar2000.org/download)).
-2. Download and unzip **[FooTuner-Pro-x64-v2.2.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.bat`**.
+2. Download and unzip **[FooTuner-Pro-x64-v2.4.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.bat`**.
 
 `Setup_FooTuner.bat` automatically:
 - Finds your 64-bit foobar2000 install (Standard or Portable, or lets you pick your folder).
-- Downloads and installs **Columns UI**, **JSplitter**, and **OpenLyrics** (x64) straight from their official GitHub Releases if missing.
+- Downloads and installs **Columns UI**, **JSplitter**, **OpenLyrics**, and the **Console panel** (x64) from their official GitHub Releases / foobar2000.org pages if missing.
 - Copies the dark FM receiver theme + **14 pre-loaded ad-free starter stations** (FIP, FIP Groove, FIP Jazz, NTS 1 & 2, SomaFM, Radio Paradise, WFMU, KEXP, Worldwide FM).
-- Auto-enables universal Shazam song ID (`shazamio`) if Python is already installed (FIP & NTS live song ID work out of the box even without Python).
+- Asks whether to enable optional universal Shazam song ID (`shazamio`, needs Python). The default is No; FIP & NTS live song ID work out of the box without Python.
 - Imports `FooTuner_Pro_x64.fcl` and launches foobar2000. *(If foobar2000 asks you to choose a UI module on first boot, pick **Columns UI**.)*
 
 <details>
 <summary>Manual Install (for users who prefer installing components by hand)</summary>
 
-1. Install **Columns UI** (`foo_ui_columns` v3.7+, [GitHub](https://github.com/reupen/columns_ui/releases)), **JSplitter** (`foo_uie_jsplitter` v4.4+, [GitHub](https://github.com/dima-lur/jsplitter/releases)), and **OpenLyrics** (`foo_openlyrics` v1.14+, [GitHub](https://github.com/jacquesh/foo_openlyrics/releases)) via `File -> Preferences -> Components -> Install...`.
+1. Install **Columns UI** (`foo_ui_columns` v3.7+, [GitHub](https://github.com/reupen/columns_ui/releases)), **JSplitter** (`foo_uie_jsplitter` v4.4+, [GitHub](https://github.com/dima-lur/jsplitter/releases)), **OpenLyrics** (`foo_openlyrics` v1.14+, [GitHub](https://github.com/jacquesh/foo_openlyrics/releases)), and **Console panel** (`foo_uie_console`, [foobar2000.org](https://www.foobar2000.org/components/view/foo_uie_console)) via `File -> Preferences -> Components -> Install...`.
 2. Copy `profile/themes/footuner` and `profile/layouts/FooTuner_Pro_x64.fcl` into your foobar2000 profile folder (`%APPDATA%\foobar2000-v2\` for standard installs, or `.\profile\` for portable).
 3. Switch UI to **Columns UI** and import `FooTuner_Pro_x64.fcl` via `File -> Preferences -> Display -> Columns UI -> Main -> Import...`.
 

@@ -4,10 +4,10 @@
 .DESCRIPTION
     Just double-click Setup_FooTuner.bat!
     - Auto-detects existing 64-bit foobar2000 (Portable OR Standard C:\Program Files\foobar2000).
-    - Auto-downloads and installs missing x64 components (Columns UI, JSplitter, OpenLyrics)
-      directly from their official GitHub Releases.
+    - Auto-downloads and installs missing x64 components (Columns UI, JSplitter, OpenLyrics, Console panel)
+      from their official GitHub Releases / foobar2000.org pages.
     - Copies the dark FM receiver theme, curated ad-free starter stations, and imports FooTuner_Pro_x64.fcl.
-    - Optionally enables universal Shazam song ID automatically if Python is installed.
+    - Asks before installing optional Shazam song ID (only if Python is installed).
 #>
 param(
     [string]$TargetDir = '',
@@ -71,9 +71,12 @@ function Install-GitHubComponent {
         [string]$Id,
         [string]$DisplayName,
         [string]$Repo,
+        [string]$PageUrl,
         [string]$FallbackUrl,
         [string]$CompRoot
     )
+    # Components hosted on foobar2000.org (no GitHub repo) are resolved from their component page.
+    $sourceUrl = if ($Repo) { "https://github.com/$Repo/releases/latest" } else { $PageUrl }
     $destDir = Join-Path $CompRoot $Id
     $destDll = Join-Path $destDir "$Id.dll"
     if (Test-Path $destDll) {
@@ -85,17 +88,24 @@ function Install-GitHubComponent {
     }
 
     if ($SkipDownloads) {
-        Write-Host "[MISSING] $DisplayName ($Id) -> https://github.com/$Repo/releases" -ForegroundColor Yellow
+        Write-Host "[MISSING] $DisplayName ($Id) -> $sourceUrl" -ForegroundColor Yellow
         return $false
     }
 
-    Write-Host "[..] Downloading $DisplayName from github.com/$Repo..." -ForegroundColor Cyan
+    Write-Host "[..] Downloading $DisplayName from $sourceUrl..." -ForegroundColor Cyan
     $downloadUrl = $FallbackUrl
     try {
-        $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ 'User-Agent' = 'FooTunerPro-Installer' } -TimeoutSec 15
-        $asset = $rel.assets | Where-Object { $_.name -match '\.fb2k-component$' -and $_.name -notmatch '_RU\.fb2k-component$' } | Select-Object -First 1
-        if ($asset -and $asset.browser_download_url) {
-            $downloadUrl = $asset.browser_download_url
+        if ($Repo) {
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ 'User-Agent' = 'FooTunerPro-Installer' } -TimeoutSec 15
+            $asset = $rel.assets | Where-Object { $_.name -match '\.fb2k-component$' -and $_.name -notmatch '_RU\.fb2k-component$' } | Select-Object -First 1
+            if ($asset -and $asset.browser_download_url) {
+                $downloadUrl = $asset.browser_download_url
+            }
+        } elseif ($PageUrl) {
+            $page = Invoke-WebRequest -Uri $PageUrl -UseBasicParsing -TimeoutSec 15
+            if ($page.Content -match 'href="(/getcomponent/[^"]+\.fb2k-component)"') {
+                $downloadUrl = 'https://www.foobar2000.org' + $Matches[1]
+            }
         }
     } catch {
         Write-Host "    (Using pinned fallback release URL)" -ForegroundColor DarkGray
@@ -128,7 +138,7 @@ function Install-GitHubComponent {
         return $true
     } catch {
         Write-Host "[!] Could not auto-install $DisplayName ($($_.Exception.Message))" -ForegroundColor Yellow
-        Write-Host "    Manual download: https://github.com/$Repo/releases/latest" -ForegroundColor DarkYellow
+        Write-Host "    Manual download: $sourceUrl" -ForegroundColor DarkYellow
         return $false
     } finally {
         Remove-Item -Path $tmpZip -Force -ErrorAction SilentlyContinue
@@ -224,11 +234,12 @@ New-Item -ItemType Directory -Path $compRoot -Force | Out-Null
 $components = @(
     @{ Id = 'foo_ui_columns';    Name = 'Columns UI';  Repo = 'reupen/columns_ui';       Fallback = 'https://github.com/reupen/columns_ui/releases/download/v3.7.1/foo_ui_columns-3.7.1.x86-x64.fb2k-component' },
     @{ Id = 'foo_uie_jsplitter'; Name = 'JSplitter';   Repo = 'dima-lur/jsplitter';      Fallback = 'https://github.com/dima-lur/jsplitter/releases/download/v4.4.6/foo_uie_jsplitter_4.4.6.fb2k-component' },
-    @{ Id = 'foo_openlyrics';    Name = 'OpenLyrics';  Repo = 'jacquesh/foo_openlyrics'; Fallback = 'https://github.com/jacquesh/foo_openlyrics/releases/download/v1.14/foo_openlyrics-v1.14.fb2k-component' }
+    @{ Id = 'foo_openlyrics';    Name = 'OpenLyrics';  Repo = 'jacquesh/foo_openlyrics'; Fallback = 'https://github.com/jacquesh/foo_openlyrics/releases/download/v1.14/foo_openlyrics-v1.14.fb2k-component' },
+    @{ Id = 'foo_uie_console';   Name = 'Console panel'; Page = 'https://www.foobar2000.org/components/view/foo_uie_console'; Fallback = 'https://www.foobar2000.org/getcomponent/cb012a1bed244d557245ccf06f1ac401/foo_uie_console-3.1.0.x86-x64.fb2k-component' }
 )
 $allReady = $true
 foreach ($c in $components) {
-    $ok = Install-GitHubComponent -Id $c.Id -DisplayName $c.Name -Repo $c.Repo -FallbackUrl $c.Fallback -CompRoot $compRoot
+    $ok = Install-GitHubComponent -Id $c.Id -DisplayName $c.Name -Repo $c.Repo -PageUrl $c.Page -FallbackUrl $c.Fallback -CompRoot $compRoot
     if (-not $ok) { $allReady = $false }
 }
 
@@ -271,14 +282,23 @@ if ((Test-Path $mtagsDir) -and (Test-Path $syncScript) -and (Get-Command node -E
     node $syncScript $fbDir
 }
 
-# Optional: auto-enable universal Shazam song ID if Python is already installed (zero manual pip commands)
+# Optional (opt-in): universal Shazam song ID needs Python + shazamio. Never installed without asking.
 if (-not $SkipImport -and -not $SkipDownloads) {
     $pyCmd = Get-Command py -ErrorAction SilentlyContinue
     if (-not $pyCmd) { $pyCmd = Get-Command python -ErrorAction SilentlyContinue }
     if ($pyCmd) {
         & $pyCmd.Source -c "import shazamio" 2>$null
-        if ($LASTEXITCODE -eq 0) {
+        $hasShazam = ($LASTEXITCODE -eq 0)
+        $answer = 'n'
+        if (-not $hasShazam -and -not $NonInteractive) {
+            Write-Host "`n[?] Optional: enable Shazam song ID for every station? (installs the Python package 'shazamio')" -ForegroundColor Cyan
+            Write-Host "    FIP & NTS live song ID already work without it." -ForegroundColor DarkGray
+            $answer = Read-Host "    Install shazamio now? [y/N]"
+        }
+        if ($hasShazam) {
             Write-Host "[OK] Universal Shazam song ID (shazamio) already ready." -ForegroundColor Green
+        } elseif ($answer -notmatch '^\s*(y|yes)\s*$') {
+            Write-Host "[i] Skipped optional Shazam ID. Enable it later with: $($pyCmd.Name) -m pip install shazamio" -ForegroundColor DarkGray
         } else {
             Write-Host "[..] Enabling universal Shazam song ID (installing shazamio)..." -ForegroundColor Cyan
             try {
