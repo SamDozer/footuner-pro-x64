@@ -2110,3 +2110,26 @@ test('51. Hero publishes identified tracks + cover art to smtc_now.json for Wind
 
   env.sandbox.on_script_unload();
 });
+
+test('52. Same stream added as http and https stays one station and keeps its name when re-added unnamed', () => {
+  const catalogKey = path.join(ROOT, 'user-data\\stations\\stations_catalog.json');
+  const m3uPath = path.join(ROOT, 'user-data', 'stations', 'dupe_test.m3u8');
+  let env;
+  // Isolate from the developer's real local catalog: start from an empty one, then use what the code writes
+  env = createProSandbox({
+    width: 1480, height: 60,
+    readFileOverride: (p) => (p === catalogKey && !env.writtenFiles.has(p) ? JSON.stringify({ version: 2, stations: [] }) : undefined),
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+
+  vm.runInContext(`FT_PRO.addDirectStation({ name: 'FIP Groove', url: 'http://icecast.radiofrance.fr/fipgroove-hifi.aac' }, false)`, env.ctx);
+  vm.runInContext(`FT_PRO.addDirectStation({ url: 'https://icecast.radiofrance.fr/fipgroove-hifi.aac/' }, false)`, env.ctx);
+  const saved = JSON.parse(env.writtenFiles.get(catalogKey)).stations;
+  const groove = saved.filter((s) => /fipgroove-hifi\.aac/i.test(s.url));
+  assert.equal(groove.length, 1, 'http and https forms of one stream must not create two catalog entries');
+  assert.equal(groove[0].name, 'FIP Groove', 'Re-adding without a name must keep the existing station name');
+
+  env.writtenFiles.set(m3uPath, '#EXTM3U\r\n#EXTINF:-1,Groove Copy\r\nHTTPS://icecast.radiofrance.fr/fipgroove-hifi.aac\r\n');
+  const imp = vm.runInContext(`FT_PRO.importStationsFromFile(${JSON.stringify(m3uPath)})`, env.ctx);
+  assert.equal(imp.added, 0, 'Importing a scheme/case variant of an existing stream must be skipped');
+});

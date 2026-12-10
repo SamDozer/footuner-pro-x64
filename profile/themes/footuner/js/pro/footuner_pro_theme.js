@@ -222,6 +222,11 @@ const FT_PRO = (function () {
         return String(u || '').trim().toLowerCase().replace(/\/+$/, '');
     }
 
+    // Same stream regardless of http/https or trailing slash (prevents duplicate catalog entries)
+    function stationKey(u) {
+        return normUrl(u).replace(/^https?:\/\//, '');
+    }
+
     function urlsMatch(a, b) {
         const na = normUrl(a);
         const nb = normUrl(b);
@@ -704,8 +709,14 @@ const FT_PRO = (function () {
 
         const list = loadCatalog(true).slice();
         // Deduplicate strictly by normalized URL so two stations on the same host never overwrite each other
-        const idx = list.findIndex((s) => s && normUrl(s.url) === nu);
-        if (idx >= 0) list[idx] = { ...list[idx], ...station, logo: station.logo || list[idx].logo || '' };
+        const key = stationKey(url);
+        const idx = list.findIndex((s) => s && stationKey(s.url) === key);
+        if (idx >= 0) {
+            // Keep the existing station name when re-added without an explicit name
+            const keepName = !String(info.name || '').trim() && list[idx].name;
+            list[idx] = { ...list[idx], ...station, logo: station.logo || list[idx].logo || '' };
+            if (keepName) list[idx].name = keepName;
+        }
         else list.unshift(station);
         saveCatalog(list);
         try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
@@ -842,7 +853,7 @@ const FT_PRO = (function () {
         if (!parsed.length) return { ok: false, added: 0 };
 
         const list = loadCatalog(true).slice();
-        const seenUrls = new Set(list.map((s) => normUrl(s && s.url)));
+        const seenUrls = new Set(list.map((s) => stationKey(s && s.url)));
         const directDir = STATIONS_DIR + 'direct\\';
         ensureDir(directDir);
         let added = 0;
@@ -850,8 +861,9 @@ const FT_PRO = (function () {
         for (let i = 0; i < parsed.length; i++) {
             const item = parsed[i];
             const nu = normUrl(item.url);
-            if (!nu || seenUrls.has(nu)) continue;
-            seenUrls.add(nu);
+            const key = stationKey(item.url);
+            if (!nu || seenUrls.has(key)) continue;
+            seenUrls.add(key);
             const hash = shortUrlHash(nu);
             const fallbackName = deriveStationNameFromUrl(item.url);
             const name = String(item.name || fallbackName).trim() || fallbackName;
