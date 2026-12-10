@@ -33,6 +33,18 @@ function Read-SharedText([string]$Path) {
     try { return (New-Object IO.StreamReader($fs, $oem)).ReadToEnd() } finally { $fs.Dispose() }
 }
 
+# Folder text is user input: a missing drive or odd characters just mean "not there"
+function Test-FoobarFolder([string]$Folder) {
+    try { return [IO.File]::Exists([IO.Path]::Combine($Folder.Trim().Trim('"'), 'foobar2000.exe')) } catch { return $false }
+}
+
+# Where install.ps1 would put FooTuner, or '' when it finds no foobar2000
+function Find-Foobar {
+    $found = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -DetectOnly -NonInteractive
+    if ($LASTEXITCODE -eq 0 -and $found) { return [string]@($found)[-1] }
+    return ''
+}
+
 $back = [Drawing.Color]::FromArgb(19, 23, 34)
 $field = [Drawing.Color]::FromArgb(30, 36, 51)
 $text = [Drawing.Color]::FromArgb(232, 236, 244)
@@ -102,7 +114,7 @@ $logBox.ForeColor = $dim
 $logBox.BorderStyle = 'FixedSingle'
 $logBox.Font = New-Object Drawing.Font('Consolas', 8.5)
 
-$getFoobar = New-Button 22 454 150 'Get foobar2000'
+$getFoobar = New-Button 22 454 150 'Install foobar2000'
 $copyLog = New-Button 288 454 100 'Copy log'
 $install = New-Button 398 454 110 'Install'
 $install.BackColor = $green
@@ -150,9 +162,9 @@ $timer.Add_Tick({
 
 $install.Add_Click({
     $folder = $folderBox.Text.Trim().Trim('"')
-    if (-not $folder -or -not (Test-Path (Join-Path $folder 'foobar2000.exe'))) {
+    if (-not (Test-FoobarFolder $folder)) {
         $status.ForeColor = [Drawing.Color]::Salmon
-        $status.Text = 'foobar2000.exe is not in that folder. Pick the folder with Browse.'
+        $status.Text = 'foobar2000.exe is not in that folder. Use Browse, or Install foobar2000.'
         return
     }
     Remove-Item $logFile, "$logFile.err" -Force -ErrorAction SilentlyContinue
@@ -175,7 +187,39 @@ $browse.Add_Click({
     if ($folderBox.Text -and (Test-Path $folderBox.Text)) { $dlg.SelectedPath = $folderBox.Text }
     if ($dlg.ShowDialog($form) -eq 'OK') { $folderBox.Text = $dlg.SelectedPath }
 })
-$getFoobar.Add_Click({ Start-Process 'https://www.foobar2000.org/download' })
+# winget downloads the official installer from foobar2000.org and checks its hash. --interactive keeps the
+# installer on screen, so the user reads its licence and picks the folder.
+$script:winget = (Get-Command winget.exe -ErrorAction SilentlyContinue).Source
+$wait = New-Object System.Windows.Forms.Timer
+$wait.Interval = 500
+$wait.Add_Tick({
+    if (-not $script:getter.HasExited) { return }
+    $wait.Stop()
+    $install.Enabled = $true
+    $getFoobar.Enabled = $true
+    $found = Find-Foobar
+    if ($found) {
+        $folderBox.Text = $found
+        $status.ForeColor = $green
+        $status.Text = 'foobar2000 is installed. Press Install to add FooTuner.'
+    } else {
+        $script:winget = $null   # next click opens the download page instead
+        $status.ForeColor = [Drawing.Color]::Salmon
+        $status.Text = 'foobar2000 not found. Use Browse, or press Install foobar2000 for the download page.'
+    }
+})
+$getFoobar.Add_Click({
+    if (-not $script:winget) { Start-Process 'https://www.foobar2000.org/download'; return }
+    $install.Enabled = $false
+    $getFoobar.Enabled = $false
+    $status.ForeColor = $text
+    $status.Text = 'Getting foobar2000 from foobar2000.org. Follow its installer window.'
+    $script:getter = Start-Process $script:winget -PassThru -ArgumentList `
+        'install --id PeterPawlowski.foobar2000 --exact --source winget --architecture x64 --interactive'
+    $null = $script:getter.Handle
+    $wait.Start()
+})
+$folderBox.Add_TextChanged({ $getFoobar.Enabled = -not (Test-FoobarFolder $folderBox.Text) })
 $copyLog.Add_Click({ if ($logBox.Text) { [Windows.Forms.Clipboard]::SetText($logBox.Text) } })
 $close.Add_Click({ $form.Close() })
 $form.Add_FormClosing({
@@ -185,12 +229,12 @@ $form.Add_FormClosing({
     }
 })
 
-$found = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -DetectOnly -NonInteractive
-if ($LASTEXITCODE -eq 0 -and $found) {
-    $folderBox.Text = [string]@($found)[-1]
+$found = Find-Foobar
+if ($found) {
+    $folderBox.Text = $found
     $status.Text = 'Ready.'
 } else {
-    $status.Text = 'foobar2000 (64-bit) was not found. Browse to it, or install it first.'
+    $status.Text = 'foobar2000 (64-bit) was not found. Press Install foobar2000, or Browse to it.'
 }
 
 if (-not $NoShow) {

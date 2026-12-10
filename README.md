@@ -78,7 +78,7 @@
 
 You do **not** need PowerShell commands, Portable mode, or manual plugin hunting:
 
-1. Make sure you have **64-bit foobar2000 v2.26+** installed (Standard `C:\Program Files\foobar2000` or Portable — from [foobar2000.org](https://www.foobar2000.org/download)).
+1. You need **64-bit foobar2000 v2.26+** (Standard or Portable). If you don't have it, the setup window's **Install foobar2000** button gets the official installer for you (through `winget`, or from [foobar2000.org](https://www.foobar2000.org/download)).
 2. Download and unzip **[FooTuner-Pro-x64-v2.7.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`** (or `Setup_FooTuner.bat`).
 
 `Setup_FooTuner.exe` (in the release zip) and `Setup_FooTuner.bat` open the same setup window. The exe is not code-signed, so Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or use the `.bat`. Check the foobar2000 folder, tick the optional extras and press **Install**. If something fails, **Copy log** gives you the text to paste into an issue. Setup then:
@@ -177,7 +177,7 @@ node .\tools\build_footuner_pro_layout.mjs
 # 2. Re-sync station catalog from user-data/mtags (pass --check to verify live streams)
 node .\tools\sync_station_catalog.mjs
 
-# 3. Run all 63 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, HiDPI, GDI+, lyrics, CSV/M3U)
+# 3. Run all 64 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, HiDPI, GDI+, lyrics, CSV/M3U)
 node --test .\tests\footuner_pro_test_suite.mjs
 ```
 

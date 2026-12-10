@@ -2,6 +2,14 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [Unreleased]
+
+### Added
+- **Install foobar2000 from the setup window.** If you don't have it, the button runs the official 64-bit installer through `winget` (or opens the download page when `winget` is missing). You see foobar2000's own installer and licence.
+
+### Fixed
+- Typing a drive that doesn't exist in the folder box showed a script error instead of a message.
+
 ## [v2.7.0] - 2026-12-10
 
 ### Added

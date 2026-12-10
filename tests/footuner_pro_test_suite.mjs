@@ -2504,3 +2504,35 @@ test('63. Setup_FooTuner.exe builds with the Windows compiler, runs the setup sc
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   }
 });
+
+test('64. Setup window offers to install foobar2000 only when the folder has none, using the official winget package', { skip: process.platform !== 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft get '));
+  try {
+    fs.writeFileSync(path.join(dir, 'foobar2000.exe'), 'x');
+    // Stand-in for winget: records the arguments instead of installing anything
+    fs.writeFileSync(path.join(dir, 'winget.cmd'), '@echo off\r\necho %*> "%~dp0winget_args.txt"\r\n');
+    const script = path.join(dir, 'run.ps1');
+    fs.writeFileSync(script, '\uFEFF' + [
+      ". '" + path.join(ROOT, 'Setup_FooTuner.ps1') + "' -NoShow",
+      "$form.Show()",
+      "$folderBox.Text = '" + dir + "'; 'with foobar: ' + $getFoobar.Enabled",
+      "$folderBox.Text = 'Q:\\no such drive'; 'bad drive: ' + $getFoobar.Enabled",
+      "$install.PerformClick(); 'install click: ' + $status.Text",
+      "$script:winget = '" + path.join(dir, 'winget.cmd') + "'",
+      "$getFoobar.PerformClick()",
+      "$sw = [Diagnostics.Stopwatch]::StartNew(); while ($wait.Enabled -and $sw.Elapsed.TotalSeconds -lt 60) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }",
+      "'waiting: ' + $wait.Enabled + ' install button: ' + $install.Enabled",
+      "$form.Close()",
+    ].join('\r\n'));
+    const out = execFileSync('powershell', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script], { encoding: 'utf8', timeout: 120000 });
+    assert.match(out, /with foobar: False/);
+    assert.match(out, /bad drive: True/);
+    assert.match(out, /install click: .*Install foobar2000/, 'A missing foobar2000 points to the button');
+    assert.match(out, /waiting: False install button: True/);
+    const args = fs.readFileSync(path.join(dir, 'winget_args.txt'), 'utf8');
+    assert.match(args, /^install --id PeterPawlowski\.foobar2000 --exact --source winget --architecture x64 --interactive/);
+    assert.doesNotMatch(args, /--silent|--accept-package-agreements/, 'The user must see and accept the installer');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  }
+});
