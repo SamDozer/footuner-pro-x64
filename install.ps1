@@ -284,12 +284,23 @@ if ((Test-Path $mtagsDir) -and (Test-Path $syncScript) -and (Get-Command node -E
 }
 
 # Optional (opt-in): universal Shazam song ID needs Python + shazamio. Never installed without asking.
+# Runs Python without letting its stderr stop setup: under ErrorActionPreference=Stop, Windows PowerShell 5.1
+# turns redirected stderr from a program into a terminating error.
+function Test-PyExit {
+    param([string]$Python, [string[]]$PyArgs)
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $Python @PyArgs 2>&1 | Out-Null
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    }
+}
 if (-not $SkipImport -and -not $SkipDownloads) {
     $pyCmd = Get-Command py -ErrorAction SilentlyContinue
     if (-not $pyCmd) { $pyCmd = Get-Command python -ErrorAction SilentlyContinue }
     if ($pyCmd) {
-        & $pyCmd.Source -c "import shazamio" 2>$null
-        $hasShazam = ($LASTEXITCODE -eq 0)
+        $hasShazam = Test-PyExit $pyCmd.Source @('-c', 'import shazamio')
         $answer = 'n'
         if (-not $hasShazam -and -not $NonInteractive) {
             Write-Host "`n[?] Optional: enable Shazam song ID for every station? (installs the Python package 'shazamio')" -ForegroundColor Cyan
@@ -302,14 +313,9 @@ if (-not $SkipImport -and -not $SkipDownloads) {
             Write-Host "[i] Skipped optional Shazam ID. Enable it later with: $($pyCmd.Name) -m pip install shazamio" -ForegroundColor DarkGray
         } else {
             Write-Host "[..] Enabling universal Shazam song ID (installing shazamio)..." -ForegroundColor Cyan
-            try {
-                & $pyCmd.Source -m pip install --quiet shazamio 2>$null
-                if ($LASTEXITCODE -eq 0) {
-                    Write-Host "[OK] Universal Shazam song ID enabled!" -ForegroundColor Green
-                } else {
-                    Write-Host "[i] Skipped optional Shazam install (FIP & NTS live song ID still work out of the box)." -ForegroundColor DarkYellow
-                }
-            } catch {
+            if (Test-PyExit $pyCmd.Source @('-m', 'pip', 'install', '--quiet', 'shazamio')) {
+                Write-Host "[OK] Universal Shazam song ID enabled!" -ForegroundColor Green
+            } else {
                 Write-Host "[i] Skipped optional Shazam install (FIP & NTS live song ID still work out of the box)." -ForegroundColor DarkYellow
             }
         }

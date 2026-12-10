@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
@@ -2417,4 +2419,35 @@ test('60. Clicking "Lyrics saved" (or the menu item) opens the saved lyrics file
   assert.equal(vm.runInContext('openSavedLyrics()', env.ctx), false);
   assert.equal(run.length, 2);
   env.sandbox.on_script_unload();
+});
+
+test('61. Setup survives a Python without shazamio: the optional Shazam step never stops the layout import', { skip: process.platform !== 'win32' }, () => {
+  const ps1 = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+  const block = ps1.slice(ps1.indexOf('# Optional (opt-in): universal Shazam'), ps1.indexOf('if (-not $allReady)'));
+  assert.ok(block.includes('shazamio'), 'Shazam block found');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft_py_'));
+  try {
+    // A "py" that behaves like a real Python without the module: writes a traceback to stderr and exits 1
+    fs.writeFileSync(path.join(dir, 'py.cmd'), '@echo off\r\necho Traceback (most recent call last): 1>&2\r\nexit /b 1\r\n');
+    const run = (nonInteractive, answer) => {
+      const script = path.join(dir, 'run.ps1');
+      fs.writeFileSync(script, '﻿' + [
+        "$ErrorActionPreference = 'Stop'",
+        '$SkipImport = $false; $SkipDownloads = $false',
+        '$NonInteractive = $' + nonInteractive,
+        "function Read-Host { '" + answer + "' }",
+        // Point the script at the stand-in Python instead of whatever is installed on this machine
+        "function Get-Command { [pscustomobject]@{ Name = 'py'; Source = '" + path.join(dir, 'py.cmd') + "' } }",
+        block,
+        "Write-Host 'REACHED-IMPORT'",
+      ].join('\r\n'));
+      return execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    };
+    assert.match(run('true', ''), /Skipped optional Shazam ID[\s\S]*REACHED-IMPORT/);
+    assert.match(run('false', 'y'), /Skipped optional Shazam install[\s\S]*REACHED-IMPORT/, 'A failing pip must not stop setup either');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
