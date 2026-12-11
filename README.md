@@ -39,7 +39,7 @@
   - Export your station catalog to **`.m3u8`** or **`.csv`** with one click.
 - **Built-In Sleep Timer (Inspired by Tunexori):** Set `15 / 30 / 45 / 60 / 90 min` from the header menu (`☰`) with a live `SLEEP Xm` countdown on the VFD display that cleanly stops playback on expiry.
 - **100-Slot QuickPresets Hardware Dock & 4 Radio Directories:** Instant access to **RadioBrowser (CRB)**, **TuneIn**, **Live365**, and **Icecast**, plus 100 persistent preset buttons with large crisp station logos.
-- **Docked Clean-Text Live Radio Lyrics:** Uses native x64 **OpenLyrics v1.14+** (zero floating desktop popups) paired with an automatic **`.txt` lyrics bridge** that strips `[mm:ss.xx]` karaoke timestamps so live radio lyrics never scroll out of sync.
+- **Lyrics for Every Known Song:** The LYRICS tab is FooTuner's own panel. It shows lyrics from [LRCLIB](https://lrclib.net) for songs the stream names and for songs FooTuner identifies through the live song APIs or Shazam, as plain text that starts at the top.
 
 ---
 
@@ -57,7 +57,7 @@
 | **CSV / M3U Import & Export** | **Yes** (`.m3u8` + PyRadio `.csv`) | JSON | M3U export | Direct URL | **Yes** (`.csv` & `.m3u`) | — |
 | **Sleep Timer** | **Yes** (`15–90m` VFD countdown) | No | No | **Yes** | No | No |
 | **Free Shazam / Live Song ID** | **Yes** (FIP/NTS APIs + `shazamio`) | No | No | No | No | No |
-| **Live Radio Lyrics & 100 Presets** | **Yes** (Docked OpenLyrics + 100 slots) | No | No | No | No | No |
+| **Live Radio Lyrics & 100 Presets** | **Yes** (lyrics panel + 100 slots) | No | No | No | No | No |
 
 ---
 
@@ -68,7 +68,7 @@
 | **Runtime** | foobar2000 32-bit x86 (`foo_spider_monkey_panel`, `foo_ui_hacks`) | **Native foobar2000 v2.26+ x64** (`PE 0x8664`) with **JSplitter v4.4.4** (`mozjs-lur-153`) |
 | **Visual Design** | Legacy Win32 light-gray toolbars & WinXP panels | **High-Visibility Dark FM Receiver UI** (`#0d1017` / `#131722` / `#22c55e` / `#f59e0b`) via Columns UI v3.7+ Dark Mode + 5 custom responsive Pro panels |
 | **Clean-Install Resilience** | Required bundled `samples/helpers.js`, `ffprobe.exe`, and `foo_runcmd` | **Self-contained JS fallbacks** (zero TDZ/missing-helper crashes on fresh clones, zero-binary direct URL + all 4 directories + pure-JS Icecast XML parser, native `fb.AddLocationsAsync` & `utils.Run`) |
-| **Lyrics** | Legacy `foo_uie_eslyric` v0.3.6 (stuck floating Desktop Lyric, out-of-sync `.lrc` timers) | **Docked OpenLyrics v1.14+ (x64 C++)** + automatic timestamp-stripped `.txt` radio lyrics bridge |
+| **Lyrics** | Legacy `foo_uie_eslyric` v0.3.6 (stuck floating Desktop Lyric, out-of-sync `.lrc` timers) | **FooTuner lyrics panel**, including songs identified by the live APIs or Shazam |
 | **Station Playback** | Dependent on 32-bit `foo_tags` wrappers | Native x64 **`.m3u8` & PyRadio `.csv`** catalog (`tools/sync_station_catalog.mjs` + in-app Import/Export) |
 | **Theme Portability** | Fragile binary `.dll.cfg` edits | Official Columns UI **`.fcl` theme generator** (`tools/build_footuner_pro_layout.mjs`) imported cleanly via `/columnsui:import-quiet` |
 
@@ -115,11 +115,9 @@ You can populate your Station Directory in **four ways**:
   node .\tools\sync_station_catalog.mjs --check
   ```
 
-### Recommended OpenLyrics Setting for Live Radio
+### Lyrics
 
-To keep plain-text radio lyrics readable from Line 1 without scrolling from the bottom:
-- Open `File -> Preferences -> Tools -> OpenLyrics -> Display` and set **Unsynced lyrics scrolling** to **Manual / Static**.
-- Keep **Local file** (`$profile_path()\lyrics\%artist% - %title%`) at the top of OpenLyrics's search sources so it immediately picks up the timestamp-stripped `.txt` files cached by `footuner_pro_hero.js`.
+The LYRICS tab shows the lyrics FooTuner saves to `profile\lyrics\` for the current song. Scroll with the mouse wheel; right-click to copy them or open the file. Setup still installs OpenLyrics, so you can add its panel back through Columns UI if you prefer it for your local music.
 
 ### Optional Components
 
@@ -154,7 +152,8 @@ Importing `FooTuner_Pro_x64.fcl` also sets the Columns UI playlist columns to **
 │           ├── footuner_pro_hero.js       # Vintage FM dial faceplate, telemetry, YT/Copy buttons & lyrics bridge
 │           ├── footuner_pro_stations.js   # Left searchable station sidebar with collapsible genre groups
 │           ├── footuner_pro_presets.js    # Bottom responsive 100-slot QuickPresets Pro hardware dock
-│           └── footuner_pro_history.js    # Right Broadcast Log with 1-click YT lookup & .txt/.csv export
+│           ├── footuner_pro_history.js    # Right Broadcast Log with 1-click YT lookup & .txt/.csv export
+│           └── footuner_pro_lyrics.js     # Right LYRICS tab: lyrics for known and identified songs
 ├── tools/
 │   ├── build_footuner_pro_layout.mjs      # Generates portable FooTuner_Pro_x64.fcl
 │   └── sync_station_catalog.mjs           # Migrates/deduplicates user-data/mtags -> .m3u8 & stations_catalog.json
@@ -177,7 +176,7 @@ node .\tools\build_footuner_pro_layout.mjs
 # 2. Re-sync station catalog from user-data/mtags (pass --check to verify live streams)
 node .\tools\sync_station_catalog.mjs
 
-# 3. Run all 64 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, HiDPI, GDI+, lyrics, CSV/M3U)
+# 3. Run all 68 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, HiDPI, GDI+, lyrics, CSV/M3U)
 node --test .\tests\footuner_pro_test_suite.mjs
 ```
 

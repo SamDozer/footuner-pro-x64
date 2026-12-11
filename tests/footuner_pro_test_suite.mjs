@@ -2582,3 +2582,109 @@ test('65. Stream links: playlist URLs are resolved when added, Radio Browser kee
   assert.equal(vm.runInContext('FT_PRO.findStation(fb.GetNowPlaying()).name', hi.ctx), 'Radio Paradise', 'Test setup: the stream matches the station');
   assert.equal(vm.runInContext('entries.length', hi.ctx), 0);
 });
+
+test('66. Lyrics panel shows lyrics for identified songs: Hero publishes searching/found/missing, the panel draws them, and the layout uses it', () => {
+  // Hero: an LRCLIB hit publishes searching then found; a miss publishes missing
+  let lrclib = [{ plainLyrics: 'Baby, I am amazed at the way you love me all the time' }];
+  const hero = createProSandbox({
+    width: 900, height: 204,
+    tfMap: { '[%path%]': 'https://radio.example.org/live', '[%artist%]': 'Wings', '[%title%]': 'Maybe Im Amazed' },
+    httpHandler: (url) => (url.includes('lrclib.net') ? { status: 200, responseText: JSON.stringify(lrclib) } : { status: 200, responseText: '{}' }),
+    fileTestOverride: (p) => (/[\\/]lyrics[\\/]/i.test(String(p)) ? false : undefined),
+  });
+  hero.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  const lyr = () => hero.metrics.notifyCalls.filter((c) => c.name === 'footuner_lyrics').map((c) => JSON.parse(c.info));
+  const states = lyr().map((x) => x.state);
+  assert.ok(states.includes('searching') && states[states.length - 1] === 'found', `got ${states}`);
+  const found = lyr().pop();
+  assert.equal(found.artist, 'Wings');
+  assert.match(found.path, /Wings - Maybe Im Amazed\.txt$/);
+
+  // Asking again (as the panel does when it loads) repeats the current state
+  hero.metrics.notifyCalls.length = 0;
+  hero.sandbox.on_notify_data('footuner_lyrics_request', '1');
+  assert.equal(lyr()[0].state, 'found');
+
+  lrclib = [];
+  hero.metrics.notifyCalls.length = 0;
+  vm.runInContext("cacheCleanRadioLyrics('Nobody', 'Unknown Instrumental', reqToken)", hero.ctx);
+  assert.equal(lyr().pop().state, 'missing');
+  hero.sandbox.on_script_unload();
+
+  // Panel: draws the song and its lyrics, and a message when there are none
+  const lyricsFile = 'C:\\fake\\lyrics\\Wings - Maybe Im Amazed.txt';
+  const panel = createProSandbox({
+    width: 340, height: 420,
+    readFileOverride: (p) => (p === lyricsFile ? '\uFEFFBaby, I am amazed at the way you love me all the time\n\nMaybe I am afraid' : undefined),
+  });
+  panel.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_lyrics.js'));
+  assert.ok(panel.metrics.notifyCalls.some((c) => c.name === 'footuner_lyrics_request'), 'Panel asks Hero for the current state');
+  panel.sandbox.on_size(340, 420);
+  panel.sandbox.on_notify_data('footuner_lyrics', JSON.stringify({ state: 'found', artist: 'Wings', title: 'Maybe Im Amazed', path: lyricsFile }));
+  panel.drawnTexts.length = 0;
+  panel.runPaint();
+  const text = panel.drawnTexts.join('\n');
+  assert.match(text, /Maybe Im Amazed/);
+  assert.match(text, /Maybe I am afraid/);
+  assert.doesNotMatch(text, /\uFEFF/);
+
+  panel.sandbox.on_notify_data('footuner_lyrics', JSON.stringify({ state: 'missing', artist: 'Nobody', title: 'Unknown', path: '' }));
+  panel.drawnTexts.length = 0;
+  panel.runPaint();
+  assert.match(panel.drawnTexts.join('\n'), /No lyrics found/);
+
+  // Layout: the LYRICS tab is the FooTuner panel, and OpenLyrics is no longer required
+  const fcl = fs.readFileSync(path.join(ROOT, 'profile/layouts/FooTuner_Pro_x64.fcl'));
+  assert.ok(fcl.toString('utf8').includes('footuner_pro_lyrics.js'));
+  assert.equal(fcl.indexOf(Buffer.from('OpenLyrics Panel')), -1);
+});
+
+test('67. A station that sends its own name as the artist starts auto-ID instead of a lyrics lookup', () => {
+  const env = createProSandbox({
+    width: 900, height: 204,
+    tfMap: { '[%path%]': 'https://kexp.streamguys1.example/kexp160.aac', '[%artist%]': 'KEXP', '[%title%]': 'Where the Music Matters' },
+    readFileOverride: (p) => (/stations_catalog\.json$/i.test(String(p))
+      ? JSON.stringify({ stations: [{ id: 'k', name: 'KEXP 90.3 FM', url: 'https://kexp.streamguys1.example/kexp160.aac', genre: 'Eclectic' }] })
+      : undefined),
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  vm.runInContext('autoIdEnabled = true; refreshNowPlaying(true)', env.ctx);
+  assert.ok([...env.metrics.activeTimeouts.values()].some((t) => t.ms === 2500), 'Auto-ID is scheduled');
+  assert.ok(!env.metrics.httpAsyncCalls.some((c) => /lrclib\.net/.test(c.url)), 'No lyrics lookup for the slogan');
+  const last = env.metrics.notifyCalls.filter((c) => c.name === 'footuner_lyrics').pop();
+  assert.equal(JSON.parse(last.info).state, 'idle');
+  env.sandbox.on_script_unload();
+});
+
+test('68. Lyrics lookup retries without "(Version ...)" extras and with only the first artist before giving up', () => {
+  const asked = [];
+  const env = createProSandbox({
+    width: 900, height: 204,
+    tfMap: { '[%path%]': 'https://radio.example.org/live', '[%artist%]': '', '[%title%]': '' },
+    httpHandler: (url) => {
+      if (!url.includes('lrclib.net')) return { status: 200, responseText: '{}' };
+      const q = new URL(url).searchParams;
+      asked.push(q.get('artist_name') + ' | ' + q.get('track_name'));
+      const hit = q.get('artist_name') === 'Choklate' && q.get('track_name') === 'Love Yourself';
+      return { status: 200, responseText: JSON.stringify(hit ? [{ plainLyrics: 'Love yourself, love yourself, before you love somebody else' }] : []) };
+    },
+    fileTestOverride: (p) => (/[\\/]lyrics[\\/]/i.test(String(p)) ? false : undefined),
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  env.metrics.notifyCalls.length = 0;
+  vm.runInContext("cacheCleanRadioLyrics('Choklate, Katalyst', 'Love Yourself (Version francaise)', reqToken)", env.ctx);
+  assert.deepEqual(asked, [
+    'Choklate, Katalyst | Love Yourself (Version francaise)',
+    'Choklate, Katalyst | Love Yourself',
+    'Choklate | Love Yourself',
+  ]);
+  const last = JSON.parse(env.metrics.notifyCalls.filter((c) => c.name === 'footuner_lyrics').pop().info);
+  assert.equal(last.state, 'found');
+  assert.equal(last.title, 'Love Yourself (Version francaise)', 'The panel keeps the song name as broadcast');
+
+  // A plain miss asks only once
+  asked.length = 0;
+  vm.runInContext("cacheCleanRadioLyrics('Nobody', 'Unknown', reqToken)", env.ctx);
+  assert.equal(asked.length, 1);
+  env.sandbox.on_script_unload();
+});

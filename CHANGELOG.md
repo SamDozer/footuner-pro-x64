@@ -2,6 +2,17 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [Unreleased]
+
+### Added
+- **FooTuner lyrics panel.** The LYRICS tab now shows lyrics for songs identified by the live song APIs or Shazam, which OpenLyrics could not see. It says when it is looking, when no lyrics exist, and when the lyrics site is unreachable. Suggested by smoralis.
+- **Lyrics lookup retries** without extras like "(Version francaise)" and with only the first artist, so more songs find their lyrics.
+
+### Fixed
+- **Playlist links.** Adding a `.pls`, `.m3u`, `.asx` or `.xspf` link now saves the stream inside it instead of the playlist file.
+- **Radio Browser** stations without a resolved link were left out of search results. They now use the station's own link.
+- **Station name shown as a song.** Streams that send "Station - slogan" (for example "KEXP - Where the Music Matters") are no longer treated as a song: auto-ID runs, and history, YT SEARCH and COPY skip it. A band named like the station still counts.
+
 ## [v2.8.0] - 2026-12-10
 
 ### Added

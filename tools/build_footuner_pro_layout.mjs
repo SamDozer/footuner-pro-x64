@@ -230,6 +230,11 @@ function buildLayoutDatasetPayload() {
         'FooTuner Pro History',
         'themes\\footuner\\js\\pro\\footuner_pro_history.js'
     );
+    const lyricsData = buildJSplitterPanelData(
+        'A1000006-4F54-4750-9A06-000000000006',
+        'FooTuner Pro Lyrics',
+        'themes\\footuner\\js\\pro\\footuner_pro_lyrics.js'
+    );
     const presetsData = buildJSplitterPanelData(
         'A1000005-4F54-4750-9A05-000000000005',
         'FooTuner Pro Presets',
@@ -242,7 +247,7 @@ function buildLayoutDatasetPayload() {
     ]);
 
     const rightInspector = buildTabStack([
-        { guid: GUIDS.OPENLYRICS, data: Buffer.alloc(0), title: 'LYRICS' },
+        { guid: GUIDS.JSPLITTER, data: lyricsData, title: 'LYRICS' },
         { guid: GUIDS.JSPLITTER, data: historyData, title: 'HISTORY' },
         { guid: GUIDS.CONSOLE, data: Buffer.alloc(0), title: 'CONSOLE' },
     ], 0);
@@ -293,7 +298,6 @@ function buildFclFile() {
         [GUIDS.TAB_STACK, 'Tab stack'],
         [GUIDS.NG_PLAYLIST, 'Playlist view'],
         [GUIDS.JSPLITTER, 'JSplitter'],
-        [GUIDS.OPENLYRICS, 'OpenLyrics Panel'],
         [GUIDS.CONSOLE, 'Console'],
         [GUIDS.MENU_TOOLBAR, 'Menu'],
     ];
@@ -309,8 +313,8 @@ function buildFclFile() {
 
     const datasets = [
         { guid: GUIDS.DATASET_COLOURS, name: 'Colours (unified)', panelIndices: [], data: coloursData },
-        { guid: GUIDS.DATASET_TOOLBARS, name: 'Toolbars', panelIndices: [7], data: toolbarsData },
-        { guid: GUIDS.DATASET_LAYOUT, name: 'Layout', panelIndices: [0, 1, 2, 3, 4, 5, 6], data: layoutData },
+        { guid: GUIDS.DATASET_TOOLBARS, name: 'Toolbars', panelIndices: [6], data: toolbarsData },
+        { guid: GUIDS.DATASET_LAYOUT, name: 'Layout', panelIndices: [0, 1, 2, 3, 4, 5], data: layoutData },
         { guid: GUIDS.DATASET_PV_COLUMNS, name: 'Columns', panelIndices: [], data: buildPlaylistColumnsPayload() },
         { guid: GUIDS.DATASET_PV_GROUPS, name: 'Groups', panelIndices: [], data: buildPlaylistGroupsPayload() },
         { guid: GUIDS.DATASET_MISC_LAYOUT, name: 'Misc layout', panelIndices: [], data: buildMiscLayoutPayload() },

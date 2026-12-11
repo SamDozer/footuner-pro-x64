@@ -696,12 +696,21 @@ function stripLrcTimestamps(text) {
         .trim();
 }
 
+// Tells the FooTuner lyrics panel what to show: idle (no song), searching, found (path) or missing
+let lyricsState = { state: 'idle', artist: '', title: '', path: '' };
+function publishLyrics(state, artist, title, path) {
+    lyricsState = { state: state, artist: artist || '', title: title || '', path: path || '' };
+    try { window.NotifyOthers('footuner_lyrics', JSON.stringify(lyricsState)); } catch (e) {}
+}
+
 function cacheCleanRadioLyrics(artist, title, token) {
     const cleanA = cleanRadioMeta(artist);
     const cleanT = cleanRadioMeta(title);
-    if (!cleanA || !cleanT) return;
     const stem = sanitizeFilename(artist + ' - ' + title);
-    if (!stem) return;
+    if (!cleanA || !cleanT || !stem) {
+        publishLyrics('idle');
+        return;
+    }
     const txtPath = LYRICS_DIR + stem + '.txt';
     const lrcPath = LYRICS_DIR + stem + '.lrc';
 
@@ -713,37 +722,52 @@ function cacheCleanRadioLyrics(artist, title, token) {
     if (utils.FileTest(txtPath, 'e')) {
         lyricsStatus = 'Lyrics saved';
         lyricsPath = txtPath;
+        publishLyrics('found', artist, title, txtPath);
         invalidateStaticCard();
         window.Repaint();
         return;
     }
 
-    const url = 'https://lrclib.net/api/search?artist_name=' + encodeURIComponent(cleanA) + '&track_name=' + encodeURIComponent(cleanT);
-    httpGetAsync(url, { 'User-Agent': 'FooTuner-x64/2.26' }, (st, body) => {
-        if (token !== reqToken || st !== 200 || !body) return;
-        try {
-            const arr = JSON.parse(body);
-            if (!Array.isArray(arr) || !arr.length) return;
+    publishLyrics('searching', artist, title, '');
+    // Radio titles often carry extras LRCLIB does not ("(Version francaise)", "Artist A, Artist B"):
+    // on a miss, retry without anything in brackets, then with the first artist only
+    const plainT = cleanT.replace(/\s*[(\[][^)\]]*[)\]]/g, '').trim() || cleanT;
+    const firstA = cleanA.split(/\s*(?:,|&|\bx\b|\band\b|\bwith\b)\s*/i)[0].trim() || cleanA;
+    const queries = [[cleanA, cleanT]];
+    if (plainT !== cleanT) queries.push([cleanA, plainT]);
+    if (firstA !== cleanA) queries.push([firstA, plainT]);
+    lookupLyrics(0);
+
+    function lookupLyrics(qi) {
+        const url = 'https://lrclib.net/api/search?artist_name=' + encodeURIComponent(queries[qi][0]) + '&track_name=' + encodeURIComponent(queries[qi][1]);
+        httpGetAsync(url, { 'User-Agent': 'FooTuner-x64/2.26' }, (st, body) => {
+            if (token !== reqToken) return;
             let text = '';
-            for (let i = 0; i < arr.length; i++) {
-                if (arr[i] && arr[i].plainLyrics && String(arr[i].plainLyrics).trim().length > 25) {
-                    text = String(arr[i].plainLyrics).trim();
-                    break;
+            try {
+                const arr = (st === 200 && body) ? JSON.parse(body) : [];
+                for (let i = 0; Array.isArray(arr) && i < arr.length; i++) {
+                    if (arr[i] && arr[i].plainLyrics && String(arr[i].plainLyrics).trim().length > 25) {
+                        text = String(arr[i].plainLyrics).trim();
+                        break;
+                    }
+                    if (arr[i] && arr[i].syncedLyrics && String(arr[i].syncedLyrics).trim().length > 25) {
+                        text = stripLrcTimestamps(arr[i].syncedLyrics);
+                        break;
+                    }
                 }
-                if (arr[i] && arr[i].syncedLyrics && String(arr[i].syncedLyrics).trim().length > 25) {
-                    text = stripLrcTimestamps(arr[i].syncedLyrics);
-                    break;
+                if (text) {
+                    utils.WriteTextFile(txtPath, text + '\n', true);
+                    lyricsStatus = 'Lyrics saved';
+                    lyricsPath = txtPath;
+                    invalidateStaticCard();
+                    window.Repaint();
                 }
-            }
-            if (text) {
-                utils.WriteTextFile(txtPath, text + '\n', true);
-                lyricsStatus = 'Lyrics saved';
-                lyricsPath = txtPath;
-                invalidateStaticCard();
-                window.Repaint();
-            }
-        } catch (e) {}
-    });
+            } catch (e) {}
+            if (text) publishLyrics('found', artist, title, txtPath);
+            else if (st === 200 && qi + 1 < queries.length) lookupLyrics(qi + 1);
+            else publishLyrics(st === 200 ? 'missing' : 'error', artist, title, '');
+        });
+    }
 }
 
 function clearIdentifyTimers() {
@@ -858,6 +882,8 @@ function applyIdentifiedTrack(rec, token) {
         }
         if (artist && title && artist.toLowerCase() !== title.toLowerCase()) {
             cacheCleanRadioLyrics(artist, title, token);
+        } else {
+            publishLyrics('idle');
         }
         publishSmtcState(fb.IsPaused ? 'paused' : 'playing');
         try {
@@ -1065,6 +1091,7 @@ function refreshNowPlaying(force) {
         accentCol = THEME.accent;
         const wasIdActive = !!curIdSource;
         lyricsStatus = '';
+        publishLyrics('idle');
         idStatus = '';
         curIdSource = '';
         curAlbum = '';
@@ -1161,10 +1188,14 @@ function refreshNowPlaying(force) {
         downloadImageAsync(coverTag, nextCoverDest('tag'), token);
     }
 
-    if (rawA && rawT && rawA.toLowerCase() !== rawT.toLowerCase()) {
+    const stationName = curStation ? curStation.name : '';
+    if (rawA && rawT && rawA.toLowerCase() !== rawT.toLowerCase() && !isMissingTrackMeta(rawA, rawT, stationName, getActiveStreamUrl())) {
         fetchLastFmMeta(rawA, rawT, token);
         cacheCleanRadioLyrics(rawA, rawT, token);
-    } else if (autoIdEnabled && !fb.IsPaused && isMissingTrackMeta(rawA, rawT, curStation ? curStation.name : '', getActiveStreamUrl())) {
+        return;
+    }
+    publishLyrics('idle');
+    if (autoIdEnabled && !fb.IsPaused && isMissingTrackMeta(rawA, rawT, stationName, getActiveStreamUrl())) {
         // Settle 2.5s before identifying so rapid station zapping never wastes lookups
         idDebounceTimer = setTimeout(() => {
             idDebounceTimer = null;
@@ -1716,6 +1747,11 @@ function on_playback_pause() {
 function on_playback_stop(reason) {
     if (reason === 2) return; // starting another track -> avoid STANDBY flash
     refreshNowPlaying(false);
+}
+
+// The lyrics panel asks for the current state when it loads
+function on_notify_data(name) {
+    if (name === 'footuner_lyrics_request') publishLyrics(lyricsState.state, lyricsState.artist, lyricsState.title, lyricsState.path);
 }
 
 function on_script_unload() {
