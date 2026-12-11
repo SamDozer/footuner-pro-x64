@@ -2,7 +2,7 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
-## [Unreleased]
+## [v2.9.0] - 2026-12-11
 
 ### Added
 - **FooTuner lyrics panel.** The LYRICS tab now shows lyrics for songs identified by the live song APIs or Shazam, which OpenLyrics could not see. It says when it is looking, when no lyrics exist, and when the lyrics site is unreachable. Suggested by smoralis.
