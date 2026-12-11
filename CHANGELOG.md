@@ -2,6 +2,16 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v2.11.0] - 2026-12-11
+
+### Added
+- **Recommended stations.** 470 hand-picked stations from the [recommended-radio-streams](https://github.com/deroverda/recommended-radio-streams) list (CC0), sorted into 16 genres, each with a one-line bio. The setup window's new **Stations** list offers the FooTuner starter stations (the default), the recommended stations, or both. The ☰ menu adds or removes them later; Remove only takes out those stations.
+- **Station bio in the tuner faceplate.** A recommended station shows its bio when the stream sends no artist, or on its own line when there is room.
+
+### Fixed
+- **New copies no longer stop on Columns UI's "Quick setup".** Setup closes it the way Cancel does, because its OK replaced the FooTuner layout with a stock one.
+- **Stations whose link has a default port** (`http://host:80/...`) are now recognised while playing, so the faceplate shows their name, genre and bio.
+
 ## [v2.10.0] - 2026-12-11
 
 ### Changed

@@ -9,7 +9,7 @@
 [![Tests: 51 Passing](https://img.shields.io/badge/Tests-51%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
 
-> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v2.10.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics, Console panel, plus the optional foo_utag), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads 22 ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
+> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v2.11.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics, Console panel, plus the optional foo_utag), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads 22 ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
 
 > **Upstream Attribution:** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** project by **[smoralis / zeremy](https://github.com/smoralis/footuner)**. This repository modernizes FooTuner for **native 64-bit foobar2000 v2.26+**, replaces deprecated 32-bit components (`foo_spider_monkey_panel`, `foo_uie_eslyric`, `foo_uie_panel_splitter`, `foo_ui_hacks`, `foo_tags`), delivers a **high-contrast Vintage Dark FM Receiver UI** (WCAG 2.2 AA+ legibility), and brings the best discovery workflows from modern open-source radio players (**Traydio**, **PCRadio**, **Tunexori**, **PyRadio**, **Shortwave**) straight into foobar2000.
 
@@ -78,7 +78,7 @@
 
 You do **not** need foobar2000 already, PowerShell commands, or manual plugin hunting:
 
-1. Download and unzip **[FooTuner-Pro-x64-v2.10.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere.
+1. Download and unzip **[FooTuner-Pro-x64-v2.11.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere.
 2. **Double-click `Setup_FooTuner.exe`** (or `Setup_FooTuner.bat`) and press **Install**.
 
 The exe is not code-signed, so Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or use the `.bat`. The setup window asks one question:
@@ -88,7 +88,10 @@ The exe is not code-signed, so Windows may show "Windows protected your PC": cli
 
 The window also lists each part it installs and why. If something fails, **Copy log** gives you the text to paste into an issue. Setup then:
 - Downloads and installs **Columns UI**, **JSplitter**, **OpenLyrics**, the **Console panel** and the optional **foo_utag** (x64) from their official GitHub Releases / foobar2000.org pages if missing. If foo_utag fails to download, setup still finishes.
-- Copies the dark FM receiver theme + **22 pre-loaded ad-free starter stations** (FIP and five FIP channels, NTS 1 & 2, two NTS Infinite Mixtapes, SomaFM, Radio Paradise, WFMU, KEXP, Worldwide FM, dublab, KCRW Eclectic 24, BBC Radio 6 Music, Radio alHara, Oroko Radio, Le Grigri).
+- Copies the dark FM receiver theme and the stations you pick in the **Stations** list:
+  - **FooTuner starter stations** (22, the default): FIP and five FIP channels, NTS 1 & 2, two NTS Infinite Mixtapes, SomaFM, Radio Paradise, WFMU, KEXP, Worldwide FM, dublab, KCRW Eclectic 24, BBC Radio 6 Music, Radio alHara, Oroko Radio, Le Grigri.
+  - **Recommended stations** (470): the hand-picked [recommended-radio-streams](https://github.com/deroverda/recommended-radio-streams) list, sorted into 16 genres. Each station shows its one-line bio in the tuner faceplate.
+  - **Both.** The ☰ menu can add or remove the recommended stations at any time. Remove only takes out those stations, never ones you added.
 - Installs optional universal Shazam song ID (`shazamio`, needs Python) only if you tick it. FIP & NTS live song ID work without Python.
 - Imports `FooTuner_Pro_x64.fcl` and launches foobar2000. *(In your own foobar2000, if it asks you to choose a UI module on first boot, pick **Columns UI**.)*
 
@@ -149,6 +152,8 @@ Importing `FooTuner_Pro_x64.fcl` also sets the Columns UI playlist columns to **
 │   │   └── FooTuner_Pro_x64.fcl           # Official Columns UI v3.7+ Dark Mode + Layout theme
 │   └── themes/footuner/
 │       ├── bin/                           # Optional station importer scripts (.bat/.vbs) + he.js
+│       ├── starter_stations.json          # The 22 FooTuner starter stations
+│       ├── recommended_stations.json      # 470 stations from recommended-radio-streams (CC0), with genre and bio
 │       ├── images/                        # Theme icons and stubs
 │       └── js/pro/
 │           ├── footuner_pro_theme.js      # Shared WCAG AA+ dark tokens, catalog/M3U8/CSV I/O, ICY parser
@@ -160,9 +165,11 @@ Importing `FooTuner_Pro_x64.fcl` also sets the Columns UI playlist columns to **
 │           └── footuner_pro_lyrics.js     # Right LYRICS tab: lyrics for known and identified songs
 ├── tools/
 │   ├── build_footuner_pro_layout.mjs      # Generates portable FooTuner_Pro_x64.fcl
+│   ├── build_recommended_pack.mjs         # Rebuilds recommended_stations.json from the recommended-radio-streams README
+│   ├── portable_seed/config.sqlite        # Starter foobar2000 settings for a new copy (Columns UI picked)
 │   └── sync_station_catalog.mjs           # Migrates/deduplicates user-data/mtags -> .m3u8 & stations_catalog.json
 ├── tests/
-│   └── footuner_pro_test_suite.mjs        # 41 automated x64, FCL, TDZ, WCAG contrast, HiDPI, GDI+, and feature tests
+│   └── footuner_pro_test_suite.mjs        # 69 automated x64, FCL, TDZ, WCAG contrast, HiDPI, GDI+, setup and feature tests
 └── user-data/
     └── settings.example.ini               # Optional Last.fm / Genius API config template
 ```
@@ -196,5 +203,6 @@ node --test .\tests\footuner_pro_test_suite.mjs
 - **Original FooTuner Project:** **[smoralis/footuner](https://github.com/smoralis/footuner)** by `zeremy` — thank you for creating the original FooTuner internet radio workflow and directory integrations (RadioBrowser, TuneIn, Live365, Icecast).
 - **Optional components by smoralis / zeremy:** [foo_utag](https://github.com/smoralis/foo_utag) ([MIT](https://github.com/smoralis/foo_utag/blob/main/LICENSE)) for directory search, and [foo_liquidsoap_record](https://github.com/smoralis/foo_liquidsoap_record) ([MIT](https://github.com/smoralis/foo_liquidsoap_record/blob/main/LICENSE)) with [liquidsoap-record](https://github.com/smoralis/liquidsoap-record) ([MIT](https://github.com/smoralis/liquidsoap-record/blob/main/LICENSE)) for recording. Thanks also for the v2.4.0 review that shaped v2.5.0. Setup downloads foo_utag from its official release; FooTuner does not bundle code from any of these components.
 - **Upstream foobar2000 x64 Ecosystem:** [foobar2000](https://www.foobar2000.org/), [Columns UI](https://yuo.be/columns-ui) (`musicmusic`), [JSplitter](https://github.com/dima-lur/jsplitter) (`dima-lur`), [OpenLyrics](https://github.com/jacquesh/foo_openlyrics) (`jacquesh`), and the [Console panel](https://www.foobar2000.org/components/view/foo_uie_console) (`musicmusic`).
+- **Recommended stations:** the station list, genres and bios come from [recommended-radio-streams](https://github.com/deroverda/recommended-radio-streams) by deroverda, released under [CC0 1.0](https://github.com/deroverda/recommended-radio-streams/blob/main/LICENSE). Thank you for curating it.
 - **Inspiration from Open-Source Radio Community:** [Traydio](https://github.com/TheJoeFin/Traydio), [PCRadio](https://github.com/poimenov/PCRadio), [Tunexori](https://github.com/jemontenis/Tunexori), [PyRadio](https://github.com/coderholic/pyradio), and [Shortwave](https://gitlab.gnome.org/World/Shortwave).
 - **License:** MIT (see [LICENSE](LICENSE)). Third-party binaries (`foobar2000.exe`, `.fb2k-component` DLLs, `ffprobe`, `jq`, `streamwriter`) are intentionally excluded from this repository and are never required to boot or play direct radio streams.

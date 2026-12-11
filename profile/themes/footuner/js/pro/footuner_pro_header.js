@@ -285,6 +285,7 @@ var FT_HEADER = (function () {
         THEME, RGBA, blendCol, withAlpha, scalePx, makeFont, makeMonoFont, drawBevelButton,
         evalTF, addPlaylistFileNative, addDirectStation, formatSampleRate,
         exportCatalogToM3u, exportCatalogToCsv, importStationsFromFile,
+        countPackStations, countMissingPackStations, addStationPack, removeStationPack,
         MASTER_M3U_PATH, STATIONS_DIR,
     } = FT_PRO;
 
@@ -729,6 +730,11 @@ var FT_HEADER = (function () {
             m.AppendMenuItem(0, 10, 'Import Stations (.m3u8 / PyRadio .csv)...');
             m.AppendMenuItem(0, 11, 'Export Stations to M3U8');
             m.AppendMenuItem(0, 12, 'Export Stations to CSV (PyRadio format)');
+            const packCount = countPackStations();
+            const packMissing = countMissingPackStations();
+            m.AppendMenuItem(0x800, 0, '');
+            m.AppendMenuItem(packMissing ? 0 : 1, 14, packMissing ? ('Add ' + packMissing + ' Recommended Stations (recommended-radio-streams)') : 'Recommended Stations Added');
+            m.AppendMenuItem(packCount ? 0 : 1, 15, packCount ? ('Remove the ' + packCount + ' Recommended Stations') : 'Remove Recommended Stations');
             m.AppendMenuItem(0x800, 0, '');
             sleepSub.AppendTo(m, 0, rem > 0 ? ('Sleep Timer (' + rem + 'm left)') : 'Sleep Timer');
             m.AppendMenuItem(0x800, 0, '');
@@ -740,6 +746,13 @@ var FT_HEADER = (function () {
             if (idx === 1) loadAllRadioPlaylist();
             else if (idx === 2) addStreamByUrl();
             else if (idx === 13) openUtagSearch();
+            else if (idx === 14) {
+                const r = addStationPack();
+                setTempStatus(r.ok ? ('Added ' + r.added + ' recommended stations') : 'Recommended stations file is missing');
+            } else if (idx === 15) {
+                const r = removeStationPack();
+                setTempStatus('Removed ' + r.removed + ' recommended stations');
+            }
             else if (idx === 10) importStationsDialog();
             else if (idx === 11) {
                 const r = exportCatalogToM3u();

@@ -18,7 +18,9 @@ param(
     [switch]$SkipUtag,    # leave out the optional foo_utag station search
     [switch]$DetectOnly,  # print the foobar2000 folder setup would use, and change nothing
     [string]$NewPortableDir = '',  # install the official foobar2000 here as a portable copy, then FooTuner into it
-    [switch]$Shortcuts    # add FooTuner shortcuts to the desktop and Start menu
+    [switch]$Shortcuts,   # add FooTuner shortcuts to the desktop and Start menu
+    [ValidateSet('', 'add', 'only')]
+    [string]$StationPack = ''  # add the recommended-radio-streams stations ('only': without the FooTuner starter stations)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -127,6 +129,31 @@ function Install-PortableFoobar([string]$Dir) {
     } finally {
         Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
+}
+
+function Close-QuickSetupDialog([int]$ProcessId, [int]$Seconds = 40) {
+    try {
+        Add-Type -Namespace FooTunerSetup -Name Win -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wp, IntPtr lp);
+'@ -ErrorAction SilentlyContinue
+        $title = 'Quick setup ' + [char]0x2013 + ' Columns UI'
+        $until = (Get-Date).AddSeconds($Seconds)
+        while ((Get-Date) -lt $until) {
+            $h = [IntPtr]::Zero
+            while (($h = [FooTunerSetup.Win]::FindWindowEx([IntPtr]::Zero, $h, [NullString]::Value, $title)) -ne [IntPtr]::Zero) {
+                $owner = [uint32]0
+                [void][FooTunerSetup.Win]::GetWindowThreadProcessId($h, [ref]$owner)
+                if ($owner -eq $ProcessId) {
+                    [void][FooTunerSetup.Win]::PostMessage($h, 0x0111, [IntPtr]2, [IntPtr]::Zero)   # WM_COMMAND IDCANCEL
+                    return $true
+                }
+            }
+            Start-Sleep -Milliseconds 300
+        }
+    } catch {}
+    return $false
 }
 
 function New-FooTunerShortcuts([string]$Exe) {
@@ -321,6 +348,13 @@ if (-not (Test-Path $settingsIni) -and (Test-Path $exampleIni)) {
     Write-Host "[OK] Created settings.ini template." -ForegroundColor Green
 }
 
+# FooTuner adds the recommended stations on its next start (stations panel reads and removes this file)
+if ($StationPack) {
+    $packFlag = Join-Path $userDataDir 'stations\add_recommended_stations.flag'
+    Set-Content -Path $packFlag -Value $StationPack -Encoding ASCII
+    Write-Host "[OK] Recommended stations will be added when FooTuner starts." -ForegroundColor Green
+}
+
 # Auto-install missing x64 components from official GitHub Releases
 $compRoot = Join-Path $profileDir 'user-components-x64'
 New-Item -ItemType Directory -Path $compRoot -Force | Out-Null
@@ -433,8 +467,15 @@ if ($Shortcuts) { New-FooTunerShortcuts $fbExe }
 if (-not $SkipImport -and (Test-Path $dstFcl)) {
     Write-Host "`n[..] Importing dark FM receiver layout and launching foobar2000..." -ForegroundColor Cyan
     Write-Host "     Note: this sets Columns UI playlist columns to Stream / Time and hides the status pane (View > Status pane brings it back)." -ForegroundColor DarkGray
-    Start-Process -FilePath $fbExe -ArgumentList "/columnsui:import-quiet `"$dstFcl`"" -WorkingDirectory $fbDir
-    Write-Host "[OK] Done! If foobar2000 asks you to pick a User Interface Module on first start, choose 'Columns UI'." -ForegroundColor Green
+    $fbProc = Start-Process -FilePath $fbExe -ArgumentList "/columnsui:import-quiet `"$dstFcl`"" -WorkingDirectory $fbDir -PassThru
+    if ($NewPortableDir) {
+        # A new copy's first start shows Columns UI's "Quick setup" dialog, whose OK replaces the FooTuner layout
+        # with a stock one. Close it (same as Cancel) in this copy only; if it never appears, nothing happens.
+        Close-QuickSetupDialog $fbProc.Id
+        Write-Host "[OK] Done! FooTuner is open. Next time, start it from the FooTuner shortcut." -ForegroundColor Green
+    } else {
+        Write-Host "[OK] Done! If foobar2000 asks you to pick a User Interface Module on first start, choose 'Columns UI'." -ForegroundColor Green
+    }
     $starterCount = 0
     try { $starterCount = @((Get-Content -Raw -Encoding UTF8 (Join-Path $profileDir 'themes\footuner\starter_stations.json') | ConvertFrom-Json).stations).Count } catch {}
     if ($starterCount -gt 0) {

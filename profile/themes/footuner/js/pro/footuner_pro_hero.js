@@ -1333,8 +1333,10 @@ function drawStaticHero(gr) {
 
     // Artist Subtitle (14.5px crisp #cbd5e1)
     if (cy + scalePx(20) <= rowY - 2) {
-        const artistStr = curArtist || (fb.IsPlaying ? '' : 'Select a station, preset, or RadioBrowser to tune in');
-        gr.GdiDrawText(artistStr, fArtist, THEME.textSecondary, infoX, cy, infoW, scalePx(23), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        // No artist from the stream: a station from the recommended pack shows its one-line bio instead
+        const stationBio = (fb.IsPlaying && !curArtist && curStation && curStation.bio) ? String(curStation.bio) : '';
+        const artistStr = curArtist || stationBio || (fb.IsPlaying ? '' : 'Select a station, preset, or RadioBrowser to tune in');
+        gr.GdiDrawText(artistStr, stationBio ? fMeta : fArtist, stationBio ? THEME.textMuted : THEME.textSecondary, infoX, cy, infoW, scalePx(23), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         cy += (roomy ? scalePx(25) : scalePx(21));
     }
 
@@ -1371,6 +1373,12 @@ function drawStaticHero(gr) {
             gr.GdiDrawText(seg.text, seg.font, seg.col, mx, cy, drawW, scalePx(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             mx += drawW;
         }
+    }
+
+    // Station bio under the telemetry line, when the card has room and the artist line is not already showing it
+    const bioY = cy + scalePx(22);
+    if (curArtist && curStation && curStation.bio && bioY + scalePx(18) <= rowY - 2) {
+        gr.GdiDrawText(String(curStation.bio), fMeta, THEME.textMuted, infoX, bioY, infoW, scalePx(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
 
     // Bottom tactile row: 5-star Rating + SWAP + COPY + YT + ID + AUTO + Last.fm Love (responsive across 100%-150% DPI)

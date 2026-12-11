@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     FooTuner Pro x64 setup window.
 .DESCRIPTION
@@ -21,12 +21,13 @@ Add-Type -Namespace FooTuner -Name Native -MemberDefinition @'
 [Windows.Forms.Application]::EnableVisualStyles()
 
 # $NewCopy: install the official foobar2000 into $Folder first, as a portable copy with its own shortcuts
-function Get-SetupArgs([string]$Folder, [bool]$Utag, [bool]$Shazam, [bool]$NewCopy = $false) {
+function Get-SetupArgs([string]$Folder, [bool]$Utag, [bool]$Shazam, [bool]$NewCopy = $false, [string]$Pack = '') {
     $a = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -NonInteractive' -f $installer
     if ($NewCopy) { $a += ' -NewPortableDir "{0}" -Shortcuts' -f $Folder.TrimEnd('\') }
     else { $a += ' -TargetDir "{0}"' -f $Folder.TrimEnd('\') }
     if (-not $Utag) { $a += ' -SkipUtag' }
     if ($Shazam) { $a += ' -Shazam' }
+    if ($Pack) { $a += ' -StationPack ' + $Pack }
     return $a
 }
 
@@ -108,7 +109,7 @@ $form.SuspendLayout()
 $form.Text = 'FooTuner Pro x64 Setup'
 $form.AutoScaleDimensions = New-Object Drawing.SizeF(96, 96)
 $form.AutoScaleMode = 'Dpi'
-$form.ClientSize = New-Object Drawing.Size(640, 676)
+$form.ClientSize = New-Object Drawing.Size(640, 706)
 $form.FormBorderStyle = 'FixedSingle'
 $form.MaximizeBox = $false
 $form.StartPosition = 'CenterScreen'
@@ -161,17 +162,47 @@ if (-not ((Get-Command py -ErrorAction SilentlyContinue) -or (Get-Command python
     $shazamBox.Enabled = $false
     $shazamBox.Text = 'Shazam song ID: install Python 3 first, then run setup again'
 }
-$licence = New-Control LinkLabel 42 456 576 20 "All parts come from their official pages. Ready to go means you accept foobar2000's licence."
+# Which station list to start with (both lists ship in the zip)
+$packCount = 0
+$starterCount = 0
+try { $packCount = @((Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot 'profile\themes\footuner\recommended_stations.json') | ConvertFrom-Json).stations).Count } catch {}
+try { $starterCount = @((Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot 'profile\themes\footuner\starter_stations.json') | ConvertFrom-Json).stations).Count } catch {}
+[void](New-Control Label 42 459 70 22 'Stations:')
+$packBox = New-Control ComboBox 112 456 506 26
+$packBox.DropDownStyle = 'DropDownList'
+$packBox.FlatStyle = 'Flat'
+$packBox.BackColor = $field
+$packBox.ForeColor = $text
+# Drawn by hand so the list matches the dark window (a plain drop-down list stays white)
+$packBox.DrawMode = 'OwnerDrawFixed'
+$packBox.Add_DrawItem({
+    param($s, $e)
+    if ($e.Index -lt 0) { return }
+    $sel = ($e.State -band [Windows.Forms.DrawItemState]::Selected) -ne 0
+    $bg = New-Object Drawing.SolidBrush($(if ($sel) { $green } else { $field }))
+    $e.Graphics.FillRectangle($bg, $e.Bounds)
+    $bg.Dispose()
+    [Windows.Forms.TextRenderer]::DrawText($e.Graphics, [string]$s.Items[$e.Index], $s.Font, $e.Bounds, $(if ($sel) { $back } else { $text }), [Windows.Forms.TextFormatFlags]'VerticalCenter, Left, EndEllipsis')
+})
+[void]$packBox.Items.Add("FooTuner starter stations ($starterCount): FIP, NTS, SomaFM, KEXP and more")
+if ($packCount) {
+    [void]$packBox.Items.Add("Recommended stations ($packCount, by genre, each with a short bio)")
+    [void]$packBox.Items.Add("Both ($($starterCount + $packCount) stations)")
+}
+$packBox.SelectedIndex = 0
+$packNote = New-Note 42 484 576 18 'Recommended stations: the recommended-radio-streams list. Add or remove them later in the ☰ menu.'
+$packNote.Font = New-Object Drawing.Font('Segoe UI', 8.5)
+$licence = New-Control LinkLabel 42 506 576 20 "All parts come from their official pages. Ready to go means you accept foobar2000's licence."
 $licence.LinkArea = New-Object Windows.Forms.LinkArea(($licence.Text.IndexOf("foobar2000's licence")), 20)
 $licence.LinkColor = $green
 $licence.ActiveLinkColor = $text
 $licence.ForeColor = $dim
 
-$status = New-Control Label 22 484 596 20
-$bar = New-Control ProgressBar 22 508 596 8
+$status = New-Control Label 22 532 596 20
+$bar = New-Control ProgressBar 22 556 596 8
 $bar.MarqueeAnimationSpeed = 30
 $bar.Style = 'Blocks'
-$logBox = New-Control TextBox 22 524 596 98
+$logBox = New-Control TextBox 22 572 596 80
 $logBox.Multiline = $true
 $logBox.ReadOnly = $true
 $logBox.ScrollBars = 'Vertical'
@@ -180,12 +211,12 @@ $logBox.ForeColor = $dim
 $logBox.BorderStyle = 'FixedSingle'
 $logBox.Font = New-Object Drawing.Font('Consolas', 8.5)
 
-$copyLog = New-Button 288 632 100 'Copy log'
-$install = New-Button 398 632 110 'Install'
+$copyLog = New-Button 288 662 100 'Copy log'
+$install = New-Button 398 662 110 'Install'
 $install.BackColor = $green
 $install.ForeColor = $back
 $install.Font = $bold
-$close = New-Button 518 632 100 'Close'
+$close = New-Button 518 662 100 'Close'
 $form.ResumeLayout($false)
 $form.PerformLayout()
 
@@ -258,7 +289,8 @@ $install.Add_Click({
     $logBox.Text = ''
     $install.Enabled = $false
     $bar.Style = 'Marquee'
-    $argLine = (Get-SetupArgs $folder $utagBox.Checked $shazamBox.Checked $isNew) + $script:extraArgs
+    $pack = @('', 'only', 'add')[[Math]::Max(0, $packBox.SelectedIndex)]
+    $argLine = (Get-SetupArgs $folder $utagBox.Checked $shazamBox.Checked $isNew $pack) + $script:extraArgs
     $script:proc = Start-Process powershell.exe -ArgumentList $argLine -NoNewWindow -PassThru `
         -RedirectStandardOutput $logFile -RedirectStandardError "$logFile.err"
     $null = $script:proc.Handle   # without this, PowerShell 5.1 loses the exit code

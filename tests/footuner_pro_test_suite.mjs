@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PROFILE = path.join(ROOT, 'profile') + '\\';
@@ -2515,6 +2515,8 @@ test('64. Setup window: "Ready to go" installs a separate portable foobar2000 th
     fs.writeFileSync(script, '\uFEFF' + [
       ". '" + path.join(ROOT, 'Setup_FooTuner.ps1') + "' -NoShow",
       "'args: ' + (Get-SetupArgs 'C:\\a b\\' $true $false $true)",
+      "'pack args: ' + (Get-SetupArgs 'C:\\x' $true $false $false 'only')",
+      "'pack items: ' + $packBox.Items.Count + ' default ' + $packBox.SelectedIndex",
       "'empty ok: ' + (Test-NewCopyFolder '" + path.join(dir, 'empty') + "')",
       "'missing ok: ' + (Test-NewCopyFolder '" + path.join(dir, 'not yet') + "')",
       "'busy ok: ' + (Test-NewCopyFolder '" + path.join(dir, 'busy') + "')",
@@ -2526,6 +2528,8 @@ test('64. Setup window: "Ready to go" installs a separate portable foobar2000 th
     ].join('\r\n'));
     const out = execFileSync('powershell', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script], { encoding: 'utf8', timeout: 120000 });
     assert.match(out, /args: .*install\.ps1" -NonInteractive -NewPortableDir "C:\\a b" -Shortcuts\r?$/m, 'A new copy gets its own folder and shortcuts, no -TargetDir');
+    assert.match(out, /pack args: .*-TargetDir "C:\\x" -StationPack only\r?$/m);
+    assert.match(out, /pack items: 3 default 0/, 'Starter stations stay the default; the recommended list is a choice');
     assert.match(out, /empty ok: True/);
     assert.match(out, /missing ok: True/);
     assert.match(out, /busy ok: False/, 'Never install into a folder with other files');
@@ -2559,6 +2563,98 @@ test('64. Setup window: "Ready to go" installs a separate portable foobar2000 th
   } finally {
     db.close();
   }
+});
+
+test('69. Recommended stations pack: built from the CC0 list, added on request, removed without touching the user\'s own stations', async () => {
+  const { parseRecommendedReadme } = await import(pathToFileURL(path.join(ROOT, 'tools', 'build_recommended_pack.mjs')).href);
+  const md = [
+    '## Apps & Players',
+    '- [Not a station](https://example.org): An app. [Stream](https://example.org/app)',
+    '## The Station Directory <a id="the-station-directory"></a>',
+    '### Electronic',
+    '- [Bassdrive](https://www.bassdrive.com): Drum and bass since 2001. [Stream](https://www.bassdrive.com/bassdrive.m3u)',
+    '- ⭐ [NTS](https://www.nts.live/): Founded in Hackney in 2011. ([1](http://stream-relay-geo.ntslive.net/stream), [2](http://stream-relay-geo.ntslive.net/stream2)) and [mixtapes](https://www.nts.live/infinite-mixtapes).',
+    '- [After Hours FM](https://ah.fm): Trance *live* sets. [Stream](http://fr.ah.fm:8000/,)',
+    '### Rock, Indie, Alternative, Country & Folk <a id="rock"></a>',
+    '- [BBC Radio 6 Music](https://www.bbc.co.uk/6music): Alternative music. [Stream](http://bbc.example/6music.m3u8) ([More BBC streams](https://gist.github.com/x/y))',
+    '- [Aaja Music](https://aajamusic.com/): DJ sets. [Channel 1](https://aaja.radiocult.fm/stream) / [Channel 2](https://aaja-2.radiocult.fm/stream)',
+    '- [WebSDR](https://www.websdr.org): Web interface for radio receivers.',
+    '## Experimental, Nerdy & Scanners <a id="experimental"></a>',
+    '- [Sleepbot](https://sleepbot.com/): Ambient since 1999. [Stream](http://primarystream.sleepbot.com:8218/seb)',
+    '## Multi-Station Networks',
+    '- [SomaFM](https://somafm.com): Many channels. [Stream](https://somafm.com/x.pls)',
+  ].join('\n');
+  const { stations, skipped } = parseRecommendedReadme(md);
+  const byName = Object.fromEntries(stations.map((s) => [s.name, s]));
+  assert.deepEqual(stations.map((s) => s.name), ['Bassdrive', 'NTS - 1', 'NTS - 2', 'After Hours FM', 'BBC Radio 6 Music', 'Aaja Music - Channel 1', 'Aaja Music - Channel 2', 'Sleepbot']);
+  assert.equal(byName['After Hours FM'].url, 'http://fr.ah.fm:8000/,', 'Stream links are kept exactly as published');
+  assert.equal(byName['After Hours FM'].bio, 'Trance live sets.');
+  assert.equal(byName['NTS - 1'].starred, true);
+  assert.equal(byName['BBC Radio 6 Music'].genre, 'Rock, Indie, Alternative, Country & Folk');
+  assert.equal(byName.Sleepbot.genre, 'Experimental, Nerdy & Scanners');
+  assert.ok(stations.every((s) => s.pack === 'rrs' && /^rrs_[0-9a-f]{10}$/.test(s.id) && s.homepage && s.bio));
+  assert.ok(!stations.some((s) => /gist\.github|infinite-mixtapes|example\.org\/app|somafm/.test(s.url)), 'Pages, apps and other sections are not stations');
+  assert.equal(skipped.length, 1, 'An entry without a stream link is skipped');
+
+  // The shipped pack is that format
+  const shipped = JSON.parse(fs.readFileSync(path.join(ROOT, 'profile', 'themes', 'footuner', 'recommended_stations.json'), 'utf8'));
+  assert.equal(shipped.license, 'CC0-1.0');
+  assert.ok(shipped.stations.length > 400 && shipped.stations.length === shipped.count);
+  assert.equal(new Set(shipped.stations.map((s) => s.id)).size, shipped.stations.length, 'No duplicate streams');
+
+  // In FooTuner: add (twice), "only", remove
+  const pack = { stations: [
+    { id: 'rrs_aaaaaaaaaa', name: 'Pack One', url: 'https://one.example/live', genre: 'Jazz & Blues', homepage: 'https://one.example', bio: 'One bio.', pack: 'rrs' },
+    { id: 'rrs_bbbbbbbbbb', name: 'Pack Copy Of Mine', url: 'http://mine.example/stream/', genre: 'Electronic', bio: 'Dup.', pack: 'rrs' },
+  ] };
+  const catalog = { stations: [
+    { id: 'starter_fip_main', name: 'FIP', url: 'https://icecast.radiofrance.fr/fip-hifi.aac', genre: 'Eclectic' },
+    { id: 'direct_1', name: 'My Station', url: 'https://mine.example/stream', genre: 'Mine' },
+  ] };
+  const holder = {};
+  const env = createProSandbox({
+    readFileOverride: (p) => {
+      const s = String(p);
+      if (/recommended_stations\.json$/i.test(s)) return JSON.stringify(pack);
+      if (/stations_catalog\.json$/i.test(s) && !(holder.env && holder.env.writtenFiles.has(p))) return JSON.stringify(catalog);
+      return undefined;
+    },
+  });
+  holder.env = env;
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  const run = (code) => vm.runInContext(code, env.ctx);
+  const names = () => run('FT_PRO.loadCatalog(true).map((s) => s.name)');
+  assert.equal(run('FT_PRO.applyStationPackRequest()'), null, 'Nothing happens without a request from setup');
+  assert.deepEqual(JSON.parse(JSON.stringify(run('FT_PRO.addStationPack()'))), { ok: true, added: 1, total: 3 }, 'A stream the user already has is not added twice (http/https, trailing slash)');
+  assert.equal(run('FT_PRO.addStationPack()').added, 0, 'Adding again adds nothing');
+  const one = run('FT_PRO.loadCatalog(true).find((s) => s.name === "Pack One")');
+  assert.equal(one.bio, 'One bio.');
+  assert.equal(one.pack, 'rrs');
+  assert.equal(run('FT_PRO.countPackStations()'), 1);
+  assert.equal(run('FT_PRO.countMissingPackStations()'), 0, 'The menu offers Add only while something is missing');
+  assert.equal(run('FT_PRO.urlsMatch("http://ice.bassdrive.net:80/stream", "http://ice.bassdrive.net/stream")'), true, 'foobar2000 drops a default port');
+  assert.equal(run('FT_PRO.urlsMatch("https://a.example:443/x", "https://a.example/x")'), true);
+  assert.equal(run('FT_PRO.urlsMatch("http://a.example:8000/x", "http://a.example/x")'), false, 'Other ports are different streams');
+  assert.equal(run('FT_PRO.removeStationPack()').removed, 1);
+  assert.deepEqual([...names()], ['FIP', 'My Station'], 'Remove keeps the starter and the user\'s own stations');
+
+  // Setup's request: "only" adds the pack and drops just the FooTuner starter stations, then the request is gone
+  const flag = run('FT_PRO.STATIONS_DIR') + 'add_recommended_stations.flag';
+  env.writtenFiles.set(flag, 'only\r\n');
+  assert.equal(run('FT_PRO.applyStationPackRequest()').added, 1);
+  assert.deepEqual([...names()], ['My Station', 'Pack One']);
+  assert.ok(!env.writtenFiles.has(flag), 'The request is used once');
+
+  // Menu, stations panel, installer and setup window are wired to it
+  const header = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'), 'utf8');
+  assert.match(header, /idx === 14\)[\s\S]*addStationPack\(\)/);
+  assert.match(header, /idx === 15\)[\s\S]*removeStationPack\(\)/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'), 'utf8'), /\napplyStationPackRequest\(\);[^\n]*\nreloadStations\(true\);/);
+  const inst = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+  assert.match(inst, /\[ValidateSet\('', 'add', 'only'\)\]\s*\n\s*\[string\]\$StationPack/);
+  assert.match(inst, /add_recommended_stations\.flag/);
+  const hero = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'), 'utf8');
+  assert.match(hero, /const stationBio = \(fb\.IsPlaying && !curArtist && curStation && curStation\.bio\)/);
 });
 
 test('65. Stream links: playlist URLs are resolved when added, Radio Browser keeps the plain url, and a station-name "artist" is not a song', () => {

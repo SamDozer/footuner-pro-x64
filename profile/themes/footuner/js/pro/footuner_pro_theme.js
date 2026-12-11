@@ -219,7 +219,11 @@ const FT_PRO = (function () {
     let _byStripped = new Map();
 
     function normUrl(u) {
-        return String(u || '').trim().toLowerCase().replace(/\/+$/, '');
+        // A default port is the same address (foobar2000 reports http://host:80/x as http://host/x)
+        return String(u || '').trim().toLowerCase()
+            .replace(/^(http:\/\/[^/?#]+):80(?=[/?#]|$)/, '$1')
+            .replace(/^(https:\/\/[^/?#]+):443(?=[/?#]|$)/, '$1')
+            .replace(/\/+$/, '');
     }
 
     // Same stream regardless of http/https or trailing slash (prevents duplicate catalog entries)
@@ -917,6 +921,91 @@ const FT_PRO = (function () {
         return { ok: true, added: added, total: list.length };
     }
 
+    // Optional station pack from deroverda/recommended-radio-streams (CC0). Every pack station carries pack: 'rrs',
+    // so removing the pack never touches the user's own stations. Setup asks for it with a flag file.
+    const STATION_PACK_ID = 'rrs';
+    const STATION_PACK_PATH = fb.ProfilePath + 'themes\\footuner\\recommended_stations.json';
+    const STATION_PACK_REQUEST = STATIONS_DIR + 'add_recommended_stations.flag';
+
+    function readStationPack() {
+        try {
+            const raw = String(utils.ReadTextFile(STATION_PACK_PATH) || '').replace(/^\uFEFF/, '');
+            const parsed = JSON.parse(raw);
+            if (parsed && Array.isArray(parsed.stations)) return parsed.stations.filter((s) => s && /^https?:\/\//i.test(String(s.url || '')));
+        } catch (e) {}
+        return [];
+    }
+
+    function countPackStations() {
+        return loadCatalog(false).filter((s) => s && s.pack === STATION_PACK_ID).length;
+    }
+
+    // Pack stations not in the catalog yet (some share a stream with a starter or user station)
+    function countMissingPackStations() {
+        const have = new Set(loadCatalog(false).map((s) => stationKey(s && s.url)));
+        return readStationPack().filter((p) => !have.has(stationKey(p.url))).length;
+    }
+
+    function addStationPack() {
+        const pack = readStationPack();
+        if (!pack.length) return { ok: false, added: 0 };
+        const list = loadCatalog(true).slice();
+        const seen = new Set(list.map((s) => stationKey(s && s.url)));
+        let added = 0;
+        for (let i = 0; i < pack.length; i++) {
+            const p = pack[i];
+            const key = stationKey(p.url);
+            if (seen.has(key)) continue;   // already there (one of the user's own or a starter station): leave it as is
+            seen.add(key);
+            list.push({
+                id: String(p.id || ('rrs_' + shortUrlHash(normUrl(p.url)))),
+                name: String(p.name || deriveStationNameFromUrl(p.url)),
+                url: String(p.url),
+                genre: String(p.genre || 'Internet Radio'),
+                format: '', bitrate: '', tuneinId: '', reverse: 0, online: true, logo: '',
+                homepage: String(p.homepage || ''),
+                bio: String(p.bio || ''),
+                pack: STATION_PACK_ID,
+            });
+            added++;
+        }
+        if (added > 0) {
+            saveCatalog(list);
+            try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
+        }
+        return { ok: true, added: added, total: list.length };
+    }
+
+    function removeStationPack() {
+        const list = loadCatalog(true);
+        const kept = list.filter((s) => !(s && s.pack === STATION_PACK_ID));
+        const removed = list.length - kept.length;
+        if (removed > 0) {
+            saveCatalog(kept);
+            try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
+        }
+        return { ok: true, removed: removed, total: kept.length };
+    }
+
+    // Setup leaves a flag file when the user picked the pack ("add", or "only" to drop the FooTuner starter
+    // stations); add it once, then remove the flag
+    function applyStationPackRequest() {
+        try {
+            if (!utils.FileTest(STATION_PACK_REQUEST, 'e')) return null;
+            const mode = String(utils.ReadTextFile(STATION_PACK_REQUEST) || '').trim().toLowerCase();
+            const res = addStationPack();
+            if (res.ok && mode === 'only') {
+                const list = loadCatalog(true);
+                const kept = list.filter((s) => !(s && /^starter_/.test(String(s.id || ''))));
+                if (kept.length && kept.length !== list.length) saveCatalog(kept);
+            }
+            try { new ActiveXObject('Scripting.FileSystemObject').DeleteFile(STATION_PACK_REQUEST, true); } catch (e) {}
+            return res;
+        } catch (e) {
+            return null;
+        }
+    }
+
     function sanitizeFilename(s) {
         return String(s || '')
             .replace(/[\\/:*?"<>|\x00-\x1F]/g, '_')
@@ -1246,6 +1335,7 @@ const FT_PRO = (function () {
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
         addDirectStation, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
+        readStationPack, countPackStations, countMissingPackStations, addStationPack, removeStationPack, applyStationPackRequest,
         isMissingTrackMeta, isStationNameArtist, resolveLiveMetaAdapter, parseLiveMetaPayload,
         md5Hex, signLastFmParams, formatCompactCount,
     };

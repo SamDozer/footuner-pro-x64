@@ -8,7 +8,7 @@ const {
     IDC_ARROW, IDC_HAND, THEME, withAlpha, scalePx, makeFont, makeMonoFont, drawBevelButton,
     safePushClip, safePopClip, getCachedLogo, drawBitmapFit,
     loadCatalog, findStation, playStation, handleLocationsAdded, urlsMatch, initialsFromName, colorFromString,
-    exportCatalogToM3u, exportCatalogToCsv, importStationsFromFile, STATIONS_DIR,
+    exportCatalogToM3u, exportCatalogToCsv, importStationsFromFile, STATIONS_DIR, applyStationPackRequest,
 } = FT_PRO;
 
 let ww = 0, wh = 0;
@@ -442,5 +442,6 @@ function on_script_unload() {
     logoCache.clear();
 }
 
+applyStationPackRequest();   // setup asked for the recommended stations
 reloadStations(true);
 syncActiveUrl();
