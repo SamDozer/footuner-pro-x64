@@ -2,6 +2,15 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v2.10.0] - 2026-12-11
+
+### Changed
+- **Setup works without foobar2000.** The setup window now asks one question. **Ready to go** (the default) downloads the official foobar2000 from foobar2000.org, checks its signature, installs it as a portable copy in its own folder with FooTuner, and adds FooTuner shortcuts to the desktop and Start menu. Any other foobar2000 on the PC is left alone. **Add it to a foobar2000 I already use** works as before. The window lists what it installs and why. This replaces the v2.8.0 **Install foobar2000** button.
+- **A new copy opens straight into FooTuner.** Setup picks Columns UI for it, so the first start no longer asks "New user interface module(s) found", where pressing OK kept the plain look.
+
+### Fixed
+- **Setup no longer closes another foobar2000.** It only closes the copy it is installing into.
+
 ## [v2.9.0] - 2026-12-11
 
 ### Added

@@ -16,7 +16,9 @@ param(
     [switch]$NonInteractive,
     [switch]$Shazam,      # install shazamio without asking (the setup window's checkbox)
     [switch]$SkipUtag,    # leave out the optional foo_utag station search
-    [switch]$DetectOnly   # print the foobar2000 folder setup would use, and change nothing
+    [switch]$DetectOnly,  # print the foobar2000 folder setup would use, and change nothing
+    [string]$NewPortableDir = '',  # install the official foobar2000 here as a portable copy, then FooTuner into it
+    [switch]$Shortcuts    # add FooTuner shortcuts to the desktop and Start menu
 )
 
 $ErrorActionPreference = 'Stop'
@@ -67,6 +69,82 @@ function Find-FoobarDir([string]$ExplicitDir) {
         } catch {}
     }
     return $null
+}
+
+# Installs the official 64-bit foobar2000 into $Dir as a portable copy, separate from any other foobar2000.
+# The installer comes from foobar2000.org and must carry a valid Authenticode signature from its publisher.
+# The portable marker is created first: without it the installer also writes to the normal foobar2000 profile.
+function Install-PortableFoobar([string]$Dir) {
+    $exe = Join-Path $Dir 'foobar2000.exe'
+    if (Test-Path $exe) {
+        Write-Host "[OK] foobar2000 already in $Dir" -ForegroundColor Green
+        return $Dir
+    }
+    if ($SkipDownloads) {
+        Write-Host "[!] foobar2000 is not in $Dir, and downloads are turned off." -ForegroundColor Yellow
+        return $null
+    }
+    $name = 'foobar2000-x64_v2.26.3.exe'
+    try {
+        $page = (Invoke-WebRequest -Uri 'https://www.foobar2000.org/download' -UseBasicParsing -TimeoutSec 30).Content
+        $m = [regex]::Match($page, 'foobar2000-x64_v\d+(?:\.\d+)+\.exe')
+        if ($m.Success) { $name = $m.Value }
+    } catch {}
+    $url = "https://www.foobar2000.org/files/$name"
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('FooTuner_fb2k_' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+    $setup = Join-Path $tmp $name
+    try {
+        Write-Host "[..] Downloading foobar2000 ($name) from foobar2000.org..." -ForegroundColor Cyan
+        Invoke-WebRequest -Uri $url -OutFile $setup -UseBasicParsing -TimeoutSec 300
+        $sig = Get-AuthenticodeSignature -FilePath $setup
+        if ($sig.Status -ne 'Valid' -or "$($sig.SignerCertificate.Subject)" -notmatch 'Illustrate Ltd') {
+            Write-Host "[!] The downloaded foobar2000 installer is not signed by its publisher. Not installing it." -ForegroundColor Red
+            return $null
+        }
+        Write-Host "[..] Installing foobar2000 (portable) into $Dir..." -ForegroundColor Cyan
+        New-Item -ItemType Directory -Path $Dir -Force | Out-Null
+        New-Item -ItemType File -Path (Join-Path $Dir 'portable_mode_enabled') -Force | Out-Null
+        # NSIS: /S is silent, /D must be last and unquoted
+        $p = Start-Process -FilePath $setup -ArgumentList "/S /D=$Dir" -PassThru -Wait
+        if ($p.ExitCode -ne 0 -or -not (Test-PeX64 $exe)) {
+            Write-Host "[!] foobar2000 setup did not finish (exit code $($p.ExitCode))." -ForegroundColor Red
+            return $null
+        }
+        # Starter settings with only Columns UI picked as the interface, so the first start opens FooTuner
+        # instead of asking "New user interface module(s) found" (whose default keeps the plain look)
+        $seed = Join-Path $SourceRoot 'tools\portable_seed\config.sqlite'
+        $profileCfg = Join-Path $Dir 'profile\config.sqlite'
+        if ((Test-Path $seed) -and -not (Test-Path $profileCfg)) {
+            New-Item -ItemType Directory -Path (Split-Path $profileCfg) -Force | Out-Null
+            Copy-Item $seed $profileCfg
+        }
+        Write-Host "[OK] Installed foobar2000 (portable): $Dir" -ForegroundColor Green
+        return $Dir
+    } catch {
+        Write-Host "[!] Could not download foobar2000: $($_.Exception.Message)" -ForegroundColor Red
+        return $null
+    } finally {
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function New-FooTunerShortcuts([string]$Exe) {
+    try {
+        $sh = New-Object -ComObject WScript.Shell
+        foreach ($place in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
+            if (-not $place) { continue }
+            $lnk = $sh.CreateShortcut((Join-Path $place 'FooTuner.lnk'))
+            $lnk.TargetPath = $Exe
+            $lnk.WorkingDirectory = Split-Path -Parent $Exe
+            $lnk.IconLocation = "$Exe,0"
+            $lnk.Description = 'FooTuner Pro x64 internet radio'
+            $lnk.Save()
+        }
+        Write-Host "[OK] Added FooTuner shortcuts to the desktop and Start menu." -ForegroundColor Green
+    } catch {
+        Write-Host "[i] Could not add shortcuts: $($_.Exception.Message)" -ForegroundColor DarkGray
+    }
 }
 
 function Install-GitHubComponent {
@@ -159,6 +237,11 @@ Write-Host "`n==========================================" -ForegroundColor Green
 Write-Host "   FooTuner Pro x64 - 1-Click Setup" -ForegroundColor Green
 Write-Host "==========================================" -ForegroundColor Green
 
+if ($NewPortableDir) {
+    $TargetDir = Install-PortableFoobar $NewPortableDir
+    if (-not $TargetDir) { exit 1 }
+}
+
 $fbDir = Find-FoobarDir $TargetDir
 if (-not $fbDir) {
     Write-Host "`n[!] 64-bit foobar2000 was not found on this PC." -ForegroundColor Yellow
@@ -197,7 +280,8 @@ Write-Host "     Profile folder: $profileDir" -ForegroundColor DarkGray
 
 # Close running foobar2000 cleanly before copying DLLs / importing layout
 if (-not $SkipImport) {
-    $running = Get-Process foobar2000 -ErrorAction SilentlyContinue
+    # Only this copy: another foobar2000 on the PC keeps playing
+    $running = Get-Process foobar2000 -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($_.Path -ieq $fbExe) }
     if ($running) {
         Write-Host "[..] Closing running foobar2000 cleanly..." -ForegroundColor Cyan
         try {
@@ -342,6 +426,8 @@ if (-not $allReady) {
     Write-Host "    Download them manually from the links above, then double-click Setup_FooTuner.bat again."
     exit 1
 }
+
+if ($Shortcuts) { New-FooTunerShortcuts $fbExe }
 
 # Import official Columns UI .fcl layout and launch foobar2000
 if (-not $SkipImport -and (Test-Path $dstFcl)) {

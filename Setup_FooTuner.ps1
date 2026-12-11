@@ -9,6 +9,7 @@ param([switch]$NoShow)
 $ErrorActionPreference = 'Stop'
 $installer = Join-Path $PSScriptRoot 'install.ps1'
 $logFile = Join-Path ([IO.Path]::GetTempPath()) 'FooTuner_setup.log'
+$defaultNewDir = Join-Path $env:LOCALAPPDATA 'Programs\FooTuner'
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace FooTuner -Name Native -MemberDefinition @'
@@ -19,8 +20,11 @@ Add-Type -Namespace FooTuner -Name Native -MemberDefinition @'
 [void][FooTuner.Native]::SetProcessDPIAware()
 [Windows.Forms.Application]::EnableVisualStyles()
 
-function Get-SetupArgs([string]$Folder, [bool]$Utag, [bool]$Shazam) {
-    $a = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -NonInteractive -TargetDir "{1}"' -f $installer, $Folder.TrimEnd('\')
+# $NewCopy: install the official foobar2000 into $Folder first, as a portable copy with its own shortcuts
+function Get-SetupArgs([string]$Folder, [bool]$Utag, [bool]$Shazam, [bool]$NewCopy = $false) {
+    $a = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -NonInteractive' -f $installer
+    if ($NewCopy) { $a += ' -NewPortableDir "{0}" -Shortcuts' -f $Folder.TrimEnd('\') }
+    else { $a += ' -TargetDir "{0}"' -f $Folder.TrimEnd('\') }
     if (-not $Utag) { $a += ' -SkipUtag' }
     if ($Shazam) { $a += ' -Shazam' }
     return $a
@@ -38,6 +42,17 @@ function Test-FoobarFolder([string]$Folder) {
     try { return [IO.File]::Exists([IO.Path]::Combine($Folder.Trim().Trim('"'), 'foobar2000.exe')) } catch { return $false }
 }
 
+# A new copy goes into an empty folder, or one that already holds an earlier FooTuner copy
+function Test-NewCopyFolder([string]$Folder) {
+    try {
+        $f = $Folder.Trim().Trim('"')
+        if (-not [IO.Path]::IsPathRooted($f)) { return $false }
+        if (-not [IO.Directory]::Exists($f)) { return $true }
+        if (Test-FoobarFolder $f) { return $true }
+        return -not [IO.Directory]::EnumerateFileSystemEntries($f).GetEnumerator().MoveNext()
+    } catch { return $false }
+}
+
 # Where install.ps1 would put FooTuner, or '' when it finds no foobar2000
 function Find-Foobar {
     $found = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -DetectOnly -NonInteractive
@@ -45,11 +60,18 @@ function Find-Foobar {
     return ''
 }
 
+function Test-HasFooTuner([string]$Folder) {
+    (Test-Path (Join-Path $Folder 'profile\themes\footuner')) -or
+        (-not (Test-Path (Join-Path $Folder 'portable_mode_enabled')) -and (Test-Path (Join-Path $env:APPDATA 'foobar2000-v2\themes\footuner')))
+}
+
 $back = [Drawing.Color]::FromArgb(19, 23, 34)
 $field = [Drawing.Color]::FromArgb(30, 36, 51)
 $text = [Drawing.Color]::FromArgb(232, 236, 244)
 $dim = [Drawing.Color]::FromArgb(150, 160, 178)
 $green = [Drawing.Color]::FromArgb(34, 197, 94)
+$faint = [Drawing.Color]::FromArgb(96, 105, 122)
+$bold = New-Object Drawing.Font('Segoe UI', 9.5, [Drawing.FontStyle]::Bold)
 
 function New-Control([string]$Type, [int]$X, [int]$Y, [int]$W, [int]$H, [string]$Caption = '') {
     $c = New-Object "System.Windows.Forms.$Type"
@@ -67,12 +89,26 @@ function New-Button([int]$X, [int]$Y, [int]$W, [string]$Caption) {
     return $b
 }
 
+function New-Field([int]$Y) {
+    $t = New-Control TextBox 42 $Y 470 26
+    $t.BackColor = $field
+    $t.ForeColor = $text
+    $t.BorderStyle = 'FixedSingle'
+    return $t
+}
+
+function New-Note([int]$X, [int]$Y, [int]$W, [int]$H, [string]$Caption) {
+    $l = New-Control Label $X $Y $W $H $Caption
+    $l.ForeColor = $dim
+    return $l
+}
+
 $form = New-Object System.Windows.Forms.Form
 $form.SuspendLayout()
 $form.Text = 'FooTuner Pro x64 Setup'
 $form.AutoScaleDimensions = New-Object Drawing.SizeF(96, 96)
 $form.AutoScaleMode = 'Dpi'
-$form.ClientSize = New-Object Drawing.Size(640, 500)
+$form.ClientSize = New-Object Drawing.Size(640, 676)
 $form.FormBorderStyle = 'FixedSingle'
 $form.MaximizeBox = $false
 $form.StartPosition = 'CenterScreen'
@@ -80,32 +116,62 @@ $form.BackColor = $back
 $form.ForeColor = $text
 $form.Font = New-Object Drawing.Font('Segoe UI', 9.5)
 
-$title = New-Control Label 20 16 600 30 'FooTuner Pro x64'
+$title = New-Control Label 20 14 600 30 'FooTuner Pro x64'
 $title.Font = New-Object Drawing.Font('Segoe UI', 16, [Drawing.FontStyle]::Bold)
 $title.ForeColor = $green
-$sub = New-Control Label 22 48 600 22 'Internet radio for foobar2000. If foobar2000 is open, setup closes and restarts it.'
-$sub.ForeColor = $dim
+[void](New-Note 22 46 600 20 'Internet radio that runs inside the foobar2000 music player.')
 
-[void](New-Control Label 22 84 600 20 'foobar2000 folder (64-bit, v2.26 or newer)')
-$folderBox = New-Control TextBox 22 106 490 26
-$folderBox.BackColor = $field
-$folderBox.ForeColor = $text
-$folderBox.BorderStyle = 'FixedSingle'
-$browse = New-Button 522 104 96 'Browse...'
+$heading = New-Control Label 22 76 600 22 'How do you want FooTuner?'
+$heading.Font = $bold
 
-$utagBox = New-Control CheckBox 22 144 600 24 'Station directory search (foo_utag)'
+$newCopy = New-Control RadioButton 22 100 600 24 'Ready to go (recommended)'
+$newCopy.Font = $bold
+[void](New-Note 42 124 576 36 ("Setup gets foobar2000 from foobar2000.org and puts it in its own folder (a portable install).`n" +
+    "Any other foobar2000 on this PC stays as it is. To remove FooTuner, delete this folder:"))
+$newBox = New-Field 162
+$change = New-Button 522 159 96 'Change...'
+
+$existing = New-Control RadioButton 22 196 600 24 'Add it to a foobar2000 I already use'
+$existing.Font = $bold
+[void](New-Note 42 220 576 20 "For foobar2000 users. FooTuner replaces that player's layout. Its folder:")
+$folderBox = New-Field 242
+$browse = New-Button 522 239 96 'Browse...'
+
+$whyHead = New-Control Label 22 280 600 22 'What setup installs, and why'
+$whyHead.Font = $bold
+$parts = @(
+    @('foobar2000', 'the music player FooTuner runs in (only for Ready to go)'),
+    @('Columns UI', 'draws the FooTuner layout'),
+    @('JSplitter', "runs FooTuner's own panels"),
+    @('Console panel', 'shows what the radio is doing, for troubleshooting'),
+    @('OpenLyrics', 'lyrics for your own music files')
+)
+$y = 304
+$fbRow = $null
+foreach ($p in $parts) {
+    $name = New-Control Label 42 $y 120 19 $p[0]
+    $why = New-Note 162 $y 456 19 $p[1]
+    if (-not $fbRow) { $fbRow = @($name, $why) }
+    $y += 19
+}
+$utagBox = New-Control CheckBox 42 402 576 24 'Station search (foo_utag): find stations in online directories'
 $utagBox.Checked = $true
-$shazamBox = New-Control CheckBox 22 170 600 24 'Shazam song ID for every station (installs the Python package shazamio)'
+$shazamBox = New-Control CheckBox 42 426 576 24 'Shazam song ID for every station (needs Python; installs shazamio)'
 if (-not ((Get-Command py -ErrorAction SilentlyContinue) -or (Get-Command python -ErrorAction SilentlyContinue))) {
     $shazamBox.Enabled = $false
     $shazamBox.Text = 'Shazam song ID: install Python 3 first, then run setup again'
 }
+$licence = New-Control LinkLabel 42 456 576 20 "All parts come from their official pages. Ready to go means you accept foobar2000's licence."
+$licence.LinkArea = New-Object Windows.Forms.LinkArea(($licence.Text.IndexOf("foobar2000's licence")), 20)
+$licence.LinkColor = $green
+$licence.ActiveLinkColor = $text
+$licence.ForeColor = $dim
 
-$status = New-Control Label 22 208 596 20
-$bar = New-Control ProgressBar 22 232 596 8
+$status = New-Control Label 22 484 596 20
+$bar = New-Control ProgressBar 22 508 596 8
 $bar.MarqueeAnimationSpeed = 30
 $bar.Style = 'Blocks'
-$logBox = New-Control TextBox 22 252 596 190
+$logBox = New-Control TextBox 22 524 596 98
 $logBox.Multiline = $true
 $logBox.ReadOnly = $true
 $logBox.ScrollBars = 'Vertical'
@@ -114,18 +180,30 @@ $logBox.ForeColor = $dim
 $logBox.BorderStyle = 'FixedSingle'
 $logBox.Font = New-Object Drawing.Font('Consolas', 8.5)
 
-$getFoobar = New-Button 22 454 150 'Install foobar2000'
-$copyLog = New-Button 288 454 100 'Copy log'
-$install = New-Button 398 454 110 'Install'
+$copyLog = New-Button 288 632 100 'Copy log'
+$install = New-Button 398 632 110 'Install'
 $install.BackColor = $green
 $install.ForeColor = $back
-$install.Font = New-Object Drawing.Font('Segoe UI', 9.5, [Drawing.FontStyle]::Bold)
-$close = New-Button 518 454 100 'Close'
+$install.Font = $bold
+$close = New-Button 518 632 100 'Close'
 $form.ResumeLayout($false)
 $form.PerformLayout()
 
+function Update-Mode {
+    $isNew = $newCopy.Checked
+    $newBox.Enabled = $isNew
+    $change.Enabled = $isNew
+    $folderBox.Enabled = -not $isNew
+    $browse.Enabled = -not $isNew
+    $fbRow[0].ForeColor = $(if ($isNew) { $text } else { $faint })
+    $fbRow[1].ForeColor = $(if ($isNew) { $dim } else { $faint })
+}
+$newCopy.Add_CheckedChanged({ Update-Mode })
+$existing.Add_CheckedChanged({ Update-Mode })
+
 $script:proc = $null
 $script:extraArgs = ''
+$script:doneText = ''
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 300
 $timer.Add_Tick({
@@ -140,7 +218,7 @@ $timer.Add_Tick({
         if ($script:proc.ExitCode -eq 0) {
             $bar.Value = 100
             $status.ForeColor = $green
-            $status.Text = 'Done. If foobar2000 asks for a User Interface Module, choose Columns UI.'
+            $status.Text = $script:doneText
             $install.Text = 'Run again'
         } else {
             $status.ForeColor = [Drawing.Color]::Salmon
@@ -161,19 +239,26 @@ $timer.Add_Tick({
 })
 
 $install.Add_Click({
-    $folder = $folderBox.Text.Trim().Trim('"')
-    if (-not (Test-FoobarFolder $folder)) {
-        $status.ForeColor = [Drawing.Color]::Salmon
-        $status.Text = 'foobar2000.exe is not in that folder. Use Browse, or Install foobar2000.'
+    $isNew = $newCopy.Checked
+    $folder = $(if ($isNew) { $newBox.Text } else { $folderBox.Text }).Trim().Trim('"')
+    $status.ForeColor = [Drawing.Color]::Salmon
+    if ($isNew -and -not (Test-NewCopyFolder $folder)) {
+        $status.Text = 'That folder already has other files in it. Pick an empty folder.'
         return
     }
+    if (-not $isNew -and -not (Test-FoobarFolder $folder)) {
+        $status.Text = 'foobar2000.exe is not in that folder. Use Browse, or choose Ready to go.'
+        return
+    }
+    $script:doneText = $(if ($isNew) { 'Done. Open FooTuner from its desktop or Start menu shortcut.' }
+        else { 'Done. If foobar2000 asks for a User Interface Module, choose Columns UI.' })
     Remove-Item $logFile, "$logFile.err" -Force -ErrorAction SilentlyContinue
     $status.ForeColor = $text
     $status.Text = 'Starting...'
     $logBox.Text = ''
     $install.Enabled = $false
     $bar.Style = 'Marquee'
-    $argLine = (Get-SetupArgs $folder $utagBox.Checked $shazamBox.Checked) + $script:extraArgs
+    $argLine = (Get-SetupArgs $folder $utagBox.Checked $shazamBox.Checked $isNew) + $script:extraArgs
     $script:proc = Start-Process powershell.exe -ArgumentList $argLine -NoNewWindow -PassThru `
         -RedirectStandardOutput $logFile -RedirectStandardError "$logFile.err"
     $null = $script:proc.Handle   # without this, PowerShell 5.1 loses the exit code
@@ -187,39 +272,17 @@ $browse.Add_Click({
     if ($folderBox.Text -and (Test-Path $folderBox.Text)) { $dlg.SelectedPath = $folderBox.Text }
     if ($dlg.ShowDialog($form) -eq 'OK') { $folderBox.Text = $dlg.SelectedPath }
 })
-# winget downloads the official installer from foobar2000.org and checks its hash. --interactive keeps the
-# installer on screen, so the user reads its licence and picks the folder.
-$script:winget = (Get-Command winget.exe -ErrorAction SilentlyContinue).Source
-$wait = New-Object System.Windows.Forms.Timer
-$wait.Interval = 500
-$wait.Add_Tick({
-    if (-not $script:getter.HasExited) { return }
-    $wait.Stop()
-    $install.Enabled = $true
-    $getFoobar.Enabled = $true
-    $found = Find-Foobar
-    if ($found) {
-        $folderBox.Text = $found
-        $status.ForeColor = $green
-        $status.Text = 'foobar2000 is installed. Press Install to add FooTuner.'
-    } else {
-        $script:winget = $null   # next click opens the download page instead
-        $status.ForeColor = [Drawing.Color]::Salmon
-        $status.Text = 'foobar2000 not found. Use Browse, or press Install foobar2000 for the download page.'
+$change.Add_Click({
+    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dlg.Description = 'Pick where FooTuner goes. Setup makes a FooTuner folder inside it.'
+    if ($newBox.Text -and (Test-Path (Split-Path $newBox.Text -Parent))) { $dlg.SelectedPath = Split-Path $newBox.Text -Parent }
+    if ($dlg.ShowDialog($form) -eq 'OK') {
+        $p = $dlg.SelectedPath
+        if ((Split-Path $p -Leaf) -ne 'FooTuner') { $p = Join-Path $p 'FooTuner' }
+        $newBox.Text = $p
     }
 })
-$getFoobar.Add_Click({
-    if (-not $script:winget) { Start-Process 'https://www.foobar2000.org/download'; return }
-    $install.Enabled = $false
-    $getFoobar.Enabled = $false
-    $status.ForeColor = $text
-    $status.Text = 'Getting foobar2000 from foobar2000.org. Follow its installer window.'
-    $script:getter = Start-Process $script:winget -PassThru -ArgumentList `
-        'install --id PeterPawlowski.foobar2000 --exact --source winget --architecture x64 --interactive'
-    $null = $script:getter.Handle
-    $wait.Start()
-})
-$folderBox.Add_TextChanged({ $getFoobar.Enabled = -not (Test-FoobarFolder $folderBox.Text) })
+$licence.Add_LinkClicked({ Start-Process 'https://www.foobar2000.org/license' })
 $copyLog.Add_Click({ if ($logBox.Text) { [Windows.Forms.Clipboard]::SetText($logBox.Text) } })
 $close.Add_Click({ $form.Close() })
 $form.Add_FormClosing({
@@ -229,18 +292,24 @@ $form.Add_FormClosing({
     }
 })
 
+# Ready to go unless this PC already runs FooTuner in another foobar2000 (then setup updates that one)
+$newBox.Text = $defaultNewDir
 $found = Find-Foobar
-if ($found) {
-    $folderBox.Text = $found
-    $status.Text = 'Ready.'
+if ($found) { $folderBox.Text = $found }
+if ($found -and -not (Test-FoobarFolder $defaultNewDir) -and (Test-HasFooTuner $found)) {
+    $existing.Checked = $true
+    $status.Text = 'FooTuner is already in this foobar2000. Press Install to update it.'
 } else {
-    $status.Text = 'foobar2000 (64-bit) was not found. Press Install foobar2000, or Browse to it.'
+    $newCopy.Checked = $true
+    $status.Text = $(if (Test-FoobarFolder $defaultNewDir) { 'FooTuner is already installed. Press Install to update it.' } else { 'Ready. Press Install.' })
 }
+Update-Mode
 
 if (-not $NoShow) {
     $form.Add_Shown({
         [void][FooTuner.Native]::ShowWindow([FooTuner.Native]::GetConsoleWindow(), 0)
         $form.Activate()
+        $install.Focus()
     })
     [void]$form.ShowDialog()
 }

@@ -5,6 +5,7 @@
 *.dmp
 *.fb2k-component
 *.sqlite
+!tools/portable_seed/config.sqlite
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm

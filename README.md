@@ -9,7 +9,7 @@
 [![Tests: 51 Passing](https://img.shields.io/badge/Tests-51%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
 
-> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v2.9.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics, Console panel, plus the optional foo_utag), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads 22 ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
+> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v2.10.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics, Console panel, plus the optional foo_utag), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads 22 ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
 
 > **Upstream Attribution:** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** project by **[smoralis / zeremy](https://github.com/smoralis/footuner)**. This repository modernizes FooTuner for **native 64-bit foobar2000 v2.26+**, replaces deprecated 32-bit components (`foo_spider_monkey_panel`, `foo_uie_eslyric`, `foo_uie_panel_splitter`, `foo_ui_hacks`, `foo_tags`), delivers a **high-contrast Vintage Dark FM Receiver UI** (WCAG 2.2 AA+ legibility), and brings the best discovery workflows from modern open-source radio players (**Traydio**, **PCRadio**, **Tunexori**, **PyRadio**, **Shortwave**) straight into foobar2000.
 
@@ -76,17 +76,21 @@
 
 ## Quick Start (2 Clicks — Standard OR Portable 64-bit foobar2000)
 
-You do **not** need PowerShell commands, Portable mode, or manual plugin hunting:
+You do **not** need foobar2000 already, PowerShell commands, or manual plugin hunting:
 
-1. You need **64-bit foobar2000 v2.26+** (Standard or Portable). If you don't have it, the setup window's **Install foobar2000** button gets the official installer for you (through `winget`, or from [foobar2000.org](https://www.foobar2000.org/download)).
-2. Download and unzip **[FooTuner-Pro-x64-v2.9.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`** (or `Setup_FooTuner.bat`).
+1. Download and unzip **[FooTuner-Pro-x64-v2.10.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere.
+2. **Double-click `Setup_FooTuner.exe`** (or `Setup_FooTuner.bat`) and press **Install**.
 
-`Setup_FooTuner.exe` (in the release zip) and `Setup_FooTuner.bat` open the same setup window. The exe is not code-signed, so Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or use the `.bat`. Check the foobar2000 folder, tick the optional extras and press **Install**. If something fails, **Copy log** gives you the text to paste into an issue. Setup then:
-- Finds your 64-bit foobar2000 install (Standard or Portable, or lets you pick your folder).
+The exe is not code-signed, so Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or use the `.bat`. The setup window asks one question:
+
+- **Ready to go (recommended).** Setup downloads the official 64-bit foobar2000 from foobar2000.org (it checks the installer's signature), installs it as a *portable* copy in its own folder (`%LOCALAPPDATA%\Programs\FooTuner` unless you change it), adds FooTuner to it, and puts a **FooTuner** shortcut on the desktop and in the Start menu. A portable copy keeps all its settings inside that folder, so any other foobar2000 on the PC stays exactly as it is, and deleting the folder removes FooTuner. It opens straight into FooTuner, with no "choose a user interface" question.
+- **Add it to a foobar2000 I already use.** For foobar2000 users: pick your 64-bit foobar2000 v2.26+ folder (a normal install in Program Files or a portable one). FooTuner replaces that player's Columns UI layout. Setup picks this option for you when it finds a foobar2000 that already has FooTuner, so running setup again updates it.
+
+The window also lists each part it installs and why. If something fails, **Copy log** gives you the text to paste into an issue. Setup then:
 - Downloads and installs **Columns UI**, **JSplitter**, **OpenLyrics**, the **Console panel** and the optional **foo_utag** (x64) from their official GitHub Releases / foobar2000.org pages if missing. If foo_utag fails to download, setup still finishes.
 - Copies the dark FM receiver theme + **22 pre-loaded ad-free starter stations** (FIP and five FIP channels, NTS 1 & 2, two NTS Infinite Mixtapes, SomaFM, Radio Paradise, WFMU, KEXP, Worldwide FM, dublab, KCRW Eclectic 24, BBC Radio 6 Music, Radio alHara, Oroko Radio, Le Grigri).
 - Installs optional universal Shazam song ID (`shazamio`, needs Python) only if you tick it. FIP & NTS live song ID work without Python.
-- Imports `FooTuner_Pro_x64.fcl` and launches foobar2000. *(If foobar2000 asks you to choose a UI module on first boot, pick **Columns UI**.)*
+- Imports `FooTuner_Pro_x64.fcl` and launches foobar2000. *(In your own foobar2000, if it asks you to choose a UI module on first boot, pick **Columns UI**.)*
 
 <details>
 <summary>Manual Install (for users who prefer installing components by hand)</summary>

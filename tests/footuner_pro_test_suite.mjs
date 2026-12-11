@@ -2505,35 +2505,59 @@ test('63. Setup_FooTuner.exe builds with the Windows compiler, runs the setup sc
   }
 });
 
-test('64. Setup window offers to install foobar2000 only when the folder has none, using the official winget package', { skip: process.platform !== 'win32' }, () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft get '));
+test('64. Setup window: "Ready to go" installs a separate portable foobar2000 that opens straight into FooTuner', { skip: process.platform !== 'win32' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft new '));
   try {
-    fs.writeFileSync(path.join(dir, 'foobar2000.exe'), 'x');
-    // Stand-in for winget: records the arguments instead of installing anything
-    fs.writeFileSync(path.join(dir, 'winget.cmd'), '@echo off\r\necho %*> "%~dp0winget_args.txt"\r\n');
+    fs.mkdirSync(path.join(dir, 'empty'));
+    fs.mkdirSync(path.join(dir, 'busy'));
+    fs.writeFileSync(path.join(dir, 'busy', 'notes.txt'), 'x');
     const script = path.join(dir, 'run.ps1');
     fs.writeFileSync(script, '\uFEFF' + [
       ". '" + path.join(ROOT, 'Setup_FooTuner.ps1') + "' -NoShow",
-      "$form.Show()",
-      "$folderBox.Text = '" + dir + "'; 'with foobar: ' + $getFoobar.Enabled",
-      "$folderBox.Text = 'Q:\\no such drive'; 'bad drive: ' + $getFoobar.Enabled",
-      "$install.PerformClick(); 'install click: ' + $status.Text",
-      "$script:winget = '" + path.join(dir, 'winget.cmd') + "'",
-      "$getFoobar.PerformClick()",
-      "$sw = [Diagnostics.Stopwatch]::StartNew(); while ($wait.Enabled -and $sw.Elapsed.TotalSeconds -lt 60) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }",
-      "'waiting: ' + $wait.Enabled + ' install button: ' + $install.Enabled",
+      "'args: ' + (Get-SetupArgs 'C:\\a b\\' $true $false $true)",
+      "'empty ok: ' + (Test-NewCopyFolder '" + path.join(dir, 'empty') + "')",
+      "'missing ok: ' + (Test-NewCopyFolder '" + path.join(dir, 'not yet') + "')",
+      "'busy ok: ' + (Test-NewCopyFolder '" + path.join(dir, 'busy') + "')",
+      "'relative ok: ' + (Test-NewCopyFolder 'FooTuner')",
+      "$form.Show(); $newCopy.Checked = $true; $newBox.Text = '" + path.join(dir, 'busy') + "'",
+      "$install.PerformClick(); 'busy click: ' + $status.Text + ' | started: ' + [bool]$script:proc",
+      "$existing.Checked = $true; 'existing mode boxes: ' + $folderBox.Enabled + '/' + $newBox.Enabled",
       "$form.Close()",
     ].join('\r\n'));
     const out = execFileSync('powershell', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script], { encoding: 'utf8', timeout: 120000 });
-    assert.match(out, /with foobar: False/);
-    assert.match(out, /bad drive: True/);
-    assert.match(out, /install click: .*Install foobar2000/, 'A missing foobar2000 points to the button');
-    assert.match(out, /waiting: False install button: True/);
-    const args = fs.readFileSync(path.join(dir, 'winget_args.txt'), 'utf8');
-    assert.match(args, /^install --id PeterPawlowski\.foobar2000 --exact --source winget --architecture x64 --interactive/);
-    assert.doesNotMatch(args, /--silent|--accept-package-agreements/, 'The user must see and accept the installer');
+    assert.match(out, /args: .*install\.ps1" -NonInteractive -NewPortableDir "C:\\a b" -Shortcuts\r?$/m, 'A new copy gets its own folder and shortcuts, no -TargetDir');
+    assert.match(out, /empty ok: True/);
+    assert.match(out, /missing ok: True/);
+    assert.match(out, /busy ok: False/, 'Never install into a folder with other files');
+    assert.match(out, /relative ok: False/);
+    assert.match(out, /busy click: .*empty folder\. \| started: False/);
+    assert.match(out, /existing mode boxes: True\/False/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  }
+
+  // The installer only accepts the signed official installer, marks the folder portable before running it,
+  // and only closes the foobar2000 it installs into
+  const ps = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+  assert.match(ps, /https:\/\/www\.foobar2000\.org\/files\/\$name/);
+  assert.match(ps, /Get-AuthenticodeSignature[\s\S]*Illustrate Ltd/);
+  assert.match(ps, /portable_mode_enabled'\) -Force \| Out-Null\s*\n\s*#[^\n]*\n\s*\$p = Start-Process -FilePath \$setup -ArgumentList "\/S \/D=\$Dir"/);
+  assert.match(ps, /Get-Process foobar2000[^\n]*Where-Object \{ \$_\.Path -and \(\$_\.Path -ieq \$fbExe\) \}/);
+
+  // Starter settings: Columns UI picked and already known, nothing else
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path.join(ROOT, 'tools', 'portable_seed', 'config.sqlite'), { readOnly: true });
+  try {
+    const blobs = Object.fromEntries(db.prepare('select name, hex(value) v from configBlobs').all().map((r) => [r.name, r.v]));
+    const columnsUi = '240A2DF1A4A8184696596F66DE067524';
+    assert.deepEqual(blobs, {
+      'cfg_var.094A28DA-C6E8-4392-BAF1-AD0F29E5B303': columnsUi,
+      'cfg_var.AD13B1D4-A6F7-425E-A93B-2A3C7DC37A93': '02000000' + columnsUi + 'DEE8BC6E5CA5094E9EFEA8B6A66D69FD',
+    });
+    assert.deepEqual(db.prepare('select name, value from configInts').all().map((r) => [r.name, r.value]), [['core.configVersion', 2000]]);
+    for (const t of ['configStrings', 'configReals']) assert.equal(db.prepare(`select count(*) n from ${t}`).get().n, 0);
+  } finally {
+    db.close();
   }
 });
 
