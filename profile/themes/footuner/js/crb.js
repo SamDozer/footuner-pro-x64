@@ -243,10 +243,11 @@ function crb_process_menu(selection, title) {
                 crb_stations_results = [];
 
                 for (let i = 0; i < json_data.length; i++) {
-                    if (!json_data[i] || !json_data[i].url_resolved) continue;
+                    // url_resolved skips resolving, but can be stale or empty: fall back to the station's own url
+                    if (!json_data[i] || !(json_data[i].url_resolved || json_data[i].url)) continue;
                     crb_stations_results.push({
                         name: String(json_data[i].name || 'Unknown').substring(0, 50),
-                        url: json_data[i].url_resolved,
+                        url: json_data[i].url_resolved || json_data[i].url,
                         stationuuid: json_data[i].stationuuid,
                         clickcount: json_data[i].clickcount,
                         logo: json_data[i].favicon,

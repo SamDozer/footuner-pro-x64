@@ -675,9 +675,31 @@ const FT_PRO = (function () {
         return (n % 1000 === 0) ? ((n / 1000) + ' kHz') : ((n / 1000).toFixed(1) + ' kHz');
     }
 
+    // A link to a .pls/.m3u/.asx/.xspf playlist is not the stream itself: read it once and keep the first stream inside.
+    // Only these extensions are fetched (a real stream never ends, so it is never downloaded). HLS .m3u8 is a stream.
+    function resolvePlaylistUrl(url, depth) {
+        const u = String(url || '').trim();
+        if (!/\.(pls|m3u|asx|xspf)(\?.*)?$/i.test(u.split('#')[0])) return u;
+        let body = '';
+        try {
+            const xhr = new ActiveXObject('MSXML2.ServerXMLHTTP.6.0');
+            try { xhr.setTimeouts(3000, 3000, 4000, 4000); } catch (e) {}
+            xhr.open('GET', u, false);
+            xhr.send();
+            if (xhr.status !== 200) return u;
+            body = String(xhr.responseText || '');
+        } catch (e) {
+            return u;
+        }
+        const found = body.match(/(?:^|[\s="'>])(https?:\/\/[^\s"'<>]+)/im);
+        if (!found) return u;
+        const inner = found[1].trim();
+        return (depth || 0) < 1 ? resolvePlaylistUrl(inner, 1) : inner;
+    }
+
     function addDirectStation(info, playNow) {
         if (!info || !info.url) return null;
-        const url = String(info.url).trim();
+        const url = resolvePlaylistUrl(String(info.url).trim(), 0);
         if (!/^https?:\/\//i.test(url)) return null;
         const nu = normUrl(url);
         const hash = shortUrlHash(nu);
@@ -915,10 +937,24 @@ const FT_PRO = (function () {
             .trim();
     }
 
+    // True when the "artist" is really the station's own name, as in "KEXP - Where the Music Matters".
+    // Only a frequency may differ ("KEXP" vs "KEXP 90.3 FM"), so a band like Queen on "Queen FM" still counts as a song.
+    function isStationNameArtist(artist, stationName) {
+        const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();
+        const a = norm(artist);
+        const s = norm(stationName);
+        if (!a || !s || a.length < 3) return false;
+        if (a === s) return true;
+        const freqOnly = (rest) => /^\d+(\.\d+)?( ?(fm|am))?$/.test(rest.trim());
+        if (s.indexOf(a + ' ') === 0) return freqOnly(s.slice(a.length));
+        if (a.indexOf(s + ' ') === 0) return freqOnly(a.slice(s.length));
+        return false;
+    }
+
     function isMissingTrackMeta(artist, title, stationName, streamUrl) {
         const a = String(artist || '').trim();
         const t = String(title || '').trim();
-        if (a) return false;
+        if (a) return isStationNameArtist(a, stationName);
         if (!t) return true;
         const tl = t.toLowerCase();
         if (/^https?:\/\//i.test(tl)) return true;
@@ -1210,7 +1246,7 @@ const FT_PRO = (function () {
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
         addDirectStation, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
-        isMissingTrackMeta, resolveLiveMetaAdapter, parseLiveMetaPayload,
+        isMissingTrackMeta, isStationNameArtist, resolveLiveMetaAdapter, parseLiveMetaPayload,
         md5Hex, signLastFmParams, formatCompactCount,
     };
 })();

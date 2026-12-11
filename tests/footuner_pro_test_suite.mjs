@@ -2536,3 +2536,49 @@ test('64. Setup window offers to install foobar2000 only when the folder has non
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   }
 });
+
+test('65. Stream links: playlist URLs are resolved when added, Radio Browser keeps the plain url, and a station-name "artist" is not a song', () => {
+  const env = createProSandbox({
+    readFileOverride: (p) => (/stations_catalog\.json$/i.test(String(p)) ? '[]' : undefined),
+    httpHandler: (url) => {
+      if (url === 'http://radio.example.org/listen.pls') return { status: 200, responseText: '[playlist]\nNumberOfEntries=2\nFile1=http://radio.example.org:8000/live\nTitle1=Example\nFile2=http://backup.example.org/live\n' };
+      if (url === 'https://radio.example.org/tune.m3u') return { status: 200, responseText: '#EXTM3U\n#EXTINF:-1,Example\nhttps://radio.example.org/stream.aac\n' };
+      if (url === 'http://broken.example.org/x.pls') return { status: 404, responseText: '' };
+      return { status: 200, responseText: '[]' };
+    },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  const add = (u) => vm.runInContext(`FT_PRO.addDirectStation({ url: ${JSON.stringify(u)}, name: 'T' }, false)`, env.ctx);
+  assert.equal(add('http://radio.example.org/listen.pls').url, 'http://radio.example.org:8000/live', '.pls resolves to its first stream');
+  assert.equal(add('https://radio.example.org/tune.m3u').url, 'https://radio.example.org/stream.aac', '.m3u resolves to its stream');
+  assert.equal(add('https://hls.example.org/live/master.m3u8').url, 'https://hls.example.org/live/master.m3u8', 'HLS .m3u8 is a stream, never resolved');
+  assert.equal(add('http://broken.example.org/x.pls').url, 'http://broken.example.org/x.pls', 'A playlist that cannot be read is kept as given');
+  const m3u = [...env.writtenFiles.entries()].find(([k]) => /T_.*\.m3u8$/.test(k) && String(env.writtenFiles.get(k)).includes(':8000/live'));
+  assert.ok(m3u, 'The saved station file points at the resolved stream');
+
+  // Radio Browser: url_resolved first, plain url when it is missing
+  const crb = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/crb.js'), 'utf8');
+  assert.match(crb, /url:\s*json_data\[i\]\.url_resolved\s*\|\|\s*json_data\[i\]\.url/);
+  assert.doesNotMatch(crb, /if \(!json_data\[i\] \|\| !json_data\[i\]\.url_resolved\) continue;/);
+
+  const missing = (a, t, s) => vm.runInContext(`FT_PRO.isMissingTrackMeta(${JSON.stringify(a)}, ${JSON.stringify(t)}, ${JSON.stringify(s)}, '')`, env.ctx);
+  assert.equal(missing('KEXP', 'Where the Music Matters', 'KEXP 90.3 FM'), true);
+  assert.equal(missing('KEXP 90.3 FM', 'Seattle', 'KEXP'), true);
+  assert.equal(missing('Radio Paradise', 'Commercial free', 'Radio Paradise'), true);
+  assert.equal(missing('Queen', 'Bohemian Rhapsody', 'Queen FM'), false, 'A band named like the station is still a song');
+  assert.equal(missing('Kraftwerk', 'Tour de France', 'KEXP 90.3 FM'), false);
+
+  // History skips the station-name "artist" too
+  const hi = createProSandbox({
+    width: 340, height: 420,
+    readFileOverride: (p) => {
+      if (/session_history\.json$/i.test(String(p))) return '[]';
+      if (/stations_catalog\.json$/i.test(String(p))) return JSON.stringify({ stations: [{ id: 'rp', name: 'Radio Paradise', url: 'https://stream.radioparadise.com/aac-320', genre: 'Eclectic' }] });
+      return undefined;
+    },
+    tfMap: { '[%artist%]': 'Radio Paradise', '[%title%]': 'Commercial free', '[%path%]': 'https://stream.radioparadise.com/aac-320' },
+  });
+  hi.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_history.js'));
+  assert.equal(vm.runInContext('FT_PRO.findStation(fb.GetNowPlaying()).name', hi.ctx), 'Radio Paradise', 'Test setup: the stream matches the station');
+  assert.equal(vm.runInContext('entries.length', hi.ctx), 0);
+});

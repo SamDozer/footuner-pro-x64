@@ -7,7 +7,7 @@ const {
     DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
     IDC_ARROW, IDC_HAND, THEME, scalePx, makeFont, makeMonoFont, drawBevelButton,
     safePushClip, safePopClip, evalTF,
-    findStation, ensureDir, openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, STATIONS_DIR,
+    findStation, ensureDir, openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, isStationNameArtist, STATIONS_DIR,
 } = FT_PRO;
 
 const HISTORY_FILE = STATIONS_DIR + 'session_history.json';
@@ -136,6 +136,9 @@ function recordCurrentTrack() {
         artist = split.artist;
         title = split.title;
     }
+
+    // "Station Name - slogan" sent as artist and title is not a song
+    if (artist && st && isStationNameArtist(artist, st.name)) return;
 
     // Filter out station bumpers/taglines and raw URLs on live radio streams when stream hasn't sent an artist tag
     if (!artist) {
