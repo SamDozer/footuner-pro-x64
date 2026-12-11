@@ -2517,6 +2517,7 @@ test('64. Setup window: "Ready to go" installs a separate portable foobar2000 th
       "'args: ' + (Get-SetupArgs 'C:\\a b\\' $true $false $true)",
       "'pack args: ' + (Get-SetupArgs 'C:\\x' $true $false $false 'only')",
       "'pack items: ' + $packBox.Items.Count + ' default ' + $packBox.SelectedIndex",
+      "'esl args: ' + (Get-SetupArgs 'C:\\x' $true $false $false '' $true) + ' | box: ' + $eslBox.Checked",
       "'empty ok: ' + (Test-NewCopyFolder '" + path.join(dir, 'empty') + "')",
       "'missing ok: ' + (Test-NewCopyFolder '" + path.join(dir, 'not yet') + "')",
       "'busy ok: ' + (Test-NewCopyFolder '" + path.join(dir, 'busy') + "')",
@@ -2530,6 +2531,7 @@ test('64. Setup window: "Ready to go" installs a separate portable foobar2000 th
     assert.match(out, /args: .*install\.ps1" -NonInteractive -NewPortableDir "C:\\a b" -Shortcuts\r?$/m, 'A new copy gets its own folder and shortcuts, no -TargetDir');
     assert.match(out, /pack args: .*-TargetDir "C:\\x" -StationPack only\r?$/m);
     assert.match(out, /pack items: 3 default 0/, 'Starter stations stay the default; the recommended list is a choice');
+    assert.match(out, /esl args: .*-TargetDir "C:\\x" -ESLyric \| box: False\r?$/m, 'ESLyric is opt-in');
     assert.match(out, /empty ok: True/);
     assert.match(out, /missing ok: True/);
     assert.match(out, /busy ok: False/, 'Never install into a folder with other files');
@@ -2655,6 +2657,51 @@ test('69. Recommended stations pack: built from the CC0 list, added on request, 
   assert.match(inst, /add_recommended_stations\.flag/);
   const hero = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'), 'utf8');
   assert.match(hero, /const stationBio = \(fb\.IsPlaying && !curArtist && curStation && curStation\.bio\)/);
+});
+
+test('70. Optional ESLyric: off by default, skipped under Smart App Control, own layout, and the Hero passes it the song', () => {
+  // Setup window: a checkbox, off by default, that adds -ESLyric
+  const setup = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
+  assert.match(setup, /if \(\$ESLyric\) \{ \$a \+= ' -ESLyric' \}/);
+  assert.match(setup, /\$eslBox = New-Control CheckBox/);
+  assert.doesNotMatch(setup, /\$eslBox\.Checked = \$true/, 'ESLyric is never picked for the user');
+  assert.match(setup, /VerifiedAndReputablePolicyState[\s\S]*if \(\$sacState -eq 1\) \{\s*\n\s*\$eslBox\.Enabled = \$false/);
+  assert.match(setup, /Get-SetupArgs \$folder [^\n]*\$eslBox\.Checked\)/);
+
+  // Installer: skipped when Smart App Control is on, script control switched on, ESLyric layout only after a good install
+  const inst = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+  assert.match(inst, /\[switch\]\$ESLyric/);
+  assert.match(inst, /if \(\$sac -eq 'on'\) \{\s*\n\s*Write-Host "\[!\] Skipped ESLyric/);
+  assert.match(inst, /Repo = 'ESLyric\/release'[^\n]*Optional = \$true/);
+  assert.match(inst, /if \(\$ok -and \$c\.Id -eq 'foo_uie_eslyric'\) \{[\s\S]*?'enable_script_control'[\s\S]*?\$useESLyric = \$true/);
+  assert.match(inst, /if \(\$useESLyric -and \(Test-Path \$eslFcl\)\) \{ \$dstFcl = \$eslFcl \}/);
+
+  // Layouts: only the ESLyric variant has the ESLyric panel, in place of FooTuner's lyrics panel
+  const eslGuid = Buffer.from('10BB7A54ACD8394C9F8B9C7AF989443D', 'hex'); // 547ABB10-D8AC-4C39-9F8B-9C7AF989443D
+  const main = fs.readFileSync(path.join(ROOT, 'profile/layouts/FooTuner_Pro_x64.fcl'));
+  const esl = fs.readFileSync(path.join(ROOT, 'profile/layouts/FooTuner_Pro_x64_ESLyric.fcl'));
+  assert.equal(main.indexOf(eslGuid), -1);
+  assert.ok(esl.indexOf(eslGuid) > 0);
+  assert.ok(main.includes('footuner_pro_lyrics.js') && !esl.includes('footuner_pro_lyrics.js'));
+  for (const f of ['header', 'stations', 'hero', 'history', 'presets']) assert.ok(esl.includes(`footuner_pro_${f}.js`), f);
+
+  // Hero: sends the cleaned song to ESLyric once it is known; a missing or blocked ESLyric is tried once, then left alone
+  const hero = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'), 'utf8');
+  const fn = hero.match(/let eslControl = null;\r?\nfunction requestESLyric[\s\S]*?\r?\n\}\r?\n/);
+  assert.ok(fn, 'requestESLyric is defined');
+  assert.match(hero, /publishLyrics\('idle'\);\s*\n\s*return;\s*\n\s*\}\s*\n\s*requestESLyric\(cleanA, cleanT\);/);
+  const calls = [];
+  let made = 0;
+  const ok = vm.createContext({ ActiveXObject: function (id) { made++; assert.equal(id, 'ESLyric'); this.RequestLyric = (t, a) => calls.push([t, a]); } });
+  vm.runInContext(fn[0], ok);
+  vm.runInContext("requestESLyric('Meimuna & El Duende', 'Aux gens du vide'); requestESLyric('A', 'B');", ok);
+  assert.deepEqual(calls, [['Aux gens du vide', 'Meimuna & El Duende'], ['B', 'A']], 'RequestLyric takes title first');
+  assert.equal(made, 1, 'One ESLyric object is reused');
+  let tries = 0;
+  const missing = vm.createContext({ ActiveXObject: function () { tries++; throw new Error('not registered'); } });
+  vm.runInContext(fn[0], missing);
+  vm.runInContext("requestESLyric('A', 'B'); requestESLyric('C', 'D');", missing);
+  assert.equal(tries, 1, 'No ESLyric: no error, and no retry on every song');
 });
 
 test('65. Stream links: playlist URLs are resolved when added, Radio Browser keeps the plain url, and a station-name "artist" is not a song', () => {

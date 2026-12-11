@@ -10,6 +10,8 @@ import path from 'node:path';
 
 const ROOT = process.argv[2] || 'd:/foobar2000 Radio';
 const OUT_FCL = path.join(ROOT, 'profile/layouts/FooTuner_Pro_x64.fcl');
+// Same layout with the ESLyric panel in the LYRICS tab (setup's optional ESLyric choice)
+const OUT_FCL_ESLYRIC = path.join(ROOT, 'profile/layouts/FooTuner_Pro_x64_ESLyric.fcl');
 
 function guidToBuf(guidStr) {
     const p = guidStr.replace(/[{}]/g, '').split('-');
@@ -57,6 +59,7 @@ const GUIDS = {
     JSPLITTER: 'B42C29E2-486B-46CF-AA2C-F66FB1201BAD',
     OPENLYRICS: '6E24D0BE-AD68-4BC9-A062-2EC7B353D5BD',
     CONSOLE: '3C85D0A9-19D5-4144-BCC2-949AB764233A',
+    ESLYRIC: '547ABB10-D8AC-4C39-9F8B-9C7AF989443D', // foo_uie_eslyric 1.0.7.0 x64 (from a Columns UI export)
     DATASET_PV_COLUMNS: '2415AAE7-7F5E-4AD8-94E2-1E730A2139EF',
     DATASET_PV_GROUPS: 'A89F68C6-B40A-4200-BA2A-68999F704FFD',
     DATASET_MISC_LAYOUT: '78AA8894-4B2C-477D-B233-E7A7A7663D24',
@@ -209,7 +212,7 @@ function buildColoursDatasetPayload() {
     ]);
 }
 
-function buildLayoutDatasetPayload() {
+function buildLayoutDatasetPayload(withESLyric) {
     const headerData = buildJSplitterPanelData(
         'A1000001-4F54-4750-9A01-000000000001',
         'FooTuner Pro Header',
@@ -247,7 +250,9 @@ function buildLayoutDatasetPayload() {
     ]);
 
     const rightInspector = buildTabStack([
-        { guid: GUIDS.JSPLITTER, data: lyricsData, title: 'LYRICS' },
+        withESLyric
+            ? { guid: GUIDS.ESLYRIC, data: Buffer.alloc(0), title: 'LYRICS' }
+            : { guid: GUIDS.JSPLITTER, data: lyricsData, title: 'LYRICS' },
         { guid: GUIDS.JSPLITTER, data: historyData, title: 'HISTORY' },
         { guid: GUIDS.CONSOLE, data: Buffer.alloc(0), title: 'CONSOLE' },
     ], 0);
@@ -291,7 +296,7 @@ function buildToolbarsDatasetPayload() {
     ]);
 }
 
-function buildFclFile() {
+function buildFclFile(withESLyric = false) {
     const requiredPanels = [
         [GUIDS.VSPLITTER, 'Vertical splitter'],
         [GUIDS.HSPLITTER, 'Horizontal splitter'],
@@ -301,6 +306,7 @@ function buildFclFile() {
         [GUIDS.CONSOLE, 'Console'],
         [GUIDS.MENU_TOOLBAR, 'Menu'],
     ];
+    if (withESLyric) requiredPanels.push([GUIDS.ESLYRIC, 'ESLyric']);
 
     const panelListParts = [u32(requiredPanels.length)];
     for (const [g, name] of requiredPanels) {
@@ -308,13 +314,13 @@ function buildFclFile() {
     }
 
     const coloursData = buildColoursDatasetPayload();
-    const layoutData = buildLayoutDatasetPayload();
+    const layoutData = buildLayoutDatasetPayload(withESLyric);
     const toolbarsData = buildToolbarsDatasetPayload();
 
     const datasets = [
         { guid: GUIDS.DATASET_COLOURS, name: 'Colours (unified)', panelIndices: [], data: coloursData },
         { guid: GUIDS.DATASET_TOOLBARS, name: 'Toolbars', panelIndices: [6], data: toolbarsData },
-        { guid: GUIDS.DATASET_LAYOUT, name: 'Layout', panelIndices: [0, 1, 2, 3, 4, 5], data: layoutData },
+        { guid: GUIDS.DATASET_LAYOUT, name: 'Layout', panelIndices: withESLyric ? [0, 1, 2, 3, 4, 5, 7] : [0, 1, 2, 3, 4, 5], data: layoutData },
         { guid: GUIDS.DATASET_PV_COLUMNS, name: 'Columns', panelIndices: [], data: buildPlaylistColumnsPayload() },
         { guid: GUIDS.DATASET_PV_GROUPS, name: 'Groups', panelIndices: [], data: buildPlaylistGroupsPayload() },
         { guid: GUIDS.DATASET_MISC_LAYOUT, name: 'Misc layout', panelIndices: [], data: buildMiscLayoutPayload() },
@@ -345,3 +351,6 @@ fs.mkdirSync(path.dirname(OUT_FCL), { recursive: true });
 const fclBuf = buildFclFile();
 fs.writeFileSync(OUT_FCL, fclBuf);
 console.log(`Generated official Columns UI v3.7.1 FCL: ${OUT_FCL} (${fclBuf.length} bytes)`);
+const eslBuf = buildFclFile(true);
+fs.writeFileSync(OUT_FCL_ESLYRIC, eslBuf);
+console.log(`Generated ESLyric variant: ${OUT_FCL_ESLYRIC} (${eslBuf.length} bytes)`);

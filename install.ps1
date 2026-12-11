@@ -20,7 +20,8 @@ param(
     [string]$NewPortableDir = '',  # install the official foobar2000 here as a portable copy, then FooTuner into it
     [switch]$Shortcuts,   # add FooTuner shortcuts to the desktop and Start menu
     [ValidateSet('', 'add', 'only')]
-    [string]$StationPack = ''  # add the recommended-radio-streams stations ('only': without the FooTuner starter stations)
+    [string]$StationPack = '',  # add the recommended-radio-streams stations ('only': without the FooTuner starter stations)
+    [switch]$ESLyric      # use the ESLyric panel for lyrics (not code-signed: skipped when Smart App Control is on)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -154,6 +155,15 @@ function Close-QuickSetupDialog([int]$ProcessId, [int]$Seconds = 40) {
         }
     } catch {}
     return $false
+}
+
+# Smart App Control blocks unsigned DLLs such as ESLyric: 'on' blocks, 'evaluation' may switch to 'on' later
+function Get-SmartAppControlState {
+    try {
+        $v = Get-ItemPropertyValue 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -Name VerifiedAndReputablePolicyState -ErrorAction Stop
+        switch ([int]$v) { 0 { return 'off' } 1 { return 'on' } 2 { return 'evaluation' } }
+    } catch {}
+    return 'off'
 }
 
 function New-FooTunerShortcuts([string]$Exe) {
@@ -331,12 +341,15 @@ if ((Test-Path $srcTheme) -and ([IO.Path]::GetFullPath($srcTheme).TrimEnd('\') -
     Copy-Item -Path $srcTheme -Destination (Split-Path -Parent $dstTheme) -Recurse -Force
 }
 
-$srcFcl = Join-Path $SourceRoot 'profile\layouts\FooTuner_Pro_x64.fcl'
 $dstLayouts = Join-Path $profileDir 'layouts'
 $dstFcl = Join-Path $dstLayouts 'FooTuner_Pro_x64.fcl'
-if ((Test-Path $srcFcl) -and ([IO.Path]::GetFullPath($srcFcl) -ine [IO.Path]::GetFullPath($dstFcl))) {
-    New-Item -ItemType Directory -Path $dstLayouts -Force | Out-Null
-    Copy-Item -Path $srcFcl -Destination $dstFcl -Force
+foreach ($fclName in 'FooTuner_Pro_x64.fcl', 'FooTuner_Pro_x64_ESLyric.fcl') {
+    $srcFcl = Join-Path $SourceRoot "profile\layouts\$fclName"
+    $outFcl = Join-Path $dstLayouts $fclName
+    if ((Test-Path $srcFcl) -and ([IO.Path]::GetFullPath($srcFcl) -ine [IO.Path]::GetFullPath($outFcl))) {
+        New-Item -ItemType Directory -Path $dstLayouts -Force | Out-Null
+        Copy-Item -Path $srcFcl -Destination $outFcl -Force
+    }
 }
 Write-Host "[OK] Theme and layout files ready." -ForegroundColor Green
 
@@ -365,11 +378,30 @@ $components = @(
     @{ Id = 'foo_uie_console';   Name = 'Console panel'; Page = 'https://www.foobar2000.org/components/view/foo_uie_console'; Fallback = 'https://www.foobar2000.org/getcomponent/cb012a1bed244d557245ccf06f1ac401/foo_uie_console-3.1.0.x86-x64.fb2k-component' },
     @{ Id = 'foo_utag';          Name = 'foo_utag (station directory search)'; Repo = 'smoralis/foo_utag'; Fallback = 'https://github.com/smoralis/foo_utag/releases/download/1.0.20/foo_utag.1.0.20.fb2k-component'; Optional = $true }
 )
+$useESLyric = $false
+if ($ESLyric) {
+    $sac = Get-SmartAppControlState
+    if ($sac -eq 'on') {
+        Write-Host "[!] Skipped ESLyric: Smart App Control is on, and Windows blocks ESLyric because it is not code-signed." -ForegroundColor Yellow
+        Write-Host "    FooTuner's own lyrics panel is used instead." -ForegroundColor DarkYellow
+    } else {
+        if ($sac -eq 'evaluation') {
+            Write-Host "[i] Smart App Control is in evaluation mode. If Windows turns it on later, it will block ESLyric; run setup again without ESLyric then." -ForegroundColor DarkGray
+        }
+        $components += @{ Id = 'foo_uie_eslyric'; Name = 'ESLyric (lyrics panel)'; Repo = 'ESLyric/release'; Fallback = 'https://github.com/ESLyric/release/releases/download/1.0.7.0/foo_uie_eslyric_1.0.7.0.fb2k-component'; Optional = $true }
+    }
+}
 $allReady = $true
 if ($SkipUtag) { $components = @($components | Where-Object { $_.Id -ne 'foo_utag' }) }
 foreach ($c in $components) {
     $ok = Install-GitHubComponent -Id $c.Id -DisplayName $c.Name -Repo $c.Repo -PageUrl $c.Page -FallbackUrl $c.Fallback -CompRoot $compRoot
     if (-not $ok -and -not $c.Optional) { $allReady = $false }
+    if ($ok -and $c.Id -eq 'foo_uie_eslyric') {
+        # Lets FooTuner pass identified songs to ESLyric (its script interface is off by default)
+        $eslSwitch = Join-Path (Join-Path $compRoot 'foo_uie_eslyric') 'enable_script_control'
+        if (-not (Test-Path $eslSwitch)) { New-Item -ItemType File -Path $eslSwitch -Force | Out-Null }
+        $useESLyric = $true
+    }
 }
 
 # Build native Windows SMTC / Pano Scrobbler bridge (FooTuner_SMTC.exe) using built-in .NET csc.exe
@@ -384,7 +416,8 @@ if ((Test-Path $smtcSrc) -and (Test-Path $cscExe) -and (Test-Path $winMedia) -an
     if ($needsBuild) {
         Write-Host "[..] Building Windows Media / Pano Scrobbler SMTC bridge (FooTuner_SMTC.exe)..." -ForegroundColor Cyan
         try {
-            Stop-Process -Name FooTuner_SMTC -Force -ErrorAction SilentlyContinue
+            # Only this copy's bridge: another FooTuner on the PC keeps its media keys
+            Get-Process FooTuner_SMTC -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($_.Path -ieq $smtcExe) } | Stop-Process -Force -ErrorAction SilentlyContinue
             & $cscExe /nologo /target:winexe /out:$smtcExe `
                 /r:'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.dll' `
                 /r:'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.InteropServices.WindowsRuntime.dll' `
@@ -464,6 +497,8 @@ if (-not $allReady) {
 if ($Shortcuts) { New-FooTunerShortcuts $fbExe }
 
 # Import official Columns UI .fcl layout and launch foobar2000
+$eslFcl = Join-Path $dstLayouts 'FooTuner_Pro_x64_ESLyric.fcl'
+if ($useESLyric -and (Test-Path $eslFcl)) { $dstFcl = $eslFcl }
 if (-not $SkipImport -and (Test-Path $dstFcl)) {
     Write-Host "`n[..] Importing dark FM receiver layout and launching foobar2000..." -ForegroundColor Cyan
     Write-Host "     Note: this sets Columns UI playlist columns to Stream / Time and hides the status pane (View > Status pane brings it back)." -ForegroundColor DarkGray

@@ -703,6 +703,19 @@ function publishLyrics(state, artist, title, path) {
     try { window.NotifyOthers('footuner_lyrics', JSON.stringify(lyricsState)); } catch (e) {}
 }
 
+// Optional ESLyric panel (setup's ESLyric choice): give it the song too, since it cannot see
+// songs found by the live APIs or Shazam. Missing, blocked or script control off: stays quiet.
+let eslControl = null;
+function requestESLyric(artist, title) {
+    if (eslControl === false) return;
+    try {
+        if (!eslControl) eslControl = new ActiveXObject('ESLyric');
+        eslControl.RequestLyric(title, artist);
+    } catch (e) {
+        eslControl = false;
+    }
+}
+
 function cacheCleanRadioLyrics(artist, title, token) {
     const cleanA = cleanRadioMeta(artist);
     const cleanT = cleanRadioMeta(title);
@@ -711,6 +724,7 @@ function cacheCleanRadioLyrics(artist, title, token) {
         publishLyrics('idle');
         return;
     }
+    requestESLyric(cleanA, cleanT);
     const txtPath = LYRICS_DIR + stem + '.txt';
     const lrcPath = LYRICS_DIR + stem + '.lrc';
 

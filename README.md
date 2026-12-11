@@ -9,7 +9,7 @@
 [![Tests: 51 Passing](https://img.shields.io/badge/Tests-51%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
 
-> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v2.11.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics, Console panel, plus the optional foo_utag), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads 22 ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
+> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v2.12.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics, Console panel, plus the optional foo_utag), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads 22 ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
 
 > **Upstream Attribution:** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** project by **[smoralis / zeremy](https://github.com/smoralis/footuner)**. This repository modernizes FooTuner for **native 64-bit foobar2000 v2.26+**, replaces deprecated 32-bit components (`foo_spider_monkey_panel`, `foo_uie_eslyric`, `foo_uie_panel_splitter`, `foo_ui_hacks`, `foo_tags`), delivers a **high-contrast Vintage Dark FM Receiver UI** (WCAG 2.2 AA+ legibility), and brings the best discovery workflows from modern open-source radio players (**Traydio**, **PCRadio**, **Tunexori**, **PyRadio**, **Shortwave**) straight into foobar2000.
 
@@ -78,7 +78,7 @@
 
 You do **not** need foobar2000 already, PowerShell commands, or manual plugin hunting:
 
-1. Download and unzip **[FooTuner-Pro-x64-v2.11.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere.
+1. Download and unzip **[FooTuner-Pro-x64-v2.12.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere.
 2. **Double-click `Setup_FooTuner.exe`** (or `Setup_FooTuner.bat`) and press **Install**.
 
 The exe is not code-signed, so Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or use the `.bat`. The setup window asks one question:
@@ -93,7 +93,8 @@ The window also lists each part it installs and why. If something fails, **Copy 
   - **Recommended stations** (470): the hand-picked [recommended-radio-streams](https://github.com/deroverda/recommended-radio-streams) list, sorted into 16 genres. Each station shows its one-line bio in the tuner faceplate.
   - **Both.** The ☰ menu can add or remove the recommended stations at any time. Remove only takes out those stations, never ones you added.
 - Installs optional universal Shazam song ID (`shazamio`, needs Python) only if you tick it. FIP & NTS live song ID work without Python.
-- Imports `FooTuner_Pro_x64.fcl` and launches foobar2000. *(In your own foobar2000, if it asks you to choose a UI module on first boot, pick **Columns UI**.)*
+- Installs the optional ESLyric lyrics panel only if you tick it (see [Lyrics](#lyrics)).
+- Imports `FooTuner_Pro_x64.fcl` (or `FooTuner_Pro_x64_ESLyric.fcl` with ESLyric) and launches foobar2000. *(In your own foobar2000, if it asks you to choose a UI module on first boot, pick **Columns UI**.)*
 
 <details>
 <summary>Manual Install (for users who prefer installing components by hand)</summary>
@@ -126,6 +127,8 @@ You can populate your Station Directory in **four ways**:
 
 The LYRICS tab shows the lyrics FooTuner saves to `profile\lyrics\` for the current song. Scroll with the mouse wheel; right-click to copy them or open the file. Setup still installs OpenLyrics, so you can add its panel back through Columns UI if you prefer it for your local music.
 
+**ESLyric instead (optional).** Tick **ESLyric lyrics panel** in the setup window to put [ESLyric](https://github.com/ESLyric/release) in the LYRICS tab instead of FooTuner's panel. FooTuner passes it each song it knows or identifies, so ESLyric shows lyrics for radio too. ESLyric is not code-signed, so Windows 11 blocks it when Smart App Control is on. Setup then leaves it out and greys out the checkbox. To go back, run setup again without it.
+
 ### Optional Components
 
 None of these are needed to play radio. Install them with `File -> Preferences -> Components -> Install...` if you want the extra feature.
@@ -149,7 +152,8 @@ Importing `FooTuner_Pro_x64.fcl` also sets the Columns UI playlist columns to **
 ```text
 ├── profile/
 │   ├── layouts/
-│   │   └── FooTuner_Pro_x64.fcl           # Official Columns UI v3.7+ Dark Mode + Layout theme
+│   │   ├── FooTuner_Pro_x64.fcl           # Official Columns UI v3.7+ Dark Mode + Layout theme
+│   │   └── FooTuner_Pro_x64_ESLyric.fcl   # Same layout with ESLyric in the LYRICS tab
 │   └── themes/footuner/
 │       ├── bin/                           # Optional station importer scripts (.bat/.vbs) + he.js
 │       ├── starter_stations.json          # The 22 FooTuner starter stations
@@ -164,12 +168,12 @@ Importing `FooTuner_Pro_x64.fcl` also sets the Columns UI playlist columns to **
 │           ├── footuner_pro_history.js    # Right Broadcast Log with 1-click YT lookup & .txt/.csv export
 │           └── footuner_pro_lyrics.js     # Right LYRICS tab: lyrics for known and identified songs
 ├── tools/
-│   ├── build_footuner_pro_layout.mjs      # Generates portable FooTuner_Pro_x64.fcl
+│   ├── build_footuner_pro_layout.mjs      # Generates both FooTuner_Pro_x64 layouts
 │   ├── build_recommended_pack.mjs         # Rebuilds recommended_stations.json from the recommended-radio-streams README
 │   ├── portable_seed/config.sqlite        # Starter foobar2000 settings for a new copy (Columns UI picked)
 │   └── sync_station_catalog.mjs           # Migrates/deduplicates user-data/mtags -> .m3u8 & stations_catalog.json
 ├── tests/
-│   └── footuner_pro_test_suite.mjs        # 69 automated x64, FCL, TDZ, WCAG contrast, HiDPI, GDI+, setup and feature tests
+│   └── footuner_pro_test_suite.mjs        # 70 automated x64, FCL, TDZ, WCAG contrast, HiDPI, GDI+, setup and feature tests
 └── user-data/
     └── settings.example.ini               # Optional Last.fm / Genius API config template
 ```
@@ -187,7 +191,7 @@ node .\tools\build_footuner_pro_layout.mjs
 # 2. Re-sync station catalog from user-data/mtags (pass --check to verify live streams)
 node .\tools\sync_station_catalog.mjs
 
-# 3. Run all 68 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, HiDPI, GDI+, lyrics, CSV/M3U)
+# 3. Run all 70 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, HiDPI, GDI+, lyrics, CSV/M3U)
 node --test .\tests\footuner_pro_test_suite.mjs
 ```
 

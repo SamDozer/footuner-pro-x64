@@ -2,6 +2,14 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v2.12.0] - 2026-12-11
+
+### Added
+- **Optional ESLyric lyrics panel.** A new setup checkbox, off by default, puts [ESLyric](https://github.com/ESLyric/release) 1.0.7.0 in the LYRICS tab instead of FooTuner's panel. FooTuner passes it each song it knows or identifies (live APIs or Shazam), so ESLyric shows lyrics for radio streams too. ESLyric is not code-signed: when Windows Smart App Control is on, setup greys out the checkbox and skips it. Suggested by smoralis.
+
+### Fixed
+- **Setup no longer stops another FooTuner's media-key helper.** Installing into one foobar2000 used to close `FooTuner_SMTC.exe` for every FooTuner on the PC; it now closes only the copy it installs into.
+
 ## [v2.11.0] - 2026-12-11
 
 ### Added
