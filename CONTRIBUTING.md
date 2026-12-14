@@ -17,21 +17,26 @@ Contributions, bug reports, station workflow improvements, and UI polish are wel
 
 | File | Responsibility |
 |---|---|
-| `profile/themes/footuner/js/pro/footuner_pro_theme.js` | Shared WCAG AA dark slate/emerald/amber tokens, `DPI_SCALE`/`scalePx()`, beveled hardware controls, `playStation()` / `openAddedStation()` / `addDirectStation()`, PyRadio CSV & M3U8 parsers, bitmap caching |
-| `profile/themes/footuner/js/pro/footuner_pro_header.js` | Top receiver command deck, lazy-loaded directory modules (`crb.js`, `tunein.js`, `live365.js`, `icecast.js`), transport keys, sleep timer, VFD status window, linear volume fader |
-| `profile/themes/footuner/js/pro/footuner_pro_hero.js` | Static vintage FM tuning dial (`88..108 MHz`), artist-verified cover art, audio telemetry, `SWAP A/T` / `COPY` / `YT SEARCH`, plain-text `.txt` radio lyrics bridge for OpenLyrics |
-| `profile/themes/footuner/js/pro/footuner_pro_stations.js` | Searchable station directory with collapsible `[A-Z]` / `[GRP]` genre groups & `58×58` framed logos |
+| `profile/themes/footuner/js/pro/footuner_pro_theme.js` | Shared WCAG AA+ dual palettes (`Classic Slate` / `Warm Tube`), `DPI_SCALE`/`scalePx()`, tactile keycap bevels, Watchlist store, ad/ident classifier, live adapters (Radio France/NTS/BBC/KEXP/Radio Paradise/SomaFM), Icecast/SHOUTcast dial probes, PyRadio CSV & M3U8 parsers |
+| `profile/themes/footuner/js/pro/footuner_pro_header.js` | Top receiver command deck, lazy-loaded directory modules (`crb.js`, `tunein.js`, `live365.js`, `icecast.js`), transport keys, sleep timer, theme switcher, GitHub Releases update checker, VFD status window, linear volume fader |
+| `profile/themes/footuner/js/pro/footuner_pro_hero.js` | Interactive clickable/scrollable FM dial (`88..108 MHz`), EM34 Magic Eye tuning tube, `Seen HH:MM` / `STALE` freshness telemetry, iTunes + Deezer cover art, Live API/Shazam ID, SMTC bridge, plain-text `.txt` lyrics bridge |
+| `profile/themes/footuner/js/pro/footuner_pro_stations.js` | Searchable station directory with `SCAN` Live Dial probing, collapsible `[A-Z]` / `[GRP]` genre groups & `60×60` framed logos |
 | `profile/themes/footuner/js/pro/footuner_pro_presets.js` | Bottom 100-slot mechanical numbered preset push-buttons (`01`–`13` per bank) |
-| `profile/themes/footuner/js/pro/footuner_pro_history.js` | Broadcast Log timeline with 1-click copy, `[YT]` lookup, and `.txt` export |
-| `tools/build_footuner_pro_layout.mjs` | Generates the official portable Columns UI v3.7+ `profile/layouts/FooTuner_Pro_x64.fcl` |
+| `profile/themes/footuner/js/pro/footuner_pro_history.js` | Broadcast Log (`500` cap) with stats strip, `WATCH` alerts, repeat play counts (`×N`), Time-Jump (`HH:MM`), `TOP` 10 Airplay Charts, 1-click copy, `[YT]` lookup & `.txt`/`.csv` export |
+| `profile/themes/footuner/js/pro/footuner_pro_lyrics.js` | Top-aligned radio lyrics panel with persisted `A-`/`A+` font controls and vertical scrollbar |
+| `profile/themes/footuner/js/pro/footuner_pro_artist.js` | Native dark `ARTIST` biography panel (Deezer portraits + artist-verified Wikipedia summaries + MusicBrainz origin/active/genres + 7-day local cache) |
+| `Setup_FooTuner.ps1` + `tools/setup_launcher.manifest` | Per-Monitor V2 DPI-aware dark WinForms setup window with DWM dark titlebar, 2-card mode selector, and collapsible `Options & Extras` |
+| `tools/build_footuner_pro_layout.mjs` | Generates both official portable Columns UI v3.7+ `.fcl` layouts (`LYRICS \| ARTIST \| HISTORY \| CONSOLE`) |
+| `tools/build_release.ps1` | Compiles `Setup_FooTuner.exe` (embedding `PerMonitorV2` manifest), packages release zip, and writes `SHA256SUMS.txt` |
 | `tools/sync_station_catalog.mjs` | Syncs `user-data/mtags/*/*.tags` → `.m3u8` + `stations_catalog.json` (supports `--check` live stream probing) |
-| `tests/footuner_pro_test_suite.mjs` | 41 automated VM/unit regression tests |
+| `tests/footuner_pro_test_suite.mjs` | 83 automated VM/unit/installer regression tests |
 
 ## Engineering Guardrails (Read Before Opening a PR)
 
 1. **Zero Fake Animations / Zero Idle Timers:** Never add decorative `setInterval` animation loops to JSplitter panels. Keep repaints strictly event-driven (`window.EraseOnRepaint = false`).
 2. **JSplitter (`mozjs-lur-153`) Compatibility:**
-   - Use JS Unicode escapes (`\u00B7`, `\u2605`, `\u266B`) instead of raw UTF-8 punctuation in JSplitter scripts (JSplitter `include()` may read BOM-less UTF-8 as ANSI).
+   - Use JS Unicode escapes (`\u00B7`, `\u2605`, `\u266B`) instead of raw UTF-8 punctuation in JSplitter scripts (JSplitter `include()` reads BOM-less UTF-8 as CP1252/ANSI — enforced by Test 83).
+   - Defer initial `utils.HTTPRequestAsync()` / `utils.DownloadFileAsync()` calls past top-level script evaluation (via `setTimeout` / `inStartupInit` retry), as JSplitter v4.4 rejects async worker calls fired synchronously during panel startup.
    - Guard all GDI+ round-rect arcs so `2 * arc < min(w, h)` (or prefer crisp `FillSolidRect`/`DrawRect` hardware styling).
    - Never assume `samples/complete/js/helpers.js`, `ffprobe.exe`, `jq.exe`, `xidel.exe`, or `streamwriter.exe` exist on a clean clone.
    - Never introduce legacy x86 `/run_main:` CLI flags or `/add` on `playStation()`.

@@ -69,7 +69,7 @@
 | Area | Classic FooTuner (32-bit x86) | FooTuner Pro x64 (64-bit) |
 |---|---|---|
 | **Runtime** | foobar2000 32-bit x86 (`foo_spider_monkey_panel`, `foo_ui_hacks`) | **Native foobar2000 v2.26+ x64** (`PE 0x8664`) with **JSplitter v4.4.4** (`mozjs-lur-153`) |
-| **Visual Design** | Legacy Win32 light-gray toolbars & WinXP panels | **High-Visibility Dark FM Receiver UI** (`#0d1017` / `#131722` / `#22c55e` / `#f59e0b`) via Columns UI v3.7+ Dark Mode + 5 custom responsive Pro panels |
+| **Visual Design** | Legacy Win32 light-gray toolbars & WinXP panels | **High-Visibility Dark FM Receiver UI** (`Classic Slate` + `Warm Tube` presets, interactive dial, Magic Eye tube) via Columns UI v3.7+ Dark Mode + 7 custom responsive Pro panels |
 | **Clean-Install Resilience** | Required bundled `samples/helpers.js`, `ffprobe.exe`, and `foo_runcmd` | **Self-contained JS fallbacks** (zero TDZ/missing-helper crashes on fresh clones, zero-binary direct URL + all 4 directories + pure-JS Icecast XML parser, native `fb.AddLocationsAsync` & `utils.Run`) |
 | **Lyrics** | Legacy `foo_uie_eslyric` v0.3.6 (stuck floating Desktop Lyric, out-of-sync `.lrc` timers) | **FooTuner lyrics panel**, including songs identified by the live APIs or Shazam |
 | **Station Playback** | Dependent on 32-bit `foo_tags` wrappers | Native x64 **`.m3u8` & PyRadio `.csv`** catalog (`tools/sync_station_catalog.mjs` + in-app Import/Export) |
@@ -84,12 +84,21 @@ You do **not** need foobar2000 already, PowerShell commands, or manual plugin hu
 1. Download and unzip **[FooTuner-Pro-x64-v2.50.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere.
 2. **Double-click `Setup_FooTuner.exe`** (or `Setup_FooTuner.bat`) and press **Install**.
 
-The exe is not code-signed, so Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or use the `.bat`. The setup window asks one question:
+The exe is not code-signed, so Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or use the `.bat`. The Per-Monitor V2 DPI-aware dark setup window gives you two clean options:
 
-- **Ready to go (recommended).** Setup downloads the official 64-bit foobar2000 from foobar2000.org (it checks the installer's signature), installs it as a *portable* copy in its own folder (`%LOCALAPPDATA%\Programs\FooTuner` unless you change it), adds FooTuner to it, and puts a **FooTuner** shortcut on the desktop and in the Start menu. A portable copy keeps all its settings inside that folder, so any other foobar2000 on the PC stays exactly as it is, and deleting the folder removes FooTuner. It opens straight into FooTuner, with no "choose a user interface" question.
-- **Add it to a foobar2000 I already use.** For foobar2000 users: pick your 64-bit foobar2000 v2.26+ folder (a normal install in Program Files or a portable one). FooTuner replaces that player's Columns UI layout. Setup picks this option for you when it finds a foobar2000 that already has FooTuner, so running setup again updates it.
+- **Fresh Portable Copy (recommended).** Setup downloads the official 64-bit foobar2000 from foobar2000.org (it verifies the Authenticode signature), installs it as a *portable* copy in its own folder (`%LOCALAPPDATA%\FooTuner` unless you change it), adds FooTuner to it, and puts a **FooTuner** shortcut on the desktop and in the Start menu. Any existing foobar2000 on your PC stays untouched, and deleting the folder removes FooTuner completely. It opens straight into FooTuner with no "choose a user interface" prompt.
+- **Existing foobar2000.** For existing 64-bit foobar2000 v2.26+ users (Standard or Portable). Setup auto-detects your installation and updates its Columns UI layout.
 
-The window also lists each part it installs and why. If something fails, **Copy log** gives you the text to paste into an issue. Setup then:
+Expand **Options & Extras** to pick your station pack, toggle `foo_utag`, enable optional Python `shazamio`, or opt into the advanced ESLyric variant. Click **Show log** at any time (or automatically on error) to inspect full setup output.
+
+<details>
+<summary>Dark FM Setup Installer Preview (Per-Monitor V2 DPI-Aware)</summary>
+
+![FooTuner Pro x64 — Dark Setup Window](docs/screenshots/setup-window-dark.png)
+
+</details>
+
+Setup then:
 - Downloads and installs **Columns UI**, **JSplitter**, **OpenLyrics**, the **Console panel** and the optional **foo_utag** (x64) from their official GitHub Releases / foobar2000.org pages if missing. If foo_utag fails to download, setup still finishes.
 - Copies the dark FM receiver theme and the stations you pick in the **Stations** list:
   - **FooTuner starter stations** (22, the default): FIP and five FIP channels, NTS 1 & 2, two NTS Infinite Mixtapes, SomaFM, Radio Paradise, WFMU, KEXP, Worldwide FM, dublab, KCRW Eclectic 24, BBC Radio 6 Music, Radio alHara, Oroko Radio, Le Grigri.
@@ -165,20 +174,24 @@ Importing `FooTuner_Pro_x64.fcl` also sets the Columns UI playlist columns to **
 │       ├── recommended_stations.json      # 470 stations from recommended-radio-streams (CC0), with genre and bio
 │       ├── images/                        # Theme icons and stubs
 │       └── js/pro/
-│           ├── footuner_pro_theme.js      # Shared WCAG AA+ dark tokens, catalog/M3U8/CSV I/O, ICY parser
-│           ├── footuner_pro_header.js     # Top command bar, lazy directories, sleep timer, transport & volume
-│           ├── footuner_pro_hero.js       # Vintage FM dial faceplate, telemetry, YT/Copy buttons & lyrics bridge
-│           ├── footuner_pro_stations.js   # Left searchable station sidebar with collapsible genre groups
+│           ├── footuner_pro_theme.js      # Dual WCAG AA+ themes (Slate/Warm Tube), Watchlist, ad/ident filter, live adapters & dial probes
+│           ├── footuner_pro_header.js     # Top command deck, directories, sleep timer, theme switcher & GitHub Releases updater
+│           ├── footuner_pro_hero.js       # Interactive 88-108 MHz FM dial, EM34 Magic Eye, Seen/STALE telemetry, cover art & lyrics bridge
+│           ├── footuner_pro_stations.js   # Left searchable station sidebar with Live Dial Scan (SCAN) & collapsible genre groups
 │           ├── footuner_pro_presets.js    # Bottom responsive 100-slot QuickPresets Pro hardware dock
-│           ├── footuner_pro_history.js    # Right Broadcast Log with 1-click YT lookup & .txt/.csv export
-│           └── footuner_pro_lyrics.js     # Right LYRICS tab: lyrics for known and identified songs
+│           ├── footuner_pro_history.js    # Right Broadcast Log: stats strip, Watchlist, Time-Jump, Top 10 Airplay Charts & export
+│           ├── footuner_pro_lyrics.js     # Right LYRICS tab: top-aligned unsynced lyrics with persisted A-/A+ sizing & scrollbar
+│           └── footuner_pro_artist.js     # Right ARTIST tab: zero-key Deezer portraits, Wikipedia bios & MusicBrainz metadata
+├── Setup_FooTuner.ps1                     # Per-Monitor V2 DPI-aware dark FM setup window (WinForms + DWM dark titlebar)
 ├── tools/
-│   ├── build_footuner_pro_layout.mjs      # Generates both FooTuner_Pro_x64 layouts
+│   ├── build_footuner_pro_layout.mjs      # Generates both FooTuner_Pro_x64 layouts (LYRICS | ARTIST | HISTORY | CONSOLE)
+│   ├── build_release.ps1                  # Compiles Setup_FooTuner.exe (with PerMonitorV2 manifest), release zip & SHA256SUMS
+│   ├── setup_launcher.manifest            # Windows 10/11 PerMonitorV2 DPI manifest embedded into Setup_FooTuner.exe
 │   ├── build_recommended_pack.mjs         # Rebuilds recommended_stations.json from the recommended-radio-streams README
 │   ├── portable_seed/config.sqlite        # Starter foobar2000 settings for a new copy (Columns UI picked)
 │   └── sync_station_catalog.mjs           # Migrates/deduplicates user-data/mtags -> .m3u8 & stations_catalog.json
 ├── tests/
-│   └── footuner_pro_test_suite.mjs        # 70 automated x64, FCL, TDZ, WCAG contrast, HiDPI, GDI+, setup and feature tests
+│   └── footuner_pro_test_suite.mjs        # 83 automated x64, FCL, TDZ, WCAG contrast, HiDPI, GDI+, setup and feature tests
 └── user-data/
     └── settings.example.ini               # Optional Last.fm / Genius API config template
 ```
@@ -196,7 +209,7 @@ node .\tools\build_footuner_pro_layout.mjs
 # 2. Re-sync station catalog from user-data/mtags (pass --check to verify live streams)
 node .\tools\sync_station_catalog.mjs
 
-# 3. Run all 70 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, HiDPI, GDI+, lyrics, CSV/M3U)
+# 3. Run all 83 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, HiDPI, GDI+, Artist/Lyrics, Dial Scan, setup)
 node --test .\tests\footuner_pro_test_suite.mjs
 ```
 

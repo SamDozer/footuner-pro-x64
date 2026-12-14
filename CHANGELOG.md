@@ -22,7 +22,12 @@ All notable changes to **FooTuner Pro x64** are documented here.
 - **Top-Aligned Lyrics Panel Polish:** Added persisted `A-` / `A+` font-size buttons and a vertical scrollbar to `footuner_pro_lyrics.js`, keeping unsynced radio lyrics pinned to the top on every track change.
 
 ### Fixed
-- **JSplitter CP1252 mojibake & startup async guards:** Enforced pure-ASCII `\uXXXX` escapes across all Pro JS panels and deferred initial async artist requests cleanly past JSplitter panel initialization.
+- **Unsynced lyrics hanging at the bottom on live radio streams:** Pinned `footuner_pro_lyrics.js` strictly to `scrollY = 0` on every track change and documented the 1-setting fix for OpenLyrics / ESLyric proportional auto-scroll when radio stream duration is `?`.
+- **Artist panel startup network deferral:** Fixed `utils.HTTPRequestAsync()` throwing when invoked synchronously during first-open JSplitter tab initialization (`inStartupInit` + `setTimeout` retry + `MSXML2.ServerXMLHTTP.6.0` fallback).
+- **Wikipedia artist bio accuracy:** Added normalized artist-title verification (`wikiTitleMatchesArtist`) on Wikipedia REST and fallback search results so artists without an English Wikipedia article never display an unrelated musician's biography.
+- **JSplitter CP1252 mojibake guard:** Replaced raw UTF-8 middots/dashes/stars with `\uXXXX` escapes across all Pro JS panels and added an automated pure-ASCII regression test.
+- **Installer DPI clipping & dark UI defects:** Fixed fixed-pixel 730px WinForms window clipping off-screen at 150% DPI on 1080p displays, bright white Win32 titlebar, clipped mode-card subtitles, `&` mnemonic stripping on the Options toggle, and unreadable black-on-dark disabled `Browse...` button labels.
+- **History scroll hit-testing offset:** Updated Broadcast Log `YT` hit-testing and Test 41 to account cleanly for the new stats strip (`LIST_TOP = HEADER_H + STATS_H`).
 
 ## [v2.12.0] - 2026-12-11
 
