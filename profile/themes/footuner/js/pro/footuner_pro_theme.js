@@ -48,27 +48,51 @@ const FT_PRO = (function () {
         return (((alpha & 0xFF) << 24) | (col & 0x00FFFFFF)) >>> 0;
     }
 
-    // OLED Dark Audio Tokens (WCAG 2.2 AA+ high-visibility contrast ratios against #0d1017 / #131722)
-    const THEME = {
-        canvas: RGB(13, 16, 23),        // #0d1017
-        surface1: RGB(19, 23, 34),      // #131722
-        surface2: RGB(26, 32, 48),      // #1a2030
-        surface3: RGB(35, 43, 62),      // #232b3e
-        surfaceActive: RGB(28, 38, 56), // #1c2638
-        border: RGB(51, 65, 85),        // #334155 (crisp hardware bezel)
-        borderSoft: RGB(38, 50, 70),    // #263246
-        textPrimary: RGB(248, 250, 252),// #f8fafc (contrast >16:1)
-        textSecondary: RGB(203, 213, 225), // #cbd5e1 (contrast ~11.8:1)
-        textMuted: RGB(148, 163, 184),  // #94a3b8 (contrast ~6.9:1, WCAG AA+)
-        accent: RGB(34, 197, 94),       // #22c55e (Audio Play Green)
-        accentDim: RGB(22, 163, 74),    // #16a34a
-        accentSoft: RGBA(34, 197, 94, 38),
-        amber: RGB(245, 158, 11),       // #f59e0b (Warm tungsten amber)
-        danger: RGB(239, 68, 68),       // #ef4444 (REC indicator)
-        info: RGB(56, 189, 248),        // #38bdf8 (Stream metadata badge)
-        white: RGB(255, 255, 255),
-        black: RGB(0, 0, 0),
+    // Dual Dark Receiver Palettes (Classic Slate default + Warm Tube vintage night; both WCAG 2.2 AA+ >= 4.5:1)
+    const THEME_PRESETS = {
+        slate: {
+            canvas: RGB(13, 16, 23),        // #0d1017
+            surface1: RGB(19, 23, 34),      // #131722
+            surface2: RGB(26, 32, 48),      // #1a2030
+            surface3: RGB(35, 43, 62),      // #232b3e
+            surfaceActive: RGB(28, 38, 56), // #1c2638
+            border: RGB(51, 65, 85),        // #334155
+            borderSoft: RGB(38, 50, 70),    // #263246
+            textPrimary: RGB(248, 250, 252),// #f8fafc
+            textSecondary: RGB(203, 213, 225), // #cbd5e1
+            textMuted: RGB(148, 163, 184),  // #94a3b8
+            accent: RGB(34, 197, 94),       // #22c55e
+            accentDim: RGB(22, 163, 74),    // #16a34a
+            accentSoft: RGBA(34, 197, 94, 38),
+            amber: RGB(245, 158, 11),       // #f59e0b
+            danger: RGB(239, 68, 68),       // #ef4444
+            info: RGB(56, 189, 248),        // #38bdf8
+            white: RGB(255, 255, 255),
+            black: RGB(0, 0, 0),
+        },
+        warm_tube: {
+            canvas: RGB(18, 14, 9),         // #120e09
+            surface1: RGB(27, 21, 14),      // #1b150e
+            surface2: RGB(38, 30, 20),      // #261e14
+            surface3: RGB(52, 41, 28),      // #34291c
+            surfaceActive: RGB(45, 34, 20), // #2d2214
+            border: RGB(88, 70, 50),        // #584632
+            borderSoft: RGB(60, 47, 33),    // #3c2f21
+            textPrimary: RGB(247, 240, 230),// #f7f0e6
+            textSecondary: RGB(223, 211, 195), // #dfd3c3
+            textMuted: RGB(181, 164, 143),  // #b5a48f
+            accent: RGB(34, 197, 94),       // #22c55e (Magic-eye phosphor green)
+            accentDim: RGB(22, 163, 74),    // #16a34a
+            accentSoft: RGBA(34, 197, 94, 42),
+            amber: RGB(245, 158, 11),       // #f59e0b (Tungsten dial glow)
+            danger: RGB(239, 68, 68),       // #ef4444
+            info: RGB(56, 189, 248),        // #38bdf8
+            white: RGB(255, 255, 255),
+            black: RGB(0, 0, 0),
+        },
     };
+    let _activeThemePreset = 'slate';
+    const THEME = Object.assign({}, THEME_PRESETS.slate);
 
     const FONT_FAMILY = 'Segoe UI';
     const MONO_FAMILY = 'Consolas';
@@ -88,20 +112,25 @@ const FT_PRO = (function () {
         return gdi.Font(MONO_FAMILY, px, bold ? 1 : 0);
     }
 
-    // Tactile vintage Hi-Fi receiver hardware push-button (crisp 2px bevel, zero SaaS pill bloat)
+    // Tactile vintage Hi-Fi receiver hardware keycap button (2px machined bevel + optional glowing LED jewel)
     function drawBevelButton(gr, x, y, w, h, fillCol, borderCol, pressed, ledCol) {
         if (w <= 2 || h <= 2) return;
         gr.SetSmoothingMode(0);
         gr.FillSolidRect(x, y, w, h, fillCol);
-        if (w > 4 && h > 4) {
-            // Subtle machined top highlight / bottom shadow (inverted when pressed)
-            const topEdge = pressed ? RGBA(0, 0, 0, 90) : RGBA(255, 255, 255, 22);
-            const botEdge = pressed ? RGBA(255, 255, 255, 16) : RGBA(0, 0, 0, 80);
+        if (w > 4 && h > 5) {
+            // Subtle machined top highlight & recessed 2px keycap lower lip (inverts cleanly when pressed)
+            const topEdge = pressed ? RGBA(0, 0, 0, 115) : RGBA(255, 255, 255, 30);
+            const botEdge = pressed ? RGBA(255, 255, 255, 18) : RGBA(0, 0, 0, 105);
             gr.FillSolidRect(x + 1, y + 1, w - 2, 1, topEdge);
+            gr.FillSolidRect(x + 1, y + 1, 1, h - 2, pressed ? RGBA(0, 0, 0, 75) : RGBA(255, 255, 255, 16));
             gr.FillSolidRect(x + 1, y + h - 2, w - 2, 1, botEdge);
+            if (!pressed && h > 10) gr.FillSolidRect(x + 1, y + h - 3, w - 2, 1, RGBA(0, 0, 0, 48));
         }
         if (ledCol !== null && ledCol !== undefined && w > 8 && h > 6) {
             gr.FillSolidRect(x + 3, y + 2, w - 6, 2, ledCol);
+            if (w >= 26 && h >= 18) {
+                gr.FillSolidRect(x + 4, y + 5, 3, 3, ledCol);
+            }
         }
         if (borderCol !== null && borderCol !== undefined) {
             gr.DrawRect(x, y, w - 1, h - 1, 1, borderCol);
@@ -205,12 +234,151 @@ const FT_PRO = (function () {
     const _fbRootLow = String(fb.FoobarPath || '').toLowerCase();
     const _profLow = String(fb.ProfilePath || '').toLowerCase();
     const IS_PORTABLE_LAYOUT = !!(_fbRootLow && _profLow.indexOf(_fbRootLow) === 0);
+    const APP_VERSION = '2.50.0';
+    const GITHUB_REPO = 'SamDozer/footuner-pro-x64';
     const USER_DATA_DIR = IS_PORTABLE_LAYOUT ? (fb.FoobarPath + 'user-data\\') : (fb.ProfilePath + 'user-data\\');
+    const SETTINGS_INI_PATH = USER_DATA_DIR + 'settings.ini';
     const STATIONS_DIR = USER_DATA_DIR + 'stations\\';
     const CATALOG_PATH = STATIONS_DIR + 'stations_catalog.json';
+    const WISHLIST_PATH = STATIONS_DIR + 'wishlist.json';
+    const ARTIST_CACHE_DIR = STATIONS_DIR + 'artist_cache\\';
     const STARTER_CATALOG_PATH = fb.ProfilePath + 'themes\\footuner\\starter_stations.json';
     const MASTER_M3U_PATH = STATIONS_DIR + 'Internet Radio.m3u8';
     const LYRICS_DIR = fb.ProfilePath + 'lyrics\\';
+
+    function getThemePreset() {
+        return _activeThemePreset;
+    }
+
+    function applyThemePreset(name, persist) {
+        const key = (String(name || '').toLowerCase() === 'warm_tube') ? 'warm_tube' : 'slate';
+        _activeThemePreset = key;
+        const src = THEME_PRESETS[key];
+        for (const k of Object.keys(src)) THEME[k] = src[k];
+        if (persist) {
+            try { utils.WriteINI(SETTINGS_INI_PATH, 'ui', 'theme', key); } catch (e) {}
+            try { window.NotifyOthers('footuner_theme_changed', key); } catch (e) {}
+        }
+        return true;
+    }
+
+    // Restore persisted theme preset once on startup (zero I/O during paint)
+    try {
+        const savedTheme = String(utils.ReadINI(SETTINGS_INI_PATH, 'ui', 'theme') || '').trim().toLowerCase();
+        if (savedTheme === 'warm_tube') applyThemePreset('warm_tube', false);
+    } catch (e) {}
+
+    function compareSemver(a, b) {
+        const parse = (v) => {
+            const m = String(v || '').trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
+            return m ? [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)] : null;
+        };
+        const pa = parse(a);
+        const pb = parse(b);
+        if (!pa || !pb) return 0;
+        for (let i = 0; i < 3; i++) {
+            if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+        }
+        return 0;
+    }
+
+    let _watchCache = null;
+    let _watchStamp = 0;
+
+    function normalizeWatchText(s) {
+        let txt = String(s || '');
+        try {
+            if (typeof txt.normalize === 'function') {
+                txt = txt.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+            }
+        } catch (e) {}
+        return txt.toLowerCase().replace(/\s+/g, ' ').trim();
+    }
+
+    function loadWatchlist(force) {
+        const now = Date.now();
+        if (!force && _watchCache && (now - _watchStamp) < 15000) return _watchCache;
+        try {
+            if (utils.FileTest(WISHLIST_PATH, 'e')) {
+                const raw = String(utils.ReadTextFile(WISHLIST_PATH) || '').replace(/^\uFEFF/, '');
+                const parsed = JSON.parse(raw);
+                const list = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.items) ? parsed.items : []);
+                _watchCache = list.map((x) => String(x || '').trim()).filter(Boolean);
+                _watchStamp = now;
+                return _watchCache;
+            }
+        } catch (e) {}
+        _watchCache = _watchCache || [];
+        _watchStamp = now;
+        return _watchCache;
+    }
+
+    function saveWatchlist(items) {
+        const clean = [];
+        const seen = new Set();
+        const arr = Array.isArray(items) ? items : [];
+        for (let i = 0; i < arr.length; i++) {
+            const raw = String(arr[i] || '').trim();
+            const key = normalizeWatchText(raw);
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            clean.push(raw);
+        }
+        try {
+            ensureDir(STATIONS_DIR);
+            utils.WriteTextFile(WISHLIST_PATH, JSON.stringify({
+                version: 1,
+                updatedAt: new Date().toISOString(),
+                items: clean,
+            }, null, 2), false);
+            _watchCache = clean;
+            _watchStamp = Date.now();
+            try { window.NotifyOthers('footuner_watchlist_changed', '1'); } catch (e) {}
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function addWatchEntry(term) {
+        const clean = String(term || '').trim();
+        const key = normalizeWatchText(clean);
+        if (!key || key.length < 2) return false;
+        const list = loadWatchlist(true).slice();
+        if (list.some((x) => normalizeWatchText(x) === key)) return false;
+        list.unshift(clean);
+        return saveWatchlist(list);
+    }
+
+    function removeWatchEntry(term) {
+        const key = normalizeWatchText(term);
+        if (!key) return false;
+        const list = loadWatchlist(true);
+        const next = list.filter((x) => normalizeWatchText(x) !== key);
+        if (next.length === list.length) return false;
+        return saveWatchlist(next);
+    }
+
+    function matchWatchlist(artist, title) {
+        const list = loadWatchlist(false);
+        if (!list.length) return '';
+        const a = normalizeWatchText(artist);
+        const t = normalizeWatchText(title);
+        if (!a && !t) return '';
+        const combo = (a && t) ? (a + ' - ' + t) : (a || t);
+        for (let i = 0; i < list.length; i++) {
+            const term = normalizeWatchText(list[i]);
+            if (!term || term.length < 2) continue;
+            if (term.length < 4) {
+                if (a === term || t === term) return list[i];
+                continue;
+            }
+            if ((a && a.indexOf(term) !== -1) || (t && t.indexOf(term) !== -1) || combo.indexOf(term) !== -1) {
+                return list[i];
+            }
+        }
+        return '';
+    }
 
     let _catalogCache = null;
     let _catalogStamp = 0;
@@ -1040,22 +1208,90 @@ const FT_PRO = (function () {
         return false;
     }
 
+    const AD_BREAK_RE = /\b(commercial\s*break|advertisement|advert|ad\s*break|sponsor(?:ed\s+by)?|back\s+after\s+these\s+messages|news\s+update|weather\s+update|traffic\s+update|hourly\s+news|promo(?:tion)?|jingle)\b/i;
+    const IDENT_RE = /\b(station\s*id(?:ent)?|you(?:'re|\s+are)\s+listening\s+to|now\s+streaming|tuned\s+to|call\s+us\s+at|text\s+the\s+studio|visit\s+our\s+website)\b/i;
+
+    function classifyRadioMeta(artist, title, stationName) {
+        const a = String(artist || '').trim();
+        const t = String(title || '').trim();
+        if (!a && !t) return 'empty';
+        const combo = (a + ' ' + t).trim();
+        if (AD_BREAK_RE.test(combo)) return 'ad_break';
+        if (IDENT_RE.test(combo)) return 'ident';
+        if (a && isStationNameArtist(a, stationName)) return 'ident';
+        if (!a && stationName) {
+            const tl = t.toLowerCase();
+            const sl = String(stationName).trim().toLowerCase();
+            if (sl && (tl === sl || tl.indexOf(sl) === 0 || sl.indexOf(tl) === 0)) return 'ident';
+        }
+        return 'song';
+    }
+
     function isMissingTrackMeta(artist, title, stationName, streamUrl) {
         const a = String(artist || '').trim();
         const t = String(title || '').trim();
-        if (a) return isStationNameArtist(a, stationName);
-        if (!t) return true;
+        const cls = classifyRadioMeta(a, t, stationName);
+        if (cls === 'empty' || cls === 'ad_break' || cls === 'ident') return true;
+        if (a) return false;
         const tl = t.toLowerCase();
         if (/^https?:\/\//i.test(tl)) return true;
         if (/\.(aac|aacp|mp3|ogg|opus|flac|m3u8?|pls|asx|xspf|wav)(\?.*)?$/i.test(tl)) return true;
         if (/^(live|stream|radio|icecast|shoutcast|listen|play|audio|hifi|midfi|lofi|live\s+stream|internet\s+radio)$/i.test(tl)) return true;
-        const sl = String(stationName || '').trim().toLowerCase();
-        if (sl && (tl === sl || tl.indexOf(sl) === 0 || sl.indexOf(tl) === 0)) return true;
         if (streamUrl) {
             const slug = String(streamUrl).split('?')[0].split('/').filter(Boolean).pop() || '';
             if (slug && tl === slug.toLowerCase()) return true;
         }
         return false;
+    }
+
+    function buildStationProbePlan(station) {
+        const u = String((station && station.url) || '').trim();
+        if (!/^https?:\/\//i.test(u)) return null;
+        const adapter = resolveLiveMetaAdapter(u);
+        if (adapter) return { kind: 'adapter', adapter: adapter, url: adapter.apiUrl };
+        const m = u.match(/^(https?:\/\/[^/?#]+)(\/[^?#]*)?/i);
+        if (!m) return null;
+        const origin = m[1];
+        const mount = m[2] || '/';
+        if (/\.m3u8(\?|$)/i.test(u)) return null;
+        return { kind: 'icecast', url: origin + '/status-json.xsl', fallbackUrl: origin + '/7.html', mount: mount };
+    }
+
+    function parseIcecastStatusText(bodyText, mountPath, stationName) {
+        const raw = String(bodyText || '').trim();
+        if (!raw) return null;
+        let titleLine = '';
+        if (raw.charAt(0) === '{') {
+            try {
+                const j = JSON.parse(raw);
+                const src = j && j.icestats && j.icestats.source;
+                const list = Array.isArray(src) ? src : (src ? [src] : []);
+                const wantMount = String(mountPath || '').toLowerCase();
+                let hit = list.find((s) => s && s.listenurl && wantMount && String(s.listenurl).toLowerCase().endsWith(wantMount));
+                if (!hit && list.length === 1) hit = list[0];
+                if (hit) {
+                    const a = String(hit.artist || '').trim();
+                    const t = String(hit.title || hit.yp_currently_playing || '').trim();
+                    if (a && t) {
+                        if (classifyRadioMeta(a, t, stationName) !== 'song') return null;
+                        return { artist: a, title: t };
+                    }
+                    titleLine = t;
+                }
+            } catch (e) { return null; }
+        } else {
+            // SHOUTcast /7.html format: <body>listeners,status,peak,max,unique,bitrate,StreamTitle</body>
+            const stripped = raw.replace(/<[^>]+>/g, '').trim();
+            const parts = stripped.split(',');
+            if (parts.length >= 7) {
+                titleLine = parts.slice(6).join(',').trim();
+            }
+        }
+        if (!titleLine) return null;
+        const split = splitIcyArtistTitle('', titleLine, stationName);
+        if (classifyRadioMeta(split.artist, split.title, stationName) !== 'song') return null;
+        if (!split.artist && isMissingTrackMeta('', split.title, stationName, '')) return null;
+        return { artist: split.artist, title: split.title };
     }
 
     const RADIOFRANCE_IDS = {
@@ -1101,6 +1337,20 @@ const FT_PRO = (function () {
         }
         if (/kexp[a-z0-9.-]*\.streamguys1\.com\//.test(low)) {
             return { provider: 'kexp', apiUrl: 'https://api.kexp.org/v2/plays/?limit=1' };
+        }
+        if (low.includes('radioparadise.com/')) {
+            let chan = 0;
+            if (/mellow/i.test(low)) chan = 1;
+            else if (/rock/i.test(low)) chan = 2;
+            else if (/global|world|eclectic/i.test(low)) chan = 3;
+            else if (/beyond/i.test(low)) chan = 5;
+            return { provider: 'radioparadise', chan: chan, apiUrl: 'https://api.radioparadise.com/api/now_playing?chan=' + chan };
+        }
+        if (low.includes('somafm.com/')) {
+            const sm = low.match(/somafm\.com\/([a-z0-9]+?)(?:-\d+|\.(?:pls|m3u|aac|mp3)|$)/i);
+            if (sm && sm[1]) {
+                return { provider: 'somafm', channel: sm[1], apiUrl: 'https://somafm.com/songs/' + sm[1] + '.json' };
+            }
         }
         return null;
     }
@@ -1186,6 +1436,38 @@ const FT_PRO = (function () {
                 coverUrl: String(play.image_uri || play.thumbnail_uri || '').trim(),
                 nextRefreshSec: 60,
                 source: 'kexp',
+            };
+        }
+
+        if (adapter.provider === 'radioparadise') {
+            const artist = String(data.artist || '').trim();
+            const title = String(data.title || '').trim();
+            if (!artist && !title) return null;
+            const rem = Number(data.time || 0);
+            const cover = String(data.cover || data.cover_med || '').trim();
+            return {
+                artist: artist,
+                title: title,
+                album: String(data.album || '').trim(),
+                coverUrl: /^https?:\/\//i.test(cover) ? cover : '',
+                nextRefreshSec: rem > 15 ? Math.max(20, Math.min(240, rem + 4)) : 60,
+                source: 'radioparadise',
+            };
+        }
+
+        if (adapter.provider === 'somafm') {
+            const song = Array.isArray(data.songs) ? data.songs[0] : null;
+            if (!song) return null;
+            const artist = String(song.artist || '').trim();
+            const title = String(song.title || '').trim();
+            if (!artist && !title) return null;
+            return {
+                artist: artist,
+                title: title,
+                album: String(song.album || '').trim(),
+                coverUrl: '',
+                nextRefreshSec: 60,
+                source: 'somafm',
             };
         }
         return null;
@@ -1327,16 +1609,19 @@ const FT_PRO = (function () {
     return {
         DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_WORDBREAK, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
         IDC_ARROW, IDC_HAND, MF_STRING, MF_CHECKED, MF_SEPARATOR,
-        RGB, RGBA, blendCol, withAlpha, THEME, DPI_SCALE, scalePx,
+        RGB, RGBA, blendCol, withAlpha, THEME, getThemePreset, applyThemePreset, DPI_SCALE, scalePx,
         makeFont, makeMonoFont, extractAccentColor, drawRoundedCard, drawBadgePill, drawBevelButton, stationFrequency,
         safePushClip, safePopClip, createFittedBitmap, getCachedLogo, drawBitmapFit,
-        evalTF, USER_DATA_DIR, STATIONS_DIR, CATALOG_PATH, MASTER_M3U_PATH, LYRICS_DIR,
+        evalTF, APP_VERSION, GITHUB_REPO, compareSemver,
+        USER_DATA_DIR, STATIONS_DIR, CATALOG_PATH, WISHLIST_PATH, ARTIST_CACHE_DIR, MASTER_M3U_PATH, LYRICS_DIR,
+        loadWatchlist, saveWatchlist, addWatchEntry, removeWatchEntry, matchWatchlist,
         loadCatalog, saveCatalog, findStation, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
         addDirectStation, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
         readStationPack, countPackStations, countMissingPackStations, addStationPack, removeStationPack, applyStationPackRequest,
-        isMissingTrackMeta, isStationNameArtist, resolveLiveMetaAdapter, parseLiveMetaPayload,
+        classifyRadioMeta, isMissingTrackMeta, isStationNameArtist, resolveLiveMetaAdapter, parseLiveMetaPayload,
+        buildStationProbePlan, parseIcecastStatusText,
         md5Hex, signLastFmParams, formatCompactCount,
     };
 })();

@@ -282,8 +282,9 @@ var FT_HEADER = (function () {
         DT_LEFT: H_LEFT, DT_CENTER: H_CENTER, DT_VCENTER: H_VCENTER, DT_SINGLELINE: H_SINGLE,
         DT_NOPREFIX: H_NOPREFIX, DT_END_ELLIPSIS: H_ELLIPSIS,
         IDC_ARROW: H_ARROW, IDC_HAND: H_HAND,
-        THEME, RGBA, blendCol, withAlpha, scalePx, makeFont, makeMonoFont, drawBevelButton,
-        evalTF, addPlaylistFileNative, addDirectStation, formatSampleRate,
+        THEME, RGBA, blendCol, withAlpha, scalePx, makeFont, makeMonoFont, drawBevelButton, getThemePreset, applyThemePreset,
+        evalTF, APP_VERSION, GITHUB_REPO, compareSemver, openUrlExternal,
+        addPlaylistFileNative, addDirectStation, formatSampleRate,
         exportCatalogToM3u, exportCatalogToCsv, importStationsFromFile,
         countPackStations, countMissingPackStations, addStationPack, removeStationPack,
         MASTER_M3U_PATH, STATIONS_DIR,
@@ -302,8 +303,116 @@ var FT_HEADER = (function () {
     let statusTimer = null;
     let sleepEndMs = 0;
     let sleepTimer = null;
+    let updateBootTimer = null;
     let recordingActive = false;
     let cachedStreamBadge = 'STANDBY';
+    let updateInfo = { available: false, latestTag: '', releaseUrl: 'https://github.com/' + GITHUB_REPO + '/releases/latest', checking: false };
+    const pendingHdrHttp = new Map();
+    let activeSyncHdrHttp = null;
+
+    function isAutoUpdateEnabled() {
+        try { return String(utils.ReadINI(hdrSettingsFile, 'updater', 'auto_check') || '1') !== '0'; } catch (e) { return true; }
+    }
+
+    function hdrHttpGetAsync(url, cb) {
+        const hdrs = { 'User-Agent': 'FooTunerPro/' + APP_VERSION, 'Accept': 'application/vnd.github+json' };
+        try {
+            if (typeof utils.HTTPRequestAsync === 'function') {
+                let handledSync = false;
+                const prev = activeSyncHdrHttp;
+                activeSyncHdrHttp = (st, body) => { handledSync = true; cb(st, body); };
+                let taskId = -1;
+                try {
+                    taskId = utils.HTTPRequestAsync(0, url, JSON.stringify(hdrs));
+                } finally {
+                    activeSyncHdrHttp = prev;
+                }
+                if (handledSync) return;
+                if (typeof taskId === 'number' && taskId >= 0) {
+                    pendingHdrHttp.set(taskId, cb);
+                    return;
+                }
+            }
+        } catch (e) {}
+        try {
+            const xhr = new ActiveXObject('Microsoft.XMLHTTP');
+            xhr.open('GET', url, true);
+            try { xhr.setRequestHeader('User-Agent', 'FooTunerPro/' + APP_VERSION); } catch (e) {}
+            let done = false;
+            xhr.onreadystatechange = function () {
+                if (xhr.readyState === 4 && !done) {
+                    done = true;
+                    let st = 0, txt = '';
+                    try { st = xhr.status; txt = xhr.responseText || ''; } catch (e) {}
+                    cb(st, txt);
+                }
+            };
+            xhr.send();
+        } catch (e) {
+            cb(0, '');
+        }
+    }
+
+    function checkForUpdates(manual) {
+        if (!manual) {
+            if (!isAutoUpdateEnabled()) return false;
+            try {
+                const lastTs = parseInt(String(utils.ReadINI(hdrSettingsFile, 'updater', 'last_check_ts') || '0'), 10) || 0;
+                const cachedTag = String(utils.ReadINI(hdrSettingsFile, 'updater', 'latest_tag') || '').trim();
+                const nowSec = Math.floor(Date.now() / 1000);
+                if (lastTs > 0 && (nowSec - lastTs) < 86400) {
+                    if (cachedTag && compareSemver(cachedTag, APP_VERSION) > 0) {
+                        updateInfo.available = true;
+                        updateInfo.latestTag = cachedTag;
+                        layoutZones();
+                        window.Repaint();
+                    }
+                    return false;
+                }
+            } catch (e) {}
+        }
+        if (updateInfo.checking) return false;
+        updateInfo.checking = true;
+        if (manual) setTempStatus('Checking GitHub releases...');
+        const apiUrl = 'https://api.github.com/repos/' + GITHUB_REPO + '/releases/latest';
+        hdrHttpGetAsync(apiUrl, (st, body) => {
+            updateInfo.checking = false;
+            if (st < 200 || st >= 300 || !body) {
+                if (manual) setTempStatus('Update check failed (check internet)');
+                return;
+            }
+            try {
+                const data = JSON.parse(body);
+                const tag = String((data && data.tag_name) || '').trim();
+                const url = String((data && data.html_url) || '').trim();
+                const nowSec = Math.floor(Date.now() / 1000);
+                try {
+                    utils.WriteINI(hdrSettingsFile, 'updater', 'last_check_ts', String(nowSec));
+                    if (tag) utils.WriteINI(hdrSettingsFile, 'updater', 'latest_tag', tag);
+                } catch (e) {}
+                if (tag && compareSemver(tag, APP_VERSION) > 0) {
+                    updateInfo.available = true;
+                    updateInfo.latestTag = tag;
+                    if (/^https?:\/\//i.test(url)) updateInfo.releaseUrl = url;
+                    layoutZones();
+                    setTempStatus('Update available: ' + tag + ' (click UPDATE)');
+                } else {
+                    updateInfo.available = false;
+                    updateInfo.latestTag = tag || ('v' + APP_VERSION);
+                    layoutZones();
+                    if (manual) setTempStatus('FooTuner Pro v' + APP_VERSION + ' is up to date');
+                }
+            } catch (e) {
+                if (manual) setTempStatus('Could not parse release info');
+            }
+        });
+        return true;
+    }
+
+    function openUpdateRelease() {
+        const url = updateInfo.releaseUrl || ('https://github.com/' + GITHUB_REPO + '/releases/latest');
+        if (openUrlExternal(url)) setTempStatus('Opened GitHub Releases (' + (updateInfo.latestTag || 'latest') + ')');
+    }
 
     try {
         recordingActive = String(utils.ReadINI(hdrSettingsFile, 'streamwriter', 'recording') || '0') === '1';
@@ -543,6 +652,22 @@ var FT_HEADER = (function () {
         rightZones.push({ id: 'act_menu', x: rx, y: cy - Math.floor(menuSz / 2), w: menuSz, h: menuSz, kind: 'icon', icon: 'menu', tip: 'FooTuner Menu & Preferences' });
         rx -= 8;
 
+        if (updateInfo.available && ww >= 520) {
+            const updW = compact ? scalePx(56) : scalePx(72);
+            rx -= updW;
+            rightZones.push({
+                id: 'act_update',
+                x: rx,
+                y: pillY,
+                w: updW,
+                h: pillH,
+                kind: 'update',
+                label: compact ? 'UPD' : ('UPD ' + updateInfo.latestTag.replace(/^v/i, '')),
+                tip: 'New release available: ' + updateInfo.latestTag + ' (click to download)',
+            });
+            rx -= 8;
+        }
+
         const showVolSlider = ww >= 420;
         if (showVolSlider) {
             const volW = ww < 620 ? 54 : (compact ? scalePx(76) : scalePx(104));
@@ -737,6 +862,10 @@ var FT_HEADER = (function () {
             m.AppendMenuItem(packCount ? 0 : 1, 15, packCount ? ('Remove the ' + packCount + ' Recommended Stations') : 'Remove Recommended Stations');
             m.AppendMenuItem(0x800, 0, '');
             sleepSub.AppendTo(m, 0, rem > 0 ? ('Sleep Timer (' + rem + 'm left)') : 'Sleep Timer');
+            m.AppendMenuItem(getThemePreset() === 'warm_tube' ? 8 : 0, 18, 'Theme: Warm Tube (Vintage Night)');
+            m.AppendMenuItem(0x800, 0, '');
+            m.AppendMenuItem(0, 16, updateInfo.available ? ('Download Update (' + updateInfo.latestTag + ')...') : ('Check for Updates (v' + APP_VERSION + ')...'));
+            m.AppendMenuItem(isAutoUpdateEnabled() ? 8 : 0, 17, 'Auto-Check for Updates on Startup');
             m.AppendMenuItem(0x800, 0, '');
             m.AppendMenuItem(0, 3, 'Preferences...');
             m.AppendMenuItem(0, 4, 'View Console');
@@ -766,6 +895,19 @@ var FT_HEADER = (function () {
             else if (idx === 23) setSleepTimer(45);
             else if (idx === 24) setSleepTimer(60);
             else if (idx === 25) setSleepTimer(90);
+            else if (idx === 16) {
+                if (updateInfo.available) openUpdateRelease();
+                else checkForUpdates(true);
+            } else if (idx === 17) {
+                const nextAuto = !isAutoUpdateEnabled();
+                try { utils.WriteINI(hdrSettingsFile, 'updater', 'auto_check', nextAuto ? '1' : '0'); } catch (e) {}
+                setTempStatus(nextAuto ? 'Startup update check enabled' : 'Startup update check disabled');
+            } else if (idx === 18) {
+                const nextTheme = (getThemePreset() === 'warm_tube') ? 'slate' : 'warm_tube';
+                applyThemePreset(nextTheme, true);
+                setTempStatus(nextTheme === 'warm_tube' ? 'Theme: Warm Tube' : 'Theme: Classic Slate');
+                window.Repaint();
+            }
             else if (idx === 3) fb.ShowPreferences();
             else if (idx === 4) fb.ShowConsole();
             else if (idx === 5) window.ShowConfigure();
@@ -773,17 +915,36 @@ var FT_HEADER = (function () {
     }
 
     refreshStreamBadge(false);
+    // Delayed non-blocking startup update check (respects 24h cache & user toggle)
+    if (isAutoUpdateEnabled()) {
+        updateBootTimer = setTimeout(() => {
+            updateBootTimer = null;
+            checkForUpdates(false);
+        }, 8000);
+    }
 
     return {
         setTempStatus,
         refreshStreamBadge,
         setSleepTimer,
         getSleepRemainingMin,
+        checkForUpdates,
+        getUpdateInfo() { return { ...updateInfo }; },
+        on_http_request_done(taskId, success, responseText, status) {
+            const st = success ? (status || 200) : (status || 0);
+            if (activeSyncHdrHttp) { activeSyncHdrHttp(st, responseText || ''); return; }
+            const cb = pendingHdrHttp.get(taskId);
+            if (!cb) return;
+            pendingHdrHttp.delete(taskId);
+            cb(st, responseText || '');
+        },
         getLayoutDebug() {
             return { hitZones: hitZones.slice(), volRect: { ...volRect }, ww, wh };
         },
         unload() {
             if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
+            if (updateBootTimer) { clearTimeout(updateBootTimer); updateBootTimer = null; }
+            pendingHdrHttp.clear();
             clearSleepTimer();
             dragVol = false;
         },
@@ -838,6 +999,10 @@ var FT_HEADER = (function () {
                     drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, bd, isDown || recActive, recActive ? THEME.danger : null);
                     gr.FillSolidRect(z.x + 7, z.y + Math.floor(z.h / 2) - 2, 5, 5, recActive ? THEME.danger : THEME.textMuted);
                     gr.GdiDrawText('REC', fBadge, fg, z.x + 15, z.y, z.w - 18, z.h, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
+                } else if (z.kind === 'update') {
+                    const bg = isDown ? THEME.canvas : (isHot ? THEME.surface3 : THEME.surfaceActive);
+                    drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, THEME.amber, isDown, THEME.amber);
+                    gr.GdiDrawText(z.label, fBadge, THEME.amber, z.x + 2, z.y, z.w - 4, z.h, H_CENTER | H_VCENTER | H_SINGLE | H_ELLIPSIS | H_NOPREFIX);
                 } else if (z.kind === 'icon') {
                     const bg = isDown ? THEME.canvas : (isHot ? THEME.surface3 : THEME.surface2);
                     drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, isHot ? THEME.textMuted : THEME.border, isDown, null);
@@ -851,7 +1016,7 @@ var FT_HEADER = (function () {
             for (let i = 0; i < hitZones.length; i++) {
                 const z = hitZones[i];
                 if (z.id === 'tr_rec' || z.id === 'tr_next') trRight = Math.max(trRight, z.x + z.w);
-                if (z.id === 'act_mute' || z.id === 'act_menu') volLeft = Math.min(volLeft, z.x);
+                if (z.id === 'act_mute' || z.id === 'act_update' || z.id === 'act_menu') volLeft = Math.min(volLeft, z.x);
             }
             if (volRect.w > 0) volLeft = Math.min(volLeft, volRect.x);
             const avail = volLeft - trRight - 24;
@@ -955,6 +1120,9 @@ var FT_HEADER = (function () {
                     case 'dir_icecast':
                         runDirectoryMenu('Icecast', () => icecast_main_menu(), z.x);
                         break;
+                    case 'act_update':
+                        openUpdateRelease();
+                        break;
                     case 'act_menu':
                         showAppMenu(z.x, z.y + z.h);
                         break;
@@ -991,8 +1159,10 @@ function on_playback_dynamic_info_track() { FT_HEADER.refreshStreamBadge(true); 
 function on_library_items_added() { ml_dirty = true; window.NotifyOthers('footuner_reload_stations', '1'); }
 function on_library_items_removed() { ml_dirty = true; window.NotifyOthers('footuner_reload_stations', '1'); }
 function on_locations_added(taskId, handles) { FT_PRO.handleLocationsAdded(taskId, handles); }
+function on_http_request_done(taskId, success, responseText, status) { FT_HEADER.on_http_request_done(taskId, success, responseText, status); }
 function on_notify_data(name, info) {
     if ((name === 'notify' || name === 'tunein') && info) FT_HEADER.setTempStatus(String(info));
+    else if (name === 'footuner_theme_changed') { FT_PRO.applyThemePreset(info, false); window.Repaint(); }
 }
 function _headerScriptUnload() {
     FT_HEADER.unload();

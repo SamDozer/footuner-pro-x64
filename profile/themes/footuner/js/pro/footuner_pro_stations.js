@@ -5,9 +5,10 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 
 const {
     DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
-    IDC_ARROW, IDC_HAND, THEME, withAlpha, scalePx, makeFont, makeMonoFont, drawBevelButton,
+    IDC_ARROW, IDC_HAND, THEME, withAlpha, scalePx, makeFont, makeMonoFont, drawBevelButton, applyThemePreset,
     safePushClip, safePopClip, getCachedLogo, drawBitmapFit,
     loadCatalog, findStation, playStation, handleLocationsAdded, urlsMatch, initialsFromName, colorFromString,
+    buildStationProbePlan, parseLiveMetaPayload, parseIcecastStatusText,
     exportCatalogToM3u, exportCatalogToCsv, importStationsFromFile, STATIONS_DIR, applyStationPackRequest,
 } = FT_PRO;
 
@@ -25,9 +26,16 @@ let downTarget = '';
 let hotSearch = false;
 let hotClear = false;
 let hotGroupBtn = false;
+let hotScanBtn = false;
 let lastMouseX = -1;
 let lastMouseY = -1;
 let activeUrl = '';
+let scanActive = false;
+let scanPending = 0;
+let scanSeq = 0;
+const liveNowPlaying = new Map();
+const pendingScanHttp = new Map();
+let activeSyncScanCb = null;
 
 const logoCache = new Map();
 
@@ -47,6 +55,104 @@ const fInit = makeMonoFont(17, true);
 let searchRect = { x: 10, y: 34, w: 180, h: 32 };
 let clearRect = { x: 0, y: 0, w: 0, h: 0 };
 let groupBtnRect = { x: 0, y: 6, w: 42, h: 22 };
+let scanBtnRect = { x: 0, y: 6, w: 44, h: 22 };
+
+function liveKeyFor(url) {
+    return String(url || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
+}
+
+function getLiveTrackFor(station) {
+    if (!station || !station.url) return '';
+    return liveNowPlaying.get(liveKeyFor(station.url)) || '';
+}
+
+function scanHttpGet(url, cb) {
+    const hdrStr = JSON.stringify({ 'User-Agent': 'FooTunerPro/2.50' });
+    try {
+        if (typeof utils.HTTPRequestAsync === 'function') {
+            let handledSync = false;
+            const prev = activeSyncScanCb;
+            activeSyncScanCb = (st, body) => { handledSync = true; cb(st, body); };
+            let taskId = -1;
+            try { taskId = utils.HTTPRequestAsync(0, url, hdrStr); } finally { activeSyncScanCb = prev; }
+            if (handledSync) return;
+            if (typeof taskId === 'number' && taskId >= 0) {
+                pendingScanHttp.set(taskId, cb);
+                return;
+            }
+        }
+    } catch (e) {}
+    try {
+        let xhr;
+        try { xhr = new ActiveXObject('MSXML2.ServerXMLHTTP.6.0'); } catch (err) { xhr = new ActiveXObject('Microsoft.XMLHTTP'); }
+        xhr.open('GET', url, true);
+        let done = false;
+        xhr.onreadystatechange = function () {
+            if (xhr.readyState === 4 && !done) {
+                done = true;
+                let st = 0, txt = '';
+                try { st = xhr.status; txt = xhr.responseText || ''; } catch (e) {}
+                cb(st, txt);
+            }
+        };
+        xhr.send();
+    } catch (e) {
+        cb(0, '');
+    }
+}
+
+function scanLiveDial() {
+    scanSeq++;
+    const mySeq = scanSeq;
+    const queue = [];
+    const seenPlans = new Set();
+    const sorted = allStations.slice().sort((a, b) => {
+        const pa = buildStationProbePlan(a);
+        const pb = buildStationProbePlan(b);
+        return (pa && pa.kind === 'adapter' ? 0 : 1) - (pb && pb.kind === 'adapter' ? 0 : 1);
+    });
+    for (let i = 0; i < sorted.length && queue.length < 24; i++) {
+        const st = sorted[i];
+        const plan = buildStationProbePlan(st);
+        if (!plan || !plan.url) continue;
+        const k = liveKeyFor(st.url);
+        if (seenPlans.has(k)) continue;
+        seenPlans.add(k);
+        queue.push({ station: st, plan: plan, key: k });
+    }
+    if (!queue.length) return 0;
+    scanActive = true;
+    scanPending = queue.length;
+    window.Repaint();
+
+    let cursor = 0;
+    const pump = () => {
+        while (cursor < queue.length && (cursor - (queue.length - scanPending)) < 4) {
+            const job = queue[cursor++];
+            scanHttpGet(job.plan.url, (stCode, body) => {
+                if (mySeq !== scanSeq) return;
+                let rec = null;
+                if (stCode >= 200 && stCode < 300 && body) {
+                    if (job.plan.kind === 'adapter') rec = parseLiveMetaPayload(job.plan.adapter, body);
+                    else rec = parseIcecastStatusText(body, job.plan.mount, job.station.name);
+                }
+                if (rec && (rec.artist || rec.title)) {
+                    const label = (rec.artist && rec.title) ? (rec.artist + ' - ' + rec.title) : (rec.title || rec.artist);
+                    liveNowPlaying.set(job.key, label);
+                }
+                scanPending = Math.max(0, scanPending - 1);
+                if (scanPending === 0) {
+                    scanActive = false;
+                    try { window.NotifyOthers('notify', 'Dial scan found ' + liveNowPlaying.size + ' live tracks'); } catch (e) {}
+                }
+                window.Repaint();
+                if (cursor < queue.length) pump();
+            });
+        }
+    };
+    pump();
+    return queue.length;
+}
 
 function normalizeGroupName(genre) {
     const raw = String(genre || '').split(/[,/|;]+/)[0].trim();
@@ -100,10 +206,12 @@ function applyFilter() {
     if (!q) {
         filteredStations = allStations.slice();
     } else {
-        filteredStations = allStations.filter((s) =>
-            (s.name && s.name.toLowerCase().indexOf(q) !== -1) ||
-            (s.genre && s.genre.toLowerCase().indexOf(q) !== -1)
-        );
+        filteredStations = allStations.filter((s) => {
+            const liveTxt = getLiveTrackFor(s);
+            return (s.name && s.name.toLowerCase().indexOf(q) !== -1) ||
+                (s.genre && s.genre.toLowerCase().indexOf(q) !== -1) ||
+                (liveTxt && liveTxt.toLowerCase().indexOf(q) !== -1);
+        });
     }
     rebuildDisplayRows();
     clampScroll();
@@ -136,6 +244,7 @@ function on_size(w, h) {
     searchRect = { x: 10, y: scalePx(34), w: Math.max(40, ww - 20), h: scalePx(32) };
     clearRect = { x: searchRect.x + searchRect.w - scalePx(28), y: searchRect.y + 3, w: scalePx(24), h: Math.max(16, searchRect.h - 6) };
     groupBtnRect = { x: Math.max(10, ww - scalePx(52)), y: scalePx(7), w: scalePx(42), h: scalePx(21) };
+    scanBtnRect = { x: Math.max(10, groupBtnRect.x - scalePx(48)), y: scalePx(7), w: scalePx(44), h: scalePx(21) };
     clampScroll();
 }
 
@@ -144,14 +253,27 @@ function on_paint(gr) {
     gr.FillSolidRect(ww - 1, 0, 1, wh, THEME.borderSoft);
     if (ww < 60 || wh < 60) return;
 
-    // 1. Header section title + count + collapsible-groups toggle + recessed search bay (drawn ONCE cleanly)
+    // 1. Header section title + count + SCAN + collapsible-groups toggle + recessed search bay
     gr.SetSmoothingMode(0);
-    const countRight = groupBtnRect.x - 6;
-    const countW = ww >= 210 ? 58 : 0;
-    const titleW = Math.max(20, countRight - countW - 16);
+    const showScan = ww >= 210;
+    const countRight = (showScan ? scanBtnRect.x : groupBtnRect.x) - 6;
+    const countW = ww >= 255 ? 54 : 0;
+    const titleW = Math.max(20, countRight - countW - 14);
     gr.GdiDrawText('STATION DIRECTORY', fSection, THEME.textSecondary, 12, 8, titleW, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     if (countW > 0) {
         gr.GdiDrawText(filteredStations.length + '/' + allStations.length, fSection, THEME.amber, countRight - countW, 8, countW, 20, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    }
+    if (showScan) {
+        const hasLive = liveNowPlaying.size > 0;
+        drawBevelButton(
+            gr,
+            scanBtnRect.x, scanBtnRect.y, scanBtnRect.w, scanBtnRect.h,
+            scanActive ? THEME.surfaceActive : (hotScanBtn ? THEME.surface3 : THEME.surface2),
+            scanActive ? THEME.amber : (hasLive ? THEME.accent : (hotScanBtn ? THEME.textSecondary : THEME.border)),
+            scanActive,
+            scanActive ? THEME.amber : (hasLive ? THEME.accent : null)
+        );
+        gr.GdiDrawText(scanActive ? '...' : 'SCAN', fGroupBtn, scanActive ? THEME.amber : (hasLive || hotScanBtn ? THEME.textPrimary : THEME.textSecondary), scanBtnRect.x, scanBtnRect.y, scanBtnRect.w, scanBtnRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
     if (ww >= 150) {
         drawBevelButton(
@@ -257,9 +379,14 @@ function on_paint(gr) {
             if (s.genre) subParts.push(s.genre);
             if (s.bitrate) subParts.push(s.bitrate + ' kbps');
             if (s.format) subParts.push(s.format.toUpperCase());
+            const liveTrack = getLiveTrackFor(s);
             const nameCol = isActive ? THEME.accent : (s.online === false ? THEME.textMuted : THEME.textPrimary);
-            gr.GdiDrawText(s.name, fName, nameCol, tx, cy + scalePx(12), tw, scalePx(24), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-            gr.GdiDrawText(subParts.join(' \u00B7 ') || 'Internet Radio', fSub, s.online === false ? THEME.textMuted : THEME.textSecondary, tx, cy + scalePx(40), tw, scalePx(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            gr.GdiDrawText(s.name, fName, nameCol, tx, cy + scalePx(10), tw, scalePx(24), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            if (liveTrack) {
+                gr.GdiDrawText('\u266B ' + liveTrack, fSub, THEME.accent, tx, cy + scalePx(38), tw, scalePx(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            } else {
+                gr.GdiDrawText(subParts.join(' \u00B7 ') || 'Internet Radio', fSub, s.online === false ? THEME.textMuted : THEME.textSecondary, tx, cy + scalePx(38), tw, scalePx(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            }
         }
     } finally {
         safePopClip(gr, clipped);
@@ -295,19 +422,25 @@ function inGroupBtnRect(x, y) {
     return ww >= 150 && x >= groupBtnRect.x && x <= groupBtnRect.x + groupBtnRect.w && y >= groupBtnRect.y && y <= groupBtnRect.y + groupBtnRect.h;
 }
 
+function inScanBtnRect(x, y) {
+    return ww >= 210 && x >= scanBtnRect.x && x <= scanBtnRect.x + scanBtnRect.w && y >= scanBtnRect.y && y <= scanBtnRect.y + scanBtnRect.h;
+}
+
 function on_mouse_move(x, y) {
     lastMouseX = x;
     lastMouseY = y;
     const inS = inSearchRect(x, y);
     const inC = inClearRect(x, y);
     const inG = inGroupBtnRect(x, y);
+    const inSc = inScanBtnRect(x, y);
     const idx = rowIndexAt(x, y);
-    if (inS !== hotSearch || inC !== hotClear || inG !== hotGroupBtn || idx !== hotRowIdx) {
+    if (inS !== hotSearch || inC !== hotClear || inG !== hotGroupBtn || inSc !== hotScanBtn || idx !== hotRowIdx) {
         hotSearch = inS;
         hotClear = inC;
         hotGroupBtn = inG;
+        hotScanBtn = inSc;
         hotRowIdx = idx;
-        window.SetCursor((inS || inC || inG || idx >= 0) ? IDC_HAND : IDC_ARROW);
+        window.SetCursor((inS || inC || inG || inSc || idx >= 0) ? IDC_HAND : IDC_ARROW);
         window.Repaint();
     }
 }
@@ -316,10 +449,11 @@ function on_mouse_leave() {
     downTarget = '';
     lastMouseX = -1;
     lastMouseY = -1;
-    if (hotSearch || hotClear || hotGroupBtn || hotRowIdx !== -1) {
+    if (hotSearch || hotClear || hotGroupBtn || hotScanBtn || hotRowIdx !== -1) {
         hotSearch = false;
         hotClear = false;
         hotGroupBtn = false;
+        hotScanBtn = false;
         hotRowIdx = -1;
         window.SetCursor(IDC_ARROW);
         window.Repaint();
@@ -329,6 +463,7 @@ function on_mouse_leave() {
 function on_mouse_lbtn_down(x, y) {
     if (inClearRect(x, y)) { downTarget = 'clear'; return; }
     if (inSearchRect(x, y)) { downTarget = 'search'; return; }
+    if (inScanBtnRect(x, y)) { downTarget = 'scan_dial'; return; }
     if (inGroupBtnRect(x, y)) { downTarget = 'group_toggle'; return; }
     const idx = rowIndexAt(x, y);
     downTarget = idx >= 0 ? ('row:' + idx) : '';
@@ -340,6 +475,10 @@ function on_mouse_lbtn_up(x, y) {
     if (wasTarget === 'clear' && inClearRect(x, y)) {
         filterQuery = '';
         applyFilter();
+        return;
+    }
+    if (wasTarget === 'scan_dial' && inScanBtnRect(x, y)) {
+        scanLiveDial();
         return;
     }
     if (wasTarget === 'group_toggle' && inGroupBtnRect(x, y)) {
@@ -389,6 +528,7 @@ function on_mouse_rbtn_up(x, y) {
         m.AppendMenuItem(0, 6, 'Copy Stream URL');
         m.AppendMenuItem(0x800, 0, '');
     }
+    m.AppendMenuItem(0, 11, 'Scan Dial (What\'s On Air Now)');
     m.AppendMenuItem(groupMode ? 8 : 0, 7, 'Group Stations by Genre (Collapsible)');
     m.AppendMenuItem(0, 8, 'Import Stations (.m3u8 / PyRadio .csv)...');
     m.AppendMenuItem(0, 9, 'Export Catalog to M3U8');
@@ -406,7 +546,8 @@ function on_mouse_rbtn_up(x, y) {
             utils.SetClipboardText(st.url);
             window.NotifyOthers('notify', 'Copied URL: ' + st.name);
         } catch (e) {}
-    } else if (choice === 7) toggleGroupMode();
+    } else if (choice === 11) scanLiveDial();
+    else if (choice === 7) toggleGroupMode();
     else if (choice === 8) {
         try {
             const fp = utils.InputBox(window.ID, 'Path to .m3u / .m3u8 or PyRadio .csv (Name,URL):', 'Import Stations', STATIONS_DIR + 'stations.csv', true);
@@ -435,10 +576,21 @@ function on_playback_stop(reason) {
     window.Repaint();
 }
 function on_locations_added(taskId, handles) { handleLocationsAdded(taskId, handles); }
-function on_notify_data(name) {
+function on_http_request_done(taskId, success, responseText, status) {
+    const st = success ? (status || 200) : (status || 0);
+    if (activeSyncScanCb) { activeSyncScanCb(st, responseText || ''); return; }
+    const cb = pendingScanHttp.get(taskId);
+    if (!cb) return;
+    pendingScanHttp.delete(taskId);
+    cb(st, responseText || '');
+}
+function on_notify_data(name, info) {
     if (name === 'footuner_reload_stations') reloadStations(true);
+    else if (name === 'footuner_theme_changed') { applyThemePreset(info, false); window.Repaint(); }
 }
 function on_script_unload() {
+    scanSeq++;
+    pendingScanHttp.clear();
     logoCache.clear();
 }
 

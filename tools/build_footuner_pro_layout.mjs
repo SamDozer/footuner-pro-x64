@@ -238,6 +238,11 @@ function buildLayoutDatasetPayload(withESLyric) {
         'FooTuner Pro Lyrics',
         'themes\\footuner\\js\\pro\\footuner_pro_lyrics.js'
     );
+    const artistData = buildJSplitterPanelData(
+        'A1000007-4F54-4750-9A07-000000000007',
+        'FooTuner Pro Artist',
+        'themes\\footuner\\js\\pro\\footuner_pro_artist.js'
+    );
     const presetsData = buildJSplitterPanelData(
         'A1000005-4F54-4750-9A05-000000000005',
         'FooTuner Pro Presets',
@@ -253,6 +258,7 @@ function buildLayoutDatasetPayload(withESLyric) {
         withESLyric
             ? { guid: GUIDS.ESLYRIC, data: Buffer.alloc(0), title: 'LYRICS' }
             : { guid: GUIDS.JSPLITTER, data: lyricsData, title: 'LYRICS' },
+        { guid: GUIDS.JSPLITTER, data: artistData, title: 'ARTIST' },
         { guid: GUIDS.JSPLITTER, data: historyData, title: 'HISTORY' },
         { guid: GUIDS.CONSOLE, data: Buffer.alloc(0), title: 'CONSOLE' },
     ], 0);

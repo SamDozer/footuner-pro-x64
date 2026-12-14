@@ -7,12 +7,13 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 const {
     DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
     IDC_ARROW, IDC_HAND, THEME, RGBA, blendCol, withAlpha, scalePx, makeFont, makeMonoFont,
-    extractAccentColor, drawBevelButton, stationFrequency,
+    extractAccentColor, drawBevelButton, stationFrequency, applyThemePreset,
     createFittedBitmap, drawBitmapFit, evalTF,
-    findStation, initialsFromName, ensureDir, sanitizeFilename, cleanRadioMeta,
+    loadCatalog, findStation, playStation, handleLocationsAdded, initialsFromName, ensureDir, sanitizeFilename, cleanRadioMeta,
     openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, formatSampleRate,
     isMissingTrackMeta, resolveLiveMetaAdapter, parseLiveMetaPayload,
     md5Hex, signLastFmParams, formatCompactCount,
+    matchWatchlist, addWatchEntry, removeWatchEntry,
     USER_DATA_DIR, STATIONS_DIR, LYRICS_DIR,
 } = FT_PRO;
 
@@ -58,7 +59,58 @@ let curAlbum = '';
 let curCoverPath = '';
 let curLfmStats = '';
 let curLoved = false;
+let curWatchMatch = '';
+let lastWatchAlertKey = '';
 let lastScrobbledKey = '';
+let trackSeenAtMs = 0;
+let trackSeenLabel = '';
+let dialRect = null;
+let dialScaleX = 0;
+let dialScaleW = 0;
+let dialStations = [];
+let dialHoverEntry = null;
+let dialDragging = false;
+const STALE_TRACK_MS = 15 * 60 * 1000;
+
+function formatSeenTime(ms) {
+    const d = new Date(ms || Date.now());
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+function markTrackSeen() {
+    trackSeenAtMs = Date.now();
+    trackSeenLabel = formatSeenTime(trackSeenAtMs);
+}
+
+function refreshDialStations() {
+    const list = loadCatalog(false);
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+        const s = list[i];
+        if (!s || !s.url) continue;
+        const f = stationFrequency(s);
+        if (f) out.push({ station: s, norm: f.norm, label: f.label });
+    }
+    out.sort((a, b) => a.norm - b.norm);
+    dialStations = out;
+}
+
+function nearestDialStationAtX(x) {
+    if (!dialStations.length) refreshDialStations();
+    if (!dialStations.length || dialScaleW <= 0) return null;
+    const norm = Math.max(0, Math.min(1, (x - dialScaleX) / dialScaleW));
+    let best = dialStations[0];
+    let bestDist = Math.abs(best.norm - norm);
+    for (let i = 1; i < dialStations.length; i++) {
+        const d = Math.abs(dialStations[i].norm - norm);
+        if (d < bestDist) { best = dialStations[i]; bestDist = d; }
+    }
+    return best;
+}
+
+function inDialRect(x, y) {
+    return !!(dialRect && x >= dialRect.x && x <= dialRect.x + dialRect.w && y >= dialRect.y && y <= dialRect.y + dialRect.h);
+}
 let shazamReqId = 0;
 // reqToken of a YT SEARCH that is waiting for the song to be identified (0 = none)
 let pendingYtToken = 0;
@@ -352,45 +404,94 @@ function artistMatchesCandidate(wantArtist, candArtist) {
     return hits >= Math.min(2, wTokens.length);
 }
 
+function fetchDeezerArtwork(artist, title, token, skipCover) {
+    const q = encodeURIComponent((artist + ' ' + title).trim());
+    if (!q) return;
+    const url = 'https://api.deezer.com/search?q=' + q + '&limit=5';
+    httpGetAsync(url, null, (st, body) => {
+        if (token !== reqToken || st !== 200 || !body) return;
+        try {
+            const j = JSON.parse(body);
+            const results = (j && Array.isArray(j.data)) ? j.data : [];
+            for (let i = 0; i < results.length; i++) {
+                const item = results[i];
+                if (!item || !item.album) continue;
+                const candArtist = item.artist && item.artist.name ? String(item.artist.name) : '';
+                if (candArtist && !artistMatchesCandidate(artist, candArtist)) continue;
+                if (!curLfmStats && item.album.title) {
+                    curLfmStats = String(item.album.title).trim().slice(0, 38);
+                    invalidateStaticCard();
+                    window.Repaint();
+                }
+                const cover = String(item.album.cover_xl || item.album.cover_big || item.album.cover_medium || '').trim();
+                if (!skipCover && /^https?:\/\//i.test(cover)) {
+                    downloadImageAsync(cover, nextCoverDest('deezer'), token);
+                }
+                return;
+            }
+        } catch (e) {}
+    });
+}
+
+function evaluateWatchMatch(artist, title) {
+    const hit = matchWatchlist(artist, title);
+    curWatchMatch = hit || '';
+    if (hit) {
+        const key = (String(artist || '') + '|' + String(title || '')).toLowerCase();
+        if (key !== lastWatchAlertKey) {
+            lastWatchAlertKey = key;
+            const label = [artist, title].filter(Boolean).join(' - ');
+            try { window.NotifyOthers('notify', '\u2605 WATCH MATCH: ' + label); } catch (e) {}
+        }
+    }
+    return curWatchMatch;
+}
+
 function fetchItunesArtwork(artist, title, token, skipCover) {
     const q = encodeURIComponent((artist + ' ' + title).trim());
     if (!q) return;
     const url = 'https://itunes.apple.com/search?term=' + q + '&entity=song&limit=5';
     httpGetAsync(url, null, (st, body) => {
-        if (token !== reqToken || st !== 200 || !body) return;
-        try {
-            const j = JSON.parse(body);
-            const results = (j && Array.isArray(j.results)) ? j.results : [];
-            for (let i = 0; i < results.length; i++) {
-                const item = results[i];
-                if (!item) continue;
-                // Require matching artistName whenever provided so unrelated tracks never overwrite station art
-                if (item.artistName && !artistMatchesCandidate(artist, item.artistName)) continue;
-                let changed = false;
-                if (item.primaryGenreName && (!curTags.length || curTags[0] === 'Internet Radio')) {
-                    curTags = [String(item.primaryGenreName).trim()];
-                    changed = true;
-                }
-                if (!curLfmStats) {
-                    const yr = String(item.releaseDate || '').slice(0, 4);
-                    const alb = String(item.collectionName || '').trim();
-                    const infoStr = (alb && /^\d{4}$/.test(yr)) ? (alb + ' (' + yr + ')') : (alb || (/^\d{4}$/.test(yr) ? yr : ''));
-                    if (infoStr) {
-                        curLfmStats = infoStr.slice(0, 38);
+        if (token !== reqToken) return;
+        let matched = false;
+        if (st === 200 && body) {
+            try {
+                const j = JSON.parse(body);
+                const results = (j && Array.isArray(j.results)) ? j.results : [];
+                for (let i = 0; i < results.length; i++) {
+                    const item = results[i];
+                    if (!item) continue;
+                    // Require matching artistName whenever provided so unrelated tracks never overwrite station art
+                    if (item.artistName && !artistMatchesCandidate(artist, item.artistName)) continue;
+                    matched = true;
+                    let changed = false;
+                    if (item.primaryGenreName && (!curTags.length || curTags[0] === 'Internet Radio')) {
+                        curTags = [String(item.primaryGenreName).trim()];
                         changed = true;
                     }
+                    if (!curLfmStats) {
+                        const yr = String(item.releaseDate || '').slice(0, 4);
+                        const alb = String(item.collectionName || '').trim();
+                        const infoStr = (alb && /^\d{4}$/.test(yr)) ? (alb + ' (' + yr + ')') : (alb || (/^\d{4}$/.test(yr) ? yr : ''));
+                        if (infoStr) {
+                            curLfmStats = infoStr.slice(0, 38);
+                            changed = true;
+                        }
+                    }
+                    if (changed) {
+                        invalidateStaticCard();
+                        window.Repaint();
+                    }
+                    if (!skipCover && item.artworkUrl100) {
+                        const hiRes = String(item.artworkUrl100).replace('100x100bb', '600x600bb');
+                        downloadImageAsync(hiRes, nextCoverDest('itunes'), token);
+                    }
+                    return;
                 }
-                if (changed) {
-                    invalidateStaticCard();
-                    window.Repaint();
-                }
-                if (!skipCover && item.artworkUrl100) {
-                    const hiRes = String(item.artworkUrl100).replace('100x100bb', '600x600bb');
-                    downloadImageAsync(hiRes, nextCoverDest('itunes'), token);
-                }
-                return;
-            }
-        } catch (e) {}
+            } catch (e) {}
+        }
+        // Multi-API fallback: if iTunes returned no matching track, try free Deezer search
+        if (!matched && !skipCover) fetchDeezerArtwork(artist, title, token, skipCover);
     });
 }
 
@@ -873,7 +974,7 @@ function applyIdentifiedTrack(rec, token) {
     const nextKey = (artist + '|' + title).toLowerCase();
     curIdSource = String(rec.source || 'shazam');
     idBusy = false;
-    idStatus = (curIdSource === 'radiofrance' || curIdSource === 'bbc' || curIdSource === 'kexp') ? 'LIVE API' : (curIdSource === 'nts' ? 'NTS LIVE' : 'SHAZAM ID');
+    idStatus = (curIdSource === 'radiofrance' || curIdSource === 'bbc' || curIdSource === 'kexp' || curIdSource === 'radioparadise' || curIdSource === 'somafm') ? 'LIVE API' : (curIdSource === 'nts' ? 'NTS LIVE' : 'SHAZAM ID');
 
     if (nextKey !== prevKey) {
         curTrackArtist = artist;
@@ -885,6 +986,8 @@ function applyIdentifiedTrack(rec, token) {
         curLfmStats = '';
         curLoved = false;
         lyricsStatus = '';
+        markTrackSeen();
+        evaluateWatchMatch(artist, title);
         const hasDirectCover = !!(rec.coverUrl && /^https?:\/\//i.test(rec.coverUrl));
         if (hasDirectCover) {
             downloadImageAsync(rec.coverUrl, nextCoverDest('id'), token);
@@ -1112,6 +1215,9 @@ function refreshNowPlaying(force) {
         curCoverPath = '';
         curLfmStats = '';
         curLoved = false;
+        curWatchMatch = '';
+        trackSeenAtMs = 0;
+        trackSeenLabel = '';
         lastTrackKey = '';
         lastStationUrl = '';
         if (wasIdActive) publishSmtcState('stopped');
@@ -1177,6 +1283,9 @@ function refreshNowPlaying(force) {
     curCoverPath = '';
     curLfmStats = '';
     curLoved = false;
+    curWatchMatch = '';
+    trackSeenAtMs = 0;
+    trackSeenLabel = '';
     clearIdentifyTimers();
     if (hadIdSource) publishSmtcState('stopped');
 
@@ -1204,6 +1313,8 @@ function refreshNowPlaying(force) {
 
     const stationName = curStation ? curStation.name : '';
     if (rawA && rawT && rawA.toLowerCase() !== rawT.toLowerCase() && !isMissingTrackMeta(rawA, rawT, stationName, getActiveStreamUrl())) {
+        markTrackSeen();
+        evaluateWatchMatch(rawA, rawT);
         fetchLastFmMeta(rawA, rawT, token);
         cacheCleanRadioLyrics(rawA, rawT, token);
         return;
@@ -1225,33 +1336,66 @@ function on_size(w, h) {
     invalidateStaticCard();
 }
 
-// Draw authentic vintage backlit FM Receiver Frequency Dial Scale (88..108 MHz, static tungsten needle)
-function drawFmTunerDial(gr, x, y, w, h, isLive) {
-    if (w < 120 || h < 22) return;
+// Classic EM34 / EM84 glowing green Magic Eye tube tuning indicator (pure static state, zero timers)
+function drawMagicEye(gr, cx, cy, sz, isLive, isBusy) {
+    if (sz < 10) return;
+    const x = Math.round(cx - sz / 2);
+    const y = Math.round(cy - sz / 2);
+    gr.SetSmoothingMode(4);
+    gr.FillEllipse(x, y, sz, sz, THEME.surface2);
+    const glowCol = isBusy ? THEME.amber : (isLive ? THEME.accent : THEME.borderSoft);
+    const innerPad = Math.max(2, Math.round(sz * 0.14));
+    gr.FillEllipse(x + innerPad, y + innerPad, sz - innerPad * 2, sz - innerPad * 2, glowCol);
+    const slitW = isLive ? Math.max(2, Math.round(sz * 0.14)) : Math.max(4, Math.round(sz * 0.36));
     gr.SetSmoothingMode(0);
-    // Sunken dial glass bezel
+    gr.FillSolidRect(Math.round(cx - slitW / 2), y + innerPad, slitW, sz - innerPad * 2, THEME.canvas);
+    const capSz = Math.max(4, Math.round(sz * 0.34));
+    gr.SetSmoothingMode(4);
+    gr.FillEllipse(Math.round(cx - capSz / 2), Math.round(cy - capSz / 2), capSz, capSz, THEME.surface1);
+    gr.SetSmoothingMode(0);
+}
+
+// Draw interactive vintage backlit FM Receiver Frequency Dial Scale (88..108 MHz + Magic Eye + clickable tuning)
+function drawFmTunerDial(gr, x, y, w, h, isLive) {
+    if (w < 120 || h < 22) {
+        dialRect = null;
+        return;
+    }
+    dialRect = { x: x, y: y, w: w, h: h };
+    if (!dialStations.length) refreshDialStations();
+    gr.SetSmoothingMode(0);
     gr.FillSolidRect(x, y, w, h, THEME.canvas);
-    gr.DrawRect(x, y, w - 1, h - 1, 1, THEME.border);
+    gr.DrawRect(x, y, w - 1, h - 1, 1, dialHoverEntry ? THEME.amber : THEME.border);
     gr.FillSolidRect(x + 1, y + 1, w - 2, 1, RGBA(0, 0, 0, 120));
 
-    const freq = stationFrequency(curStation);
-    const leftPad = 16;
-    const rightReadoutW = w >= 360 ? 156 : (w >= 240 ? 92 : 0);
-    const scaleX = x + leftPad;
-    const scaleW = Math.max(40, w - leftPad - rightReadoutW - 18);
-    const railY = y + h - 6;
-
-    // Subtle horizontal scale rail
-    gr.FillSolidRect(scaleX, railY, scaleW, 1, THEME.border);
-
-    // Parked warm tungsten-amber tuning needle (drawn beneath MHz numerals so 88/108 stay crisp & legible)
-    if (freq) {
-        const nx = scaleX + Math.round(freq.norm * scaleW);
-        gr.FillSolidRect(nx - 1, y + 14, 3, Math.max(6, h - 16), isLive ? THEME.amber : THEME.textMuted);
-        gr.FillSolidRect(nx, y + 2, 1, 12, isLive ? withAlpha(THEME.amber, 120) : withAlpha(THEME.textMuted, 90));
+    const showEye = w >= 220;
+    const eyeSz = showEye ? Math.max(14, Math.min(h - 6, scalePx(20))) : 0;
+    if (showEye) {
+        drawMagicEye(gr, x + 8 + Math.floor(eyeSz / 2), y + Math.floor(h / 2), eyeSz, isLive, idBusy);
     }
 
-    // Graduated vintage FM ticks (88, 92, 96, 100, 104, 108 MHz — high-visibility bright markings)
+    const freq = dialHoverEntry ? { label: dialHoverEntry.label, norm: dialHoverEntry.norm } : stationFrequency(curStation);
+    const leftPad = showEye ? (eyeSz + 20) : 16;
+    const rightReadoutW = w >= 380 ? 172 : (w >= 240 ? 96 : 0);
+    const scaleX = x + leftPad;
+    const scaleW = Math.max(40, w - leftPad - rightReadoutW - 18);
+    dialScaleX = scaleX;
+    dialScaleW = scaleW;
+    const railY = y + h - 6;
+
+    gr.FillSolidRect(scaleX, railY, scaleW, 1, THEME.border);
+    for (let s = 0; s < dialStations.length; s++) {
+        const sx = scaleX + Math.round(dialStations[s].norm * scaleW);
+        gr.FillSolidRect(sx, railY + 1, 1, 3, THEME.borderSoft);
+    }
+
+    if (freq) {
+        const nx = scaleX + Math.round(freq.norm * scaleW);
+        const needleCol = dialHoverEntry ? THEME.amber : (isLive ? THEME.amber : THEME.textMuted);
+        gr.FillSolidRect(nx - 1, y + 14, 3, Math.max(6, h - 16), needleCol);
+        gr.FillSolidRect(nx, y + 2, 1, 12, withAlpha(needleCol, 130));
+    }
+
     const ticks = 20;
     for (let i = 0; i <= ticks; i++) {
         const tx = scaleX + Math.round((i / ticks) * scaleW);
@@ -1265,12 +1409,14 @@ function drawFmTunerDial(gr, x, y, w, h, isLive) {
         }
     }
 
-    // Right engraved digital frequency & STEREO lamp inside dial glass
     if (rightReadoutW > 0) {
         const rx = x + w - rightReadoutW - 8;
         gr.FillSolidRect(rx - 5, y + 4, 1, h - 8, THEME.borderSoft);
-        if (isLive && freq) {
-            const txt = rightReadoutW >= 140 ? (freq.label + ' MHz \u00B7 STEREO') : (freq.label + ' FM');
+        if (dialHoverEntry) {
+            const pTxt = dialHoverEntry.label + ' \u00B7 ' + dialHoverEntry.station.name;
+            gr.GdiDrawText(pTxt, fDialBold, THEME.amber, rx, y, rightReadoutW, h, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        } else if (isLive && freq) {
+            const txt = rightReadoutW >= 150 ? (freq.label + ' MHz \u00B7 STEREO') : (freq.label + ' FM');
             gr.GdiDrawText(txt, fDialBold, THEME.accent, rx, y, rightReadoutW, h, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         } else {
             const txt = freq ? (freq.label + ' MHz') : 'FM STANDBY';
@@ -1372,6 +1518,10 @@ function drawStaticHero(gr) {
         if (genreLabel) segs.push({ text: genreLabel, col: THEME.textSecondary, font: fMeta });
         if (specLabel) segs.push({ text: specLabel, col: THEME.info, font: fMetaBold });
         if (curLfmStats) segs.push({ text: curLfmStats, col: THEME.textSecondary, font: fMeta });
+        if (trackSeenLabel && fb.IsPlaying) {
+            const isStale = trackSeenAtMs > 0 && (Date.now() - trackSeenAtMs) > STALE_TRACK_MS;
+            segs.push({ text: isStale ? ('Seen ' + trackSeenLabel + ' \u00B7 STALE') : ('Seen ' + trackSeenLabel), col: isStale ? THEME.amber : THEME.textMuted, font: isStale ? fMetaBold : fMeta });
+        }
 
         for (let i = 0; i < segs.length; i++) {
             if (mx >= maxRight - 24) break;
@@ -1438,10 +1588,12 @@ function drawStaticHero(gr) {
             sx += bw + btnGap;
         }
 
+        const watchTag = curWatchMatch ? '\u2605 WATCH' : '';
         const lyricsNote = lyricsStatus ? (lyricsStatus + ' \u2197') : '';
-        const rightNote = idStatus ? (lyricsNote ? (idStatus + ' \u00B7 ' + lyricsNote) : idStatus) : (lyricsNote ? ('\u266B ' + lyricsNote) : '');
+        const noteParts = [watchTag, idStatus, lyricsNote ? (idStatus || watchTag ? lyricsNote : ('\u266B ' + lyricsNote)) : ''].filter(Boolean);
+        const rightNote = noteParts.join(' \u00B7 ');
         if (rightNote && sx + scalePx(60) < infoX + infoW) {
-            const noteCol = idBusy ? THEME.amber : THEME.accent;
+            const noteCol = (curWatchMatch || idBusy) ? THEME.amber : THEME.accent;
             gr.GdiDrawText(rightNote, fMetaBold, noteCol, sx + 4, rowY, infoX + infoW - sx - 4, rowH, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             if (lyricsNote) {
                 const noteW = Math.min(infoX + infoW - sx - 4, Math.ceil(gr.CalcTextWidth(rightNote, fMetaBold)));
@@ -1622,9 +1774,23 @@ function cancelPendingYouTube() {
 }
 
 function on_mouse_move(x, y) {
+    if (dialDragging || inDialRect(x, y)) {
+        const nextEntry = nearestDialStationAtX(x);
+        if (nextEntry !== dialHoverEntry || hotStar || hotBtn) {
+            dialHoverEntry = nextEntry;
+            hotStar = 0;
+            hotBtn = '';
+            window.SetCursor(IDC_HAND);
+            invalidateStaticCard();
+            window.Repaint();
+        }
+        return;
+    }
+    const hadDial = !!dialHoverEntry;
+    dialHoverEntry = null;
     const nextStar = starAt(x, y);
     const nextBtn = nextStar ? '' : actionAt(x, y);
-    if (nextStar !== hotStar || nextBtn !== hotBtn) {
+    if (hadDial || nextStar !== hotStar || nextBtn !== hotBtn) {
         hotStar = nextStar;
         hotBtn = nextBtn;
         window.SetCursor((hotStar || hotBtn || lyricsAt(x, y)) ? IDC_HAND : IDC_ARROW);
@@ -1636,7 +1802,10 @@ function on_mouse_move(x, y) {
 function on_mouse_leave() {
     downStar = 0;
     downBtn = '';
-    if (hotStar || hotBtn) {
+    const hadDial = !!(dialHoverEntry || dialDragging);
+    dialHoverEntry = null;
+    dialDragging = false;
+    if (hadDial || hotStar || hotBtn) {
         hotStar = 0;
         hotBtn = '';
         window.SetCursor(IDC_ARROW);
@@ -1646,12 +1815,31 @@ function on_mouse_leave() {
 }
 
 function on_mouse_lbtn_down(x, y) {
+    if (inDialRect(x, y)) {
+        dialDragging = true;
+        dialHoverEntry = nearestDialStationAtX(x);
+        invalidateStaticCard();
+        window.Repaint();
+        return;
+    }
     downStar = starAt(x, y);
     downBtn = downStar ? '' : actionAt(x, y);
     downLyrics = lyricsAt(x, y);
 }
 
 function on_mouse_lbtn_up(x, y) {
+    if (dialDragging) {
+        dialDragging = false;
+        const pick = nearestDialStationAtX(x) || dialHoverEntry;
+        dialHoverEntry = null;
+        invalidateStaticCard();
+        window.Repaint();
+        if (pick && pick.station) {
+            playStation(pick.station);
+            try { window.NotifyOthers('notify', 'Tuned ' + pick.label + ' MHz: ' + pick.station.name); } catch (e) {}
+        }
+        return;
+    }
     const wasStar = downStar;
     const wasBtn = downBtn;
     downStar = 0;
@@ -1712,6 +1900,8 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 1, 'Refresh Cover Art & Lyrics');
     m.AppendMenuItem(lyricsStatus ? 0 : 1, 12, 'Open Saved Lyrics');
+    const canWatch = !!(curTrackArtist && curTrackArtist.trim());
+    m.AppendMenuItem(canWatch ? 0 : 1, 13, curWatchMatch ? ('Unwatch "' + curWatchMatch + '"') : (canWatch ? ('Watch Artist "' + curTrackArtist + '" (Alert)') : 'Watch Artist (No Track)'));
     m.AppendMenuItem(0, 4, 'Copy Artist - Title');
     m.AppendMenuItem(0, 5, 'Search Playing Track on YouTube');
     m.AppendMenuItem(curReverse ? 8 : 0, 2, 'Swap Stream Artist / Title');
@@ -1719,6 +1909,19 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuItem(0, 3, 'Configure Tuner Faceplate...');
     const idx = m.TrackPopupMenu(x, y);
     if (idx === 12) openSavedLyrics();
+    else if (idx === 13 && curTrackArtist) {
+        if (curWatchMatch) {
+            removeWatchEntry(curWatchMatch);
+            curWatchMatch = '';
+            try { window.NotifyOthers('notify', 'Removed from Watchlist'); } catch (e) {}
+        } else {
+            addWatchEntry(curTrackArtist);
+            curWatchMatch = curTrackArtist;
+            try { window.NotifyOthers('notify', 'Watching artist: ' + curTrackArtist); } catch (e) {}
+        }
+        invalidateStaticCard();
+        window.Repaint();
+    }
     else if (idx === 1) refreshNowPlaying(true);
     else if (idx === 2) { curReverse = curReverse ? 0 : 1; refreshNowPlaying(true); }
     else if (idx === 4) copyNowPlaying();
@@ -1771,9 +1974,51 @@ function on_playback_stop(reason) {
     refreshNowPlaying(false);
 }
 
-// The lyrics panel asks for the current state when it loads
-function on_notify_data(name) {
-    if (name === 'footuner_lyrics_request') publishLyrics(lyricsState.state, lyricsState.artist, lyricsState.title, lyricsState.path);
+// The lyrics and artist panels ask for the current state when they load
+function on_mouse_wheel(step) {
+    if (!dialHoverEntry) return;
+    if (!dialStations.length) refreshDialStations();
+    if (!dialStations.length) return;
+    const curIdx = dialStations.indexOf(dialHoverEntry);
+    const nextIdx = (curIdx < 0) ? 0 : ((curIdx + (step > 0 ? 1 : -1) + dialStations.length) % dialStations.length);
+    dialHoverEntry = dialStations[nextIdx];
+    invalidateStaticCard();
+    window.Repaint();
+    if (dialHoverEntry && dialHoverEntry.station) {
+        playStation(dialHoverEntry.station);
+    }
+}
+
+function on_locations_added(taskId, handles) {
+    handleLocationsAdded(taskId, handles);
+}
+
+function on_notify_data(name, info) {
+    if (name === 'footuner_lyrics_request') {
+        publishLyrics(lyricsState.state, lyricsState.artist, lyricsState.title, lyricsState.path);
+    } else if (name === 'footuner_artist_ask' && curTrackArtist) {
+        try {
+            window.NotifyOthers('footuner_identified_track', JSON.stringify({
+                artist: curTrackArtist,
+                title: curTrackTitle,
+                station: curStation ? curStation.name : 'Stream',
+                source: curIdSource || 'icy',
+                url: getActiveStreamUrl(),
+            }));
+        } catch (e) {}
+    } else if (name === 'footuner_watchlist_changed') {
+        curWatchMatch = (curTrackArtist || curTrackTitle) ? matchWatchlist(curTrackArtist, curTrackTitle) : '';
+        invalidateStaticCard();
+        window.Repaint();
+    } else if (name === 'footuner_reload_stations') {
+        refreshDialStations();
+        invalidateStaticCard();
+        window.Repaint();
+    } else if (name === 'footuner_theme_changed') {
+        applyThemePreset(info, false);
+        invalidateStaticCard();
+        window.Repaint();
+    }
 }
 
 function on_script_unload() {

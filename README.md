@@ -6,10 +6,10 @@
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows)](https://www.foobar2000.org/download)
 [![foobar2000 v2.26+ x64](https://img.shields.io/badge/foobar2000-v2.26%2B%20x64-22c55e)](https://www.foobar2000.org/)
 [![Columns UI + JSplitter](https://img.shields.io/badge/UI-Columns%20UI%20%2B%20JSplitter%20v4.4-f59e0b)](https://github.com/dima-lur/jsplitter)
-[![Tests: 51 Passing](https://img.shields.io/badge/Tests-51%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
+[![Tests: 83 Passing](https://img.shields.io/badge/Tests-83%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
 
-> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v2.12.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics, Console panel, plus the optional foo_utag), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads 22 ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
+> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v2.50.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics, Console panel, plus the optional foo_utag), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads 22 ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
 
 > **Upstream Attribution:** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** project by **[smoralis / zeremy](https://github.com/smoralis/footuner)**. This repository modernizes FooTuner for **native 64-bit foobar2000 v2.26+**, replaces deprecated 32-bit components (`foo_spider_monkey_panel`, `foo_uie_eslyric`, `foo_uie_panel_splitter`, `foo_ui_hacks`, `foo_tags`), delivers a **high-contrast Vintage Dark FM Receiver UI** (WCAG 2.2 AA+ legibility), and brings the best discovery workflows from modern open-source radio players (**Traydio**, **PCRadio**, **Tunexori**, **PyRadio**, **Shortwave**) straight into foobar2000.
 
@@ -26,20 +26,23 @@
 
 ## Key Features
 
-- **High-Visibility Dark FM Receiver UI (DPI-Aware, Zero Fake Animations):** Dark slate (`#0d1017` / `#131722`) + emerald (`#22c55e`) + warm tungsten amber (`#f59e0b`) palette with **WCAG 2.2 AA+ text contrast** (`#f8fafc` / `#cbd5e1` / `#94a3b8` — all ≥ 6.9:1 on surface), crisp `11–20px` Windows DPI-aware typography (`100%`–`200%` scaling), bright graduated FM tuning scale (`88–108 MHz`), and zero fake animation timers.
-- **Rich Structured Stream Telemetry:** Color-coded live readout displaying **Station Name** (amber), **Genre / Tags**, and full **Audio Spec** (`Codec · Bitrate · Sample Rate · Channels` in cyan), plus smart ICY `"Artist - Title"` parsing and **Unicode-aware artist-verified cover art** (supports accented Latin, Arabic, CJK, and rejects unrelated iTunes mismatches).
+- **High-Visibility Dark FM Receiver UI (DPI-Aware, Dual Theme Presets, Interactive Dial & Magic Eye):** Classic Dark Slate (`#0d1017` / `#131722` / `#22c55e` / `#f59e0b`) plus a switchable **Warm Tube** vintage night theme in `☰` (both WCAG 2.2 AA+ ≥ 4.5:1), tactile hardware keycap bevels with status LEDs, a **vintage EM34 Magic Eye** tuning indicator, and an **interactive clickable/draggable/scrollable `88–108 MHz` FM dial** that tunes across your stations — zero fake animation timers.
+- **Rich Structured Stream Telemetry & Ad/Stale Filtering:** Color-coded live readout displaying **Station Name**, **Genre / Tags**, full **Audio Spec** (`Codec · Bitrate · Sample Rate · Channels`), and **`Seen HH:MM` / `STALE`** freshness status, with automatic filtering of commercial breaks & station idents plus **Unicode-aware artist-verified cover art** (iTunes + free Deezer fallback).
 - **1-Click Track Discovery & Live Song Recognition (ShazamIO + Station Live APIs):**
   - **`ID SONG` + `AUTO:ON` + Windows SMTC / Pano Scrobbler Bridge (`FooTuner_SMTC.exe`) + Last.fm:** Automatically identifies songs on metadata-free streams (**FIP / Radio France**, **NTS**, and universal free `shazamio`), enriches the faceplate with free iTunes genre/album/year (or Last.fm Pro tags), and publishes identified tracks + cover art directly to **Windows 10/11 Media Controls (SMTC)** so free **Pano Scrobbler** (`kawaiiDango/pano-scrobbler`) can scrobble them to **Last.fm**, **ListenBrainz**, and **Discord** with **zero Last.fm Pro subscription or personal API key**! Also supports direct Last.fm API scrobbling & `♥` Love for users with an existing Last.fm key/secret.
   - **`YT SEARCH`** button on the Now Playing faceplate and **`YT`** button on every **Broadcast Log** track row for 1-click YouTube lookup.
   - **`COPY`** button & row-click clipboard copy (`Artist - Title`).
   - **`EXPORT`** button to save detected ICY & identified track history to human-readable **`.txt`** or **`.csv`**.
-- **Collapsible Genre Groups (Inspired by Traydio):** Toggle between flat `A-Z` and **collapsible `GRP` genre sections** (`▾` / `▸`) with station counts right in the Station Directory sidebar.
+- **Live Dial Scan (`SCAN`) & Collapsible Genre Groups:** Click **`SCAN`** in the Station Directory to probe your stations' live APIs & Icecast/SHOUTcast endpoints so each station row displays **`♪ Artist - Title`** currently on air (searchable right in the sidebar filter!), alongside flat `A-Z` and collapsible `GRP` genre sections.
 - **PyRadio CSV & M3U8 Import / Export (Zero External Binaries Needed):**
   - Paste any direct stream URL (`+ Stream`), add from **all 4 directories** (`RadioBrowser`, `TuneIn`, `Live365`, `Icecast` with pure-JS `yp.xml` parsing), or import **`.m3u` / `.m3u8`** (preserving `group-title`) and **PyRadio `.csv`** files (including `Group,-` dividers) — no `ffprobe.exe`, `jq.exe`, or `xidel.exe` required on a fresh clone.
   - Export your station catalog to **`.m3u8`** or **`.csv`** with one click.
 - **Built-In Sleep Timer (Inspired by Tunexori):** Set `15 / 30 / 45 / 60 / 90 min` from the header menu (`☰`) with a live `SLEEP Xm` countdown on the VFD display that cleanly stops playback on expiry.
+- **Native Dark `ARTIST` Biography Tab:** Positioned cleanly between `LYRICS` and `HISTORY` (`LYRICS | ARTIST | HISTORY | CONSOLE`). Pulls HD artist photos (Deezer), biographies (Wikipedia REST), and origin/active years/genres (MusicBrainz) with zero Last.fm Pro API paywall — and updates automatically for both ICY tags and live-API/Shazam identified tracks.
+- **Watchlist Alerts, Stats Strip, Time-Jump & Local Top 10 Airplay Charts:** Watch favorite artists or song titles (`WATCH` in Broadcast Log or right-click Hero/Artist) for `★` highlights and header alerts whenever they air; view `Total · Unique · Top Artist` stats, jump to tracks around any `HH:MM` timestamp, toggle **`TOP`** for local Top 10 Songs & Artists charts, and pull live metadata from **Radio Paradise** and **SomaFM** alongside FIP, NTS, BBC, and KEXP.
+- **In-App Update Checker:** Non-blocking check against `SamDozer/footuner-pro-x64` GitHub Releases from the `☰` menu (with optional silent 24h startup check).
 - **100-Slot QuickPresets Hardware Dock & 4 Radio Directories:** Instant access to **RadioBrowser (CRB)**, **TuneIn**, **Live365**, and **Icecast**, plus 100 persistent preset buttons with large crisp station logos.
-- **Lyrics for Every Known Song:** The LYRICS tab is FooTuner's own panel. It shows lyrics from [LRCLIB](https://lrclib.net) for songs the stream names and for songs FooTuner identifies through the live song APIs or Shazam, as plain text that starts at the top.
+- **Top-Aligned Lyrics for Every Known Song:** The `LYRICS` tab uses FooTuner's own panel with `A-` / `A+` font controls and scrollbar. It always pins unsynced `.txt` lyrics cleanly to the top (solving the bottom-hanging scroll quirk on live streams with `?` duration).
 
 ---
 
@@ -78,7 +81,7 @@
 
 You do **not** need foobar2000 already, PowerShell commands, or manual plugin hunting:
 
-1. Download and unzip **[FooTuner-Pro-x64-v2.12.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere.
+1. Download and unzip **[FooTuner-Pro-x64-v2.50.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere.
 2. **Double-click `Setup_FooTuner.exe`** (or `Setup_FooTuner.bat`) and press **Install**.
 
 The exe is not code-signed, so Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or use the `.bat`. The setup window asks one question:
@@ -125,9 +128,11 @@ You can populate your Station Directory in **four ways**:
 
 ### Lyrics
 
-The LYRICS tab shows the lyrics FooTuner saves to `profile\lyrics\` for the current song. Scroll with the mouse wheel; right-click to copy them or open the file. Setup still installs OpenLyrics, so you can add its panel back through Columns UI if you prefer it for your local music.
+The `LYRICS` tab shows the lyrics FooTuner saves to `profile\lyrics\` for the current song, pinned cleanly to the top with `A-` / `A+` font sizing and a vertical scrollbar. Scroll with the mouse wheel; right-click to copy them or open the file.
 
-**ESLyric instead (optional).** Tick **ESLyric lyrics panel** in the setup window to put [ESLyric](https://github.com/ESLyric/release) in the LYRICS tab instead of FooTuner's panel. FooTuner passes it each song it knows or identifies, so ESLyric shows lyrics for radio too. ESLyric is not code-signed, so Windows 11 blocks it when Smart App Control is on. Setup then leaves it out and greys out the checkbox. To go back, run setup again without it.
+> **Using OpenLyrics or ESLyric and unsynced lyrics hang at the bottom?** Live internet radio streams report duration as `?`, so proportional auto-scroll immediately jumps unsynced lyrics to 100% bottom. Either re-import the default `FooTuner_Pro_x64.fcl` (which uses FooTuner's top-aligned lyrics panel), or disable unsynced auto-scrolling in `Preferences > Tools > OpenLyrics > Display > Scrolling` (set to Manual/Off) / ESLyric's Display preferences.
+
+**ESLyric instead (optional).** Tick **Use ESLyric panel** inside **Options & Extras** in the setup window to put [ESLyric](https://github.com/ESLyric/release) in the `LYRICS` tab instead of FooTuner's panel. FooTuner passes it each song it knows or identifies, so ESLyric shows lyrics for radio too. ESLyric is not code-signed, so Windows 11 blocks it when Smart App Control is on. Setup then leaves it out and greys out the checkbox. To go back, run setup again without it.
 
 ### Optional Components
 

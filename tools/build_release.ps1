@@ -17,8 +17,11 @@ New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
 
 $exe = Join-Path $OutDir 'Setup_FooTuner.exe'
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ "/out:$exe" `
-    /r:System.Windows.Forms.dll (Join-Path $PSScriptRoot 'setup_launcher.cs')
+$manifest = Join-Path $PSScriptRoot 'setup_launcher.manifest'
+$cscArgs = @('/nologo', '/target:winexe', '/optimize+', "/out:$exe", '/r:System.Windows.Forms.dll')
+if (Test-Path $manifest) { $cscArgs += "/win32manifest:$manifest" }
+$cscArgs += (Join-Path $PSScriptRoot 'setup_launcher.cs')
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" @cscArgs
 if ($LASTEXITCODE -ne 0) { throw 'csc could not build Setup_FooTuner.exe' }
 if ($ExeOnly) { return }
 if (-not $Version) { throw 'Pass -Version, for example -Version v2.7.0' }

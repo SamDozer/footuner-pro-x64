@@ -2,6 +2,28 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v2.50.0] - 2026-12-14
+
+### Added
+- **Interactive FM Frequency Dial & Magic Eye Indicator:** The `88–108 MHz` dial in the Now Playing faceplate now plots your catalog stations and lets you hover to preview, click/drag the amber needle, or scroll the mouse wheel over the dial to tune stations directly. Added a state-driven vintage green **EM34 Magic Eye** tuning tube on the left of the dial (emerald on live lock, amber when identifying, dim on standby — zero animation timers).
+- **Native Dark `ARTIST` Biography Tab:** Added an `ARTIST` tab between `LYRICS` and `HISTORY` (`LYRICS | ARTIST | HISTORY | CONSOLE`) in both FCL layouts. Fetches HD artist portraits (Deezer), artist-verified biographies (Wikipedia REST), and origin, active years, and genres (MusicBrainz) with zero API keys, local 7-day caching, and full sync for both ICY tags and live-API/Shazam identified tracks.
+- **Live Dial Scan (`SCAN`) in Station Directory:** Probes up to 24 catalog stations asynchronously (zero-key live station APIs + Icecast `/status-json.xsl` & SHOUTcast `/7.html`) to display **`♪ Artist - Title`** currently playing on each station and lets you filter stations by currently playing track/artist.
+- **Broadcast Log Watchlist Alerts, Stats Strip, Time-Jump & Local Top 10 Charts:**
+  - Watch favorite artists or tracks (`WATCH` button or right-click Hero/Artist/History) for amber `★` highlights and header notifications whenever they air.
+  - Compact stats strip (`PLAYS · UNIQUE · TOP ARTIST`), repeat play counters (`×2`, `×3`), 500-entry retention, and right-click `Jump to Time (HH:MM)` filtering (±30 min window).
+  - Toggle **`TOP`** in Broadcast Log to view local **Top 10 Most-Played Songs & Top 10 Artists** with comparison bars.
+- **Smart Ad-Break / Ident Filtering, `Seen HH:MM` & `STALE` Indicator:** Filters commercial breaks, station IDs, promos, and news/weather bumpers before they pollute History/Lyrics/Artist; shows `Seen HH:MM` in Hero telemetry and flags unchanged live stream titles after 15 minutes as `STALE`.
+- **More Zero-Key Live Metadata & Artwork:** Added native live now-playing adapters for **Radio Paradise** and **SomaFM**, plus a free **Deezer** album-artwork fallback behind iTunes.
+- **Warm Tube Vintage Night Theme & Tactile Keycap Bevels:** Switch cleanly between **Classic Slate** (default) and **Warm Tube** (`#120e09` charcoal + warm cream + amber) from the `☰` menu (both WCAG 2.2 AA+ ≥ 4.5:1), paired with deeper machined keycap button bevels and active LED jewels across all panels.
+- **In-App GitHub Releases Update Checker:** Non-blocking check against `SamDozer/footuner-pro-x64/releases/latest` from `☰ > Check for Updates`, plus optional 24-hour startup check with a subtle clickable amber `UPD` button when a newer release is available.
+
+### Changed
+- **Per-Monitor V2 DPI-Aware Dark FM Setup Installer:** Redesigned `Setup_FooTuner.ps1` and embedded a `PerMonitorV2` DPI manifest in `Setup_FooTuner.exe` with native Windows 10/11 dark titlebar (`DwmSetWindowAttribute`), 2-card mode selector, collapsible `Options & Extras` drawer, custom dark progress track, collapsible log drawer, and `AutoScroll` sizing that never clips at 125%–200% display scaling.
+- **Top-Aligned Lyrics Panel Polish:** Added persisted `A-` / `A+` font-size buttons and a vertical scrollbar to `footuner_pro_lyrics.js`, keeping unsynced radio lyrics pinned to the top on every track change.
+
+### Fixed
+- **JSplitter CP1252 mojibake & startup async guards:** Enforced pure-ASCII `\uXXXX` escapes across all Pro JS panels and deferred initial async artist requests cleanly past JSplitter panel initialization.
+
 ## [v2.12.0] - 2026-12-11
 
 ### Added

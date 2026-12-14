@@ -5,7 +5,7 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 
 const {
     DT_LEFT, DT_CENTER, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
-    IDC_ARROW, IDC_HAND, THEME, withAlpha, scalePx, makeFont, makeMonoFont, drawBevelButton,
+    IDC_ARROW, IDC_HAND, THEME, withAlpha, scalePx, makeFont, makeMonoFont, drawBevelButton, applyThemePreset,
     getCachedLogo, drawBitmapFit, evalTF, ensureDir, STATIONS_DIR,
     loadCatalog, findStation, playStation, handleLocationsAdded, urlsMatch, initialsFromName, colorFromString,
 } = FT_PRO;
@@ -318,6 +318,11 @@ function on_mouse_rbtn_up(x, y) {
 }
 
 function on_notify_data(name, info) {
+    if (name === 'footuner_theme_changed') {
+        applyThemePreset(info, false);
+        window.Repaint();
+        return;
+    }
     if (name === 'footuner_pin_preset' && info) {
         try {
             const st = JSON.parse(String(info));

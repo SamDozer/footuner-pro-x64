@@ -5,27 +5,40 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 
 const {
     DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
-    IDC_ARROW, IDC_HAND, THEME, scalePx, makeFont, makeMonoFont, drawBevelButton,
+    IDC_ARROW, IDC_HAND, THEME, scalePx, makeFont, makeMonoFont, drawBevelButton, applyThemePreset,
     safePushClip, safePopClip, evalTF,
-    findStation, ensureDir, openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, isStationNameArtist, STATIONS_DIR,
+    findStation, ensureDir, openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, isStationNameArtist, classifyRadioMeta,
+    loadWatchlist, addWatchEntry, removeWatchEntry, matchWatchlist, STATIONS_DIR,
 } = FT_PRO;
 
 const HISTORY_FILE = STATIONS_DIR + 'session_history.json';
+const MAX_HISTORY_ENTRIES = 500;
 ensureDir(STATIONS_DIR);
 
 let ww = 0, wh = 0;
 let entries = [];
+let playCounts = new Map();
+let logStats = { total: 0, unique: 0, topArtist: '', topArtistCount: 0, topSongs: [], topArtists: [] };
+let filterText = '';
+let timeFilterMin = -1;
+let timeFilterLabel = '';
+let chartsMode = false;
 let scrollY = 0;
 let hotIdx = -1;
 let hotYtIdx = -1;
 let hotExport = false;
+let hotWatch = false;
+let hotCharts = false;
 let downTarget = '';
 let lastMouseX = -1;
 let lastMouseY = -1;
 let lastKey = '';
 
 const HEADER_H = scalePx(44);
+const STATS_H = scalePx(24);
+const LIST_TOP = HEADER_H + STATS_H;
 const ROW_H = scalePx(62);
+const CHART_ROW_H = scalePx(34);
 
 const fSec = makeMonoFont(11, true);
 const fTitle = makeFont(12.5, true);
@@ -34,21 +47,122 @@ const fTime = makeMonoFont(10.5, false);
 const fBtn = makeMonoFont(9.5, true);
 
 let exportRect = { x: 0, y: scalePx(10), w: scalePx(58), h: scalePx(24) };
+let watchRect = { x: 0, y: scalePx(10), w: scalePx(54), h: scalePx(24) };
+let chartsRect = { x: 0, y: scalePx(10), w: scalePx(40), h: scalePx(24) };
+
+function parseHHMMToMin(s) {
+    const m = String(s || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return -1;
+    const hh = parseInt(m[1], 10);
+    const mm = parseInt(m[2], 10);
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return -1;
+    return hh * 60 + mm;
+}
+
+function setTimeFilter(hhmm) {
+    const mins = parseHHMMToMin(hhmm);
+    if (mins < 0) {
+        timeFilterMin = -1;
+        timeFilterLabel = '';
+    } else {
+        timeFilterMin = mins;
+        timeFilterLabel = String(Math.floor(mins / 60)).padStart(2, '0') + ':' + String(mins % 60).padStart(2, '0');
+    }
+    scrollY = 0;
+    clampScroll();
+    window.Repaint();
+}
+
+function toggleChartsMode() {
+    chartsMode = !chartsMode;
+    scrollY = 0;
+    clampScroll();
+    window.Repaint();
+}
+
+function rebuildPlayCounts() {
+    playCounts = new Map();
+    const songMeta = new Map();
+    const artistCounts = new Map();
+    const artistLabels = new Map();
+    for (let i = 0; i < entries.length; i++) {
+        const e = entries[i];
+        const k = entryKey(e.artist, e.title);
+        playCounts.set(k, (playCounts.get(k) || 0) + 1);
+        if (!songMeta.has(k)) songMeta.set(k, { artist: e.artist, title: e.title });
+        const ak = String(e.artist || '').trim().toLowerCase();
+        if (ak && ak !== 'internet radio' && ak !== 'unknown') {
+            artistCounts.set(ak, (artistCounts.get(ak) || 0) + 1);
+            if (!artistLabels.has(ak)) artistLabels.set(ak, e.artist);
+        }
+    }
+    const topSongs = [];
+    for (const [k, cnt] of playCounts.entries()) {
+        const meta = songMeta.get(k);
+        topSongs.push({ artist: meta.artist, title: meta.title, count: cnt });
+    }
+    topSongs.sort((a, b) => b.count - a.count);
+
+    const topArtists = [];
+    for (const [ak, cnt] of artistCounts.entries()) {
+        topArtists.push({ artist: artistLabels.get(ak), count: cnt });
+    }
+    topArtists.sort((a, b) => b.count - a.count);
+
+    logStats = {
+        total: entries.length,
+        unique: playCounts.size,
+        topArtist: topArtists.length ? topArtists[0].artist : '',
+        topArtistCount: topArtists.length ? topArtists[0].count : 0,
+        topSongs: topSongs.slice(0, 10),
+        topArtists: topArtists.slice(0, 10),
+    };
+}
+
+function computeLogStats() {
+    return logStats;
+}
+
+function getPlayCount(artist, title) {
+    return playCounts.get(entryKey(artist, title)) || 0;
+}
+
+function getVisibleEntries() {
+    let list = entries;
+    if (timeFilterMin >= 0) {
+        list = list.filter((e) => {
+            const m = parseHHMMToMin(e.time);
+            if (m < 0) return false;
+            const diff = Math.abs(m - timeFilterMin);
+            return Math.min(diff, 1440 - diff) <= 30;
+        });
+    }
+    if (filterText) {
+        const q = filterText.toLowerCase();
+        list = list.filter((e) =>
+            String(e.title || '').toLowerCase().includes(q)
+            || String(e.artist || '').toLowerCase().includes(q)
+            || String(e.station || '').toLowerCase().includes(q)
+        );
+    }
+    return list;
+}
 
 function loadHistory() {
     try {
         if (utils.FileTest(HISTORY_FILE, 'e')) {
             const raw = String(utils.ReadTextFile(HISTORY_FILE) || '').replace(/^\uFEFF/, '');
             const arr = JSON.parse(raw);
-            if (Array.isArray(arr)) entries = arr.slice(0, 150);
+            if (Array.isArray(arr)) entries = arr.slice(0, MAX_HISTORY_ENTRIES);
         }
     } catch (e) {}
+    rebuildPlayCounts();
 }
 
 function saveHistory() {
     try {
         ensureDir(STATIONS_DIR);
-        utils.WriteTextFile(HISTORY_FILE, JSON.stringify(entries.slice(0, 150), null, 2), false);
+        utils.WriteTextFile(HISTORY_FILE, JSON.stringify(entries.slice(0, MAX_HISTORY_ENTRIES), null, 2), false);
     } catch (e) {}
 }
 
@@ -116,7 +230,8 @@ function recordTrackEntry(effArtist, effTitle, stationName) {
         artist: a || (stationName || 'Internet Radio'),
         station: stationName || 'Stream',
     });
-    if (entries.length > 150) entries.length = 150;
+    if (entries.length > MAX_HISTORY_ENTRIES) entries.length = MAX_HISTORY_ENTRIES;
+    rebuildPlayCounts();
     saveHistory();
     window.Repaint();
     return true;
@@ -137,7 +252,8 @@ function recordCurrentTrack() {
         title = split.title;
     }
 
-    // "Station Name - slogan" sent as artist and title is not a song
+    // Filter out ad breaks, station idents, and station-name slogans
+    if (classifyRadioMeta(artist, title, st ? st.name : '') !== 'song') return;
     if (artist && st && isStationNameArtist(artist, st.name)) return;
 
     // Filter out station bumpers/taglines and raw URLs on live radio streams when stream hasn't sent an artist tag
@@ -158,25 +274,53 @@ function recordCurrentTrack() {
     recordTrackEntry(effArtist, effTitle, st ? st.name : 'Stream');
 }
 
+function buildChartRows() {
+    const rows = [];
+    if (logStats.topSongs.length) {
+        rows.push({ kind: 'sec', label: 'TOP SONGS' });
+        const maxS = Math.max(1, logStats.topSongs[0].count);
+        for (let i = 0; i < logStats.topSongs.length; i++) {
+            const s = logStats.topSongs[i];
+            rows.push({ kind: 'song', rank: i + 1, label: s.artist + ' - ' + s.title, filter: s.artist, count: s.count, ratio: s.count / maxS });
+        }
+    }
+    if (logStats.topArtists.length) {
+        rows.push({ kind: 'sec', label: 'TOP ARTISTS' });
+        const maxA = Math.max(1, logStats.topArtists[0].count);
+        for (let i = 0; i < logStats.topArtists.length; i++) {
+            const a = logStats.topArtists[i];
+            rows.push({ kind: 'artist', rank: i + 1, label: a.artist, filter: a.artist, count: a.count, ratio: a.count / maxA });
+        }
+    }
+    return rows;
+}
+
 function clampScroll() {
-    const viewH = Math.max(0, wh - HEADER_H);
-    const maxS = Math.max(0, entries.length * ROW_H - viewH);
+    const viewH = Math.max(0, wh - LIST_TOP);
+    const totalH = chartsMode ? (buildChartRows().length * CHART_ROW_H) : (getVisibleEntries().length * ROW_H);
+    const maxS = Math.max(0, totalH - viewH);
     scrollY = Math.max(0, Math.min(maxS, scrollY));
 }
 
 function on_size(w, h) {
     ww = w || window.Width;
     wh = h || window.Height;
-    const expW = scalePx(58);
-    const expH = scalePx(24);
-    exportRect = { x: Math.max(10, ww - expW - 10), y: Math.floor((HEADER_H - expH) / 2), w: expW, h: expH };
+    const expW = scalePx(54);
+    const watW = scalePx(52);
+    const topW = scalePx(38);
+    const btnH = scalePx(24);
+    const by = Math.floor((HEADER_H - btnH) / 2);
+    exportRect = { x: Math.max(10, ww - expW - 10), y: by, w: expW, h: btnH };
+    watchRect = { x: Math.max(10, exportRect.x - watW - 5), y: by, w: watW, h: btnH };
+    chartsRect = { x: Math.max(10, watchRect.x - topW - 5), y: by, w: topW, h: btnH };
     clampScroll();
 }
 
-function getRowMetrics(i) {
-    const viewH = Math.max(0, wh - HEADER_H);
-    const hasScroll = entries.length * ROW_H > viewH;
-    const ry = HEADER_H + i * ROW_H - scrollY;
+function getRowMetrics(i, visCount) {
+    const viewH = Math.max(0, wh - LIST_TOP);
+    const total = (typeof visCount === 'number') ? visCount : getVisibleEntries().length;
+    const hasScroll = total * ROW_H > viewH;
+    const ry = LIST_TOP + i * ROW_H - scrollY;
     const cx = 8, cy = ry + 4, cw = Math.max(24, ww - (hasScroll ? 22 : 16)), ch = ROW_H - 8;
     const showYt = cw >= scalePx(160);
     const ytW = showYt ? scalePx(30) : 0;
@@ -189,15 +333,39 @@ function on_paint(gr) {
     gr.FillSolidRect(0, 0, ww, wh, THEME.surface1);
     if (ww < 60 || wh < 60) return;
 
-    // 1. Header drawn ONCE cleanly (Title + count + 1-click EXPORT .txt button)
+    const vis = getVisibleEntries();
+    const watchCount = loadWatchlist(false).length;
+
+    // 1. Header drawn ONCE cleanly (Title + TOP + WATCH + EXPORT buttons)
     gr.SetSmoothingMode(0);
     const showExport = ww >= scalePx(190);
-    const countRight = showExport ? (exportRect.x - 8) : (ww - 10);
-    const countW = ww >= scalePx(160) ? scalePx(52) : 0;
-    const titleW = Math.max(20, countRight - countW - 14);
-    gr.GdiDrawText('BROADCAST LOG', fSec, THEME.textSecondary, 12, scalePx(10), titleW, scalePx(24), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    if (countW > 0) {
-        gr.GdiDrawText(String(entries.length), fSec, THEME.amber, countRight - countW, scalePx(10), countW, scalePx(24), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    const showWatch = ww >= scalePx(245);
+    const showCharts = ww >= scalePx(295);
+    const titleRight = showCharts ? (chartsRect.x - 8) : (showWatch ? (watchRect.x - 8) : (showExport ? (exportRect.x - 8) : (ww - 10)));
+    const titleW = Math.max(20, titleRight - 14);
+    const hdrLabel = chartsMode ? 'AIRPLAY CHARTS' : (filterText ? ('LOG: ' + filterText) : (timeFilterLabel ? ('AT ~' + timeFilterLabel) : 'BROADCAST LOG'));
+    gr.GdiDrawText(hdrLabel, fSec, (chartsMode || filterText || timeFilterLabel) ? THEME.amber : THEME.textSecondary, 12, scalePx(10), titleW, scalePx(24), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    if (showCharts) {
+        drawBevelButton(
+            gr,
+            chartsRect.x, chartsRect.y, chartsRect.w, chartsRect.h,
+            chartsMode ? THEME.surfaceActive : (hotCharts ? THEME.surface3 : THEME.surface2),
+            chartsMode ? THEME.accent : (hotCharts ? THEME.textSecondary : THEME.border),
+            chartsMode,
+            chartsMode ? THEME.accent : null
+        );
+        gr.GdiDrawText('TOP', fBtn, chartsMode ? THEME.accent : (hotCharts ? THEME.textPrimary : THEME.textSecondary), chartsRect.x, chartsRect.y, chartsRect.w, chartsRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    if (showWatch) {
+        drawBevelButton(
+            gr,
+            watchRect.x, watchRect.y, watchRect.w, watchRect.h,
+            hotWatch ? THEME.surface3 : (watchCount ? THEME.surfaceActive : THEME.surface2),
+            watchCount ? THEME.amber : (hotWatch ? THEME.textSecondary : THEME.border),
+            false,
+            watchCount ? THEME.amber : null
+        );
+        gr.GdiDrawText(watchCount ? ('\u2605 ' + watchCount) : 'WATCH', fBtn, watchCount ? THEME.amber : (hotWatch ? THEME.textPrimary : THEME.textSecondary), watchRect.x, watchRect.y, watchRect.w, watchRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
     if (showExport) {
         drawBevelButton(
@@ -210,42 +378,101 @@ function on_paint(gr) {
         );
         gr.GdiDrawText('EXPORT', fBtn, hotExport ? THEME.textPrimary : THEME.textSecondary, exportRect.x, exportRect.y, exportRect.w, exportRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
-    gr.FillSolidRect(0, HEADER_H - 1, ww, 1, THEME.border);
+    gr.FillSolidRect(0, HEADER_H - 1, ww, 1, THEME.borderSoft);
 
-    const viewH = wh - HEADER_H;
+    // 2. Slim "Today in Numbers" Stats Strip
+    gr.FillSolidRect(0, HEADER_H, ww, STATS_H, THEME.canvas);
+    const statsParts = [logStats.total + ' PLAYS', logStats.unique + ' UNIQUE'];
+    if (logStats.topArtist) statsParts.push('TOP: ' + logStats.topArtist);
+    gr.GdiDrawText(statsParts.join(' \u00B7 '), fBtn, THEME.textMuted, 12, HEADER_H, Math.max(20, ww - 24), STATS_H, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    gr.FillSolidRect(0, LIST_TOP - 1, ww, 1, THEME.border);
+
+    const viewH = wh - LIST_TOP;
     if (viewH <= 10) return;
-    if (!entries.length) {
-        gr.GdiDrawText('Detected radio tracks appear here', fSub, THEME.textSecondary, 12, HEADER_H + scalePx(24), Math.max(20, ww - 24), scalePx(24), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+    if (chartsMode) {
+        const cRows = buildChartRows();
+        if (!cRows.length) {
+            gr.GdiDrawText('Listen to radio tracks to build local Top 10 charts', fSub, THEME.textSecondary, 12, LIST_TOP + scalePx(24), Math.max(20, ww - 24), scalePx(24), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            return;
+        }
+        const totalCH = cRows.length * CHART_ROW_H;
+        const hasCScroll = totalCH > viewH;
+        const barMaxW = Math.max(40, ww - (hasCScroll ? 28 : 20));
+        const clippedC = safePushClip(gr, 0, LIST_TOP, ww, viewH);
+        try {
+            for (let i = 0; i < cRows.length; i++) {
+                const r = cRows[i];
+                const ry = LIST_TOP + i * CHART_ROW_H - scrollY;
+                if (ry + CHART_ROW_H < LIST_TOP || ry > wh) continue;
+                if (r.kind === 'sec') {
+                    gr.GdiDrawText(r.label, fSec, THEME.amber, 12, ry + 4, barMaxW, CHART_ROW_H - 8, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                } else {
+                    const isHot = (i === hotIdx);
+                    const bx = 10, bw = barMaxW, bh = CHART_ROW_H - 6, by = ry + 3;
+                    gr.FillSolidRect(bx, by, bw, bh, isHot ? THEME.surface2 : THEME.surface1);
+                    gr.DrawRect(bx, by, bw - 1, bh - 1, 1, isHot ? THEME.textMuted : THEME.borderSoft);
+                    const fillW = Math.max(4, Math.round((bw - 4) * r.ratio));
+                    gr.FillSolidRect(bx + 2, by + bh - 4, fillW, 2, r.kind === 'song' ? THEME.accent : THEME.amber);
+                    const cntStr = '\u00D7' + r.count;
+                    const cntW = scalePx(32);
+                    gr.GdiDrawText(r.rank + '. ' + r.label, fSub, THEME.textPrimary, bx + 8, by, Math.max(20, bw - cntW - 14), bh - 3, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                    gr.GdiDrawText(cntStr, fBtn, r.kind === 'song' ? THEME.accent : THEME.amber, bx + bw - cntW - 6, by, cntW, bh - 3, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                }
+            }
+        } finally {
+            safePopClip(gr, clippedC);
+        }
+        if (hasCScroll) {
+            const thumbH = Math.max(24, Math.min(viewH, Math.round((viewH / totalCH) * viewH)));
+            const thumbY = LIST_TOP + Math.round((scrollY / Math.max(1, totalCH - viewH)) * Math.max(0, viewH - thumbH));
+            gr.FillSolidRect(ww - 7, thumbY, 4, thumbH, THEME.textMuted);
+        }
+        return;
+    }
+
+    if (!vis.length) {
+        const emptyMsg = filterText ? ('No log matches for "' + filterText + '"') : (timeFilterLabel ? ('No tracks near ' + timeFilterLabel) : 'Detected radio tracks appear here');
+        gr.GdiDrawText(emptyMsg, fSub, THEME.textSecondary, 12, LIST_TOP + scalePx(24), Math.max(20, ww - 24), scalePx(24), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         return;
     }
 
     const start = Math.max(0, Math.floor(scrollY / ROW_H));
-    const end = Math.min(entries.length - 1, Math.ceil((scrollY + viewH) / ROW_H));
-    const hasScroll = entries.length * ROW_H > viewH;
+    const end = Math.min(vis.length - 1, Math.ceil((scrollY + viewH) / ROW_H));
+    const hasScroll = vis.length * ROW_H > viewH;
 
-    // 2. Clipped scrollable list (zero header bleed, zero double-overdraw)
-    const clipped = safePushClip(gr, 0, HEADER_H, ww, viewH);
+    // 3. Clipped scrollable list
+    const clipped = safePushClip(gr, 0, LIST_TOP, ww, viewH);
     try {
         for (let i = start; i <= end; i++) {
-            const e = entries[i];
-            const rm = getRowMetrics(i);
-            if (rm.ry + ROW_H < HEADER_H || rm.ry > wh) continue;
+            const e = vis[i];
+            const rm = getRowMetrics(i, vis.length);
+            if (rm.ry + ROW_H < LIST_TOP || rm.ry > wh) continue;
             const { cx, cy, cw, ch, showYt, ytW, ytRect } = rm;
-            const isTop = (i === 0);
+            const isTop = (i === 0 && !filterText && !timeFilterLabel);
             const isHot = (i === hotIdx);
+            const isWatched = !!matchWatchlist(e.artist, e.title);
+            const plays = getPlayCount(e.artist, e.title);
             gr.SetSmoothingMode(0);
             gr.FillSolidRect(cx, cy, cw, ch, isTop ? THEME.surfaceActive : (isHot ? THEME.surface2 : THEME.surface1));
-            gr.DrawRect(cx, cy, cw - 1, ch - 1, 1, isTop ? THEME.accent : (isHot ? THEME.textMuted : THEME.borderSoft));
-            if (isTop) gr.FillSolidRect(cx, cy, 3, ch, THEME.accent);
+            gr.DrawRect(cx, cy, cw - 1, ch - 1, 1, isWatched ? THEME.amber : (isTop ? THEME.accent : (isHot ? THEME.textMuted : THEME.borderSoft)));
+            if (isWatched) gr.FillSolidRect(cx, cy, 3, ch, THEME.amber);
+            else if (isTop) gr.FillSolidRect(cx, cy, 3, ch, THEME.accent);
 
             const timeW = scalePx(40);
-            const rightMetaW = (cw >= 80 ? (timeW + 4) : 0) + (showYt ? (ytW + 6) : 0);
+            const cntLabel = plays > 1 ? ('\u00D7' + plays) : '';
+            const cntW = cntLabel ? scalePx(26) : 0;
+            const rightMetaW = (cw >= 80 ? (timeW + cntW + 4) : 0) + (showYt ? (ytW + 6) : 0);
             const rowTitleW = Math.max(16, cw - rightMetaW - 18);
 
-            gr.GdiDrawText(e.title, fTitle, isTop ? THEME.accent : THEME.textPrimary, cx + 10, cy + scalePx(6), rowTitleW, scalePx(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            const displayTitle = isWatched ? ('\u2605 ' + e.title) : e.title;
+            gr.GdiDrawText(displayTitle, fTitle, isWatched ? THEME.amber : (isTop ? THEME.accent : THEME.textPrimary), cx + 10, cy + scalePx(6), rowTitleW, scalePx(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             if (cw >= 80) {
                 const timeX = showYt ? (cx + cw - ytW - timeW - 10) : (cx + cw - timeW - 8);
                 gr.GdiDrawText(e.time, fTime, THEME.textMuted, timeX, cy + scalePx(6), timeW, scalePx(20), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                if (cntLabel) {
+                    gr.GdiDrawText(cntLabel, fBtn, THEME.amber, timeX - cntW - 2, cy + scalePx(6), cntW, scalePx(20), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                }
             }
             if (ytRect) {
                 const ytHot = (hotYtIdx === i);
@@ -261,20 +488,27 @@ function on_paint(gr) {
     }
 
     if (hasScroll) {
-        const totalH = entries.length * ROW_H;
+        const totalH = vis.length * ROW_H;
         const thumbH = Math.max(24, Math.min(viewH, Math.round((viewH / totalH) * viewH)));
-        const thumbY = HEADER_H + Math.round((scrollY / Math.max(1, totalH - viewH)) * Math.max(0, viewH - thumbH));
+        const thumbY = LIST_TOP + Math.round((scrollY / Math.max(1, totalH - viewH)) * Math.max(0, viewH - thumbH));
         gr.FillSolidRect(ww - 7, thumbY, 4, thumbH, THEME.textMuted);
     }
 }
 
 function rowAt(y) {
-    if (y < HEADER_H) return -1;
-    const idx = Math.floor((y - HEADER_H + scrollY) / ROW_H);
-    return (idx >= 0 && idx < entries.length) ? idx : -1;
+    if (y < LIST_TOP) return -1;
+    if (chartsMode) {
+        const cRows = buildChartRows();
+        const idx = Math.floor((y - LIST_TOP + scrollY) / CHART_ROW_H);
+        return (idx >= 0 && idx < cRows.length && cRows[idx].kind !== 'sec') ? idx : -1;
+    }
+    const vis = getVisibleEntries();
+    const idx = Math.floor((y - LIST_TOP + scrollY) / ROW_H);
+    return (idx >= 0 && idx < vis.length) ? idx : -1;
 }
 
 function ytIdxAt(x, y) {
+    if (chartsMode) return -1;
     const idx = rowAt(y);
     if (idx < 0) return -1;
     const r = getRowMetrics(idx).ytRect;
@@ -286,8 +520,43 @@ function inExportRect(x, y) {
     return ww >= scalePx(190) && x >= exportRect.x && x <= exportRect.x + exportRect.w && y >= exportRect.y && y <= exportRect.y + exportRect.h;
 }
 
+function inWatchRect(x, y) {
+    return ww >= scalePx(245) && x >= watchRect.x && x <= watchRect.x + watchRect.w && y >= watchRect.y && y <= watchRect.y + watchRect.h;
+}
+
+function inChartsRect(x, y) {
+    return ww >= scalePx(295) && x >= chartsRect.x && x <= chartsRect.x + chartsRect.w && y >= chartsRect.y && y <= chartsRect.y + chartsRect.h;
+}
+
+function showWatchlistMenu(x, y) {
+    try {
+        const list = loadWatchlist(true);
+        const m = window.CreatePopupMenu();
+        m.AppendMenuItem(0, 1, '+ Add Artist or Track to Watchlist...');
+        if (list.length) {
+            m.AppendMenuItem(0x800, 0, '');
+            for (let i = 0; i < Math.min(list.length, 25); i++) {
+                m.AppendMenuItem(0, 100 + i, 'Remove: ' + list[i]);
+            }
+        }
+        const c = m.TrackPopupMenu(x, y);
+        if (c === 1) {
+            const term = utils.InputBox(window.ID, 'Artist or song title to alert when it airs on any station:', 'FooTuner Pro - Watchlist Alert', '', true);
+            if (term && String(term).trim()) {
+                if (addWatchEntry(term)) window.NotifyOthers('notify', 'Watching: ' + String(term).trim());
+                window.Repaint();
+            }
+        } else if (c >= 100 && c < 100 + list.length) {
+            const rem = list[c - 100];
+            removeWatchEntry(rem);
+            window.NotifyOthers('notify', 'Removed watch: ' + rem);
+            window.Repaint();
+        }
+    } catch (e) {}
+}
+
 function lookupHistoryYouTube(idx) {
-    const e = entries[idx];
+    const e = getVisibleEntries()[idx];
     if (!e) return false;
     const url = youtubeSearchUrl(e.artist, e.title);
     if (!url) return false;
@@ -300,13 +569,17 @@ function on_mouse_move(x, y) {
     lastMouseX = x;
     lastMouseY = y;
     const inExp = inExportRect(x, y);
+    const inWat = inWatchRect(x, y);
+    const inCh = inChartsRect(x, y);
     const ytI = ytIdxAt(x, y);
     const idx = rowAt(y);
-    if (inExp !== hotExport || ytI !== hotYtIdx || idx !== hotIdx) {
+    if (inExp !== hotExport || inWat !== hotWatch || inCh !== hotCharts || ytI !== hotYtIdx || idx !== hotIdx) {
         hotExport = inExp;
+        hotWatch = inWat;
+        hotCharts = inCh;
         hotYtIdx = ytI;
         hotIdx = idx;
-        window.SetCursor((inExp || ytI >= 0 || idx >= 0) ? IDC_HAND : IDC_ARROW);
+        window.SetCursor((inExp || inWat || inCh || ytI >= 0 || idx >= 0) ? IDC_HAND : IDC_ARROW);
         window.Repaint();
     }
 }
@@ -315,16 +588,20 @@ function on_mouse_leave() {
     lastMouseX = -1;
     lastMouseY = -1;
     downTarget = '';
-    if (hotIdx !== -1 || hotYtIdx !== -1 || hotExport) {
+    if (hotIdx !== -1 || hotYtIdx !== -1 || hotExport || hotWatch || hotCharts) {
         hotIdx = -1;
         hotYtIdx = -1;
         hotExport = false;
+        hotWatch = false;
+        hotCharts = false;
         window.SetCursor(IDC_ARROW);
         window.Repaint();
     }
 }
 
 function on_mouse_lbtn_down(x, y) {
+    if (inChartsRect(x, y)) { downTarget = 'charts'; return; }
+    if (inWatchRect(x, y)) { downTarget = 'watch'; return; }
     if (inExportRect(x, y)) { downTarget = 'export'; return; }
     const ytI = ytIdxAt(x, y);
     if (ytI >= 0) { downTarget = 'yt:' + ytI; return; }
@@ -336,6 +613,14 @@ function on_mouse_lbtn_up(x, y) {
     const wasTarget = downTarget;
     downTarget = '';
     if (!wasTarget) return;
+    if (wasTarget === 'charts' && inChartsRect(x, y)) {
+        toggleChartsMode();
+        return;
+    }
+    if (wasTarget === 'watch' && inWatchRect(x, y)) {
+        showWatchlistMenu(watchRect.x, watchRect.y + watchRect.h);
+        return;
+    }
     if (wasTarget === 'export' && inExportRect(x, y)) {
         exportHistoryToFile('txt');
         return;
@@ -346,8 +631,20 @@ function on_mouse_lbtn_up(x, y) {
         return;
     }
     const idx = rowAt(y);
-    if (idx >= 0 && wasTarget === ('row:' + idx)) {
-        const e = entries[idx];
+    if (chartsMode && idx >= 0 && wasTarget === ('row:' + idx)) {
+        const cRows = buildChartRows();
+        if (cRows[idx] && cRows[idx].filter) {
+            filterText = cRows[idx].filter;
+            chartsMode = false;
+            scrollY = 0;
+            clampScroll();
+            window.Repaint();
+        }
+        return;
+    }
+    const vis = getVisibleEntries();
+    if (idx >= 0 && idx < vis.length && wasTarget === ('row:' + idx)) {
+        const e = vis[idx];
         try {
             utils.SetClipboardText(e.artist + ' - ' + e.title);
             window.NotifyOthers('notify', 'Copied: ' + e.artist + ' - ' + e.title);
@@ -367,28 +664,61 @@ function on_mouse_wheel(step) {
 
 function on_mouse_rbtn_up(x, y) {
     const idx = rowAt(y);
+    const vis = getVisibleEntries();
+    const row = (idx >= 0 && idx < vis.length) ? vis[idx] : null;
     const m = window.CreatePopupMenu();
-    if (idx >= 0) {
+    if (row) {
         m.AppendMenuItem(0, 1, 'Copy Artist - Title');
         m.AppendMenuItem(0, 4, 'Search on YouTube');
+        m.AppendMenuItem(0, 7, 'Watch Artist "' + row.artist + '" (Alert)');
         m.AppendMenuItem(0x800, 0, '');
     }
+    m.AppendMenuItem(chartsMode ? 8 : 0, 12, 'Top 10 Airplay Charts (Songs & Artists)');
+    m.AppendMenuItem(0, 8, filterText ? ('Filter History ("' + filterText + '")...') : 'Filter History...');
+    m.AppendMenuItem(0, 11, timeFilterLabel ? ('Jump to Time (~' + timeFilterLabel + ')...') : 'Jump to Time (What Played At HH:MM)...');
+    if (filterText || timeFilterLabel) m.AppendMenuItem(0, 9, 'Clear Active Filters');
+    m.AppendMenuItem(0, 10, 'Manage Watchlist Alerts...');
+    m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 5, 'Export Track History (.txt)');
     m.AppendMenuItem(0, 6, 'Export Track History (.csv)');
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 2, 'Clear History');
     m.AppendMenuItem(0, 3, 'Configure History Panel...');
     const c = m.TrackPopupMenu(x, y);
-    if (c === 1 && idx >= 0) {
-        try { utils.SetClipboardText(entries[idx].artist + ' - ' + entries[idx].title); } catch (e) {}
-    } else if (c === 4 && idx >= 0) {
+    if (c === 1 && row) {
+        try { utils.SetClipboardText(row.artist + ' - ' + row.title); } catch (e) {}
+    } else if (c === 4 && row) {
         lookupHistoryYouTube(idx);
+    } else if (c === 7 && row) {
+        if (addWatchEntry(row.artist)) window.NotifyOthers('notify', 'Watching artist: ' + row.artist);
+        window.Repaint();
+    } else if (c === 8) {
+        try {
+            const q = utils.InputBox(window.ID, 'Filter broadcast log by artist, title, or station (blank to clear):', 'FooTuner Pro - Filter History', filterText, true);
+            filterText = String(q || '').trim();
+            scrollY = 0;
+            clampScroll();
+            window.Repaint();
+        } catch (e) {}
+    } else if (c === 12) {
+        toggleChartsMode();
+    } else if (c === 11) {
+        try {
+            const t = utils.InputBox(window.ID, 'Enter time (HH:MM, 24-hour) to show tracks around that minute (blank to clear):', 'What Played At...', timeFilterLabel, true);
+            setTimeFilter(t);
+        } catch (e) {}
+    } else if (c === 9) {
+        filterText = '';
+        setTimeFilter('');
+    } else if (c === 10) {
+        showWatchlistMenu(x, y);
     } else if (c === 5) {
         exportHistoryToFile('txt');
     } else if (c === 6) {
         exportHistoryToFile('csv');
     } else if (c === 2) {
         entries = [];
+        rebuildPlayCounts();
         lastKey = '';
         saveHistory();
         window.Repaint();
@@ -402,6 +732,15 @@ function on_playback_new_track() { recordCurrentTrack(); }
 function on_playback_dynamic_info_track() { recordCurrentTrack(); }
 
 function on_notify_data(name, info) {
+    if (name === 'footuner_watchlist_changed') {
+        window.Repaint();
+        return;
+    }
+    if (name === 'footuner_theme_changed') {
+        applyThemePreset(info, false);
+        window.Repaint();
+        return;
+    }
     if (name !== 'footuner_identified_track' || !info) return;
     try {
         const data = (typeof info === 'string') ? JSON.parse(info) : info;

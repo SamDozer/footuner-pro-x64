@@ -1645,9 +1645,9 @@ test('41. Narrow Hero keeps action buttons visible, HiDPI 150% (DPI=144) renders
   hi.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_history.js'));
   hi.sandbox.on_size(340, 300);
   hi.runPaint();
-  // Scroll down by 2 rows WITHOUT calling runPaint() again, then probe YT button in first visible slot (y=75)
+  // Scroll down by 2 rows WITHOUT calling runPaint() again, then probe YT button in first visible slot
   hi.sandbox.on_mouse_wheel(-2);
-  const ytIdx = vm.runInContext('ytIdxAt(305, 75)', hi.ctx);
+  const ytIdx = vm.runInContext('ytIdxAt(305, LIST_TOP + Math.floor(ROW_H / 2))', hi.ctx);
   assert.equal(ytIdx, 2, `ytIdxAt must immediately reflect scrolled row index (2) before repaint, got ${ytIdx}`);
 });
 
@@ -2854,4 +2854,480 @@ test('68. Lyrics lookup retries without "(Version ...)" extras and with only the
   vm.runInContext("cacheCleanRadioLyrics('Nobody', 'Unknown', reqToken)", env.ctx);
   assert.equal(asked.length, 1);
   env.sandbox.on_script_unload();
+});
+
+test('71. v2.13 shared helpers: APP_VERSION, compareSemver, Watchlist store, and Radio Paradise / SomaFM live adapters', () => {
+  const env = createProSandbox({
+    readFileOverride: (p) => (/wishlist\.json$/i.test(String(p)) ? undefined : undefined),
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  const run = (code) => vm.runInContext(code, env.ctx);
+
+  assert.match(run('FT_PRO.APP_VERSION'), /^\d+\.\d+\.\d+$/);
+  assert.equal(run('FT_PRO.GITHUB_REPO'), 'SamDozer/footuner-pro-x64');
+  assert.equal(run('FT_PRO.compareSemver("v2.13.0", "2.12.0")'), 1);
+  assert.equal(run('FT_PRO.compareSemver("2.13.0", "v2.13.0")'), 0);
+  assert.equal(run('FT_PRO.compareSemver("2.12.9", "2.13.0")'), -1);
+  assert.equal(run('FT_PRO.compareSemver("2.13.1-beta.1", "2.13.0")'), 1);
+  assert.equal(run('FT_PRO.compareSemver("bad", "2.13.0")'), 0);
+
+  // Watchlist add, dedupe, accent-insensitive match, and remove
+  assert.equal(run('FT_PRO.addWatchEntry("Black Sabbath")'), true);
+  assert.equal(run('FT_PRO.addWatchEntry("black sabbath")'), false, 'Duplicate watchlist entries must be ignored');
+  assert.equal(run('FT_PRO.addWatchEntry("João Gilberto")'), true);
+  assert.equal(run('FT_PRO.matchWatchlist("Black Sabbath", "Paranoid")'), 'Black Sabbath');
+  assert.equal(run('FT_PRO.matchWatchlist("Joao Gilberto", "Chega de Saudade")'), 'João Gilberto');
+  assert.equal(run('FT_PRO.matchWatchlist("Pink Floyd", "Time")'), '');
+  assert.equal(run('FT_PRO.removeWatchEntry("black sabbath")'), true);
+  assert.equal(run('FT_PRO.matchWatchlist("Black Sabbath", "Paranoid")'), '');
+
+  // Radio Paradise & SomaFM zero-key live metadata adapters
+  const rpAd = run('FT_PRO.resolveLiveMetaAdapter("https://stream.radioparadise.com/aac-320")');
+  assert.equal(rpAd && rpAd.provider, 'radioparadise');
+  const rpParsed = run(`FT_PRO.parseLiveMetaPayload(${JSON.stringify(rpAd)}, JSON.stringify({ artist: 'Radiohead', title: 'Reckoner', album: 'In Rainbows', cover: 'https://img.radioparadise.com/covers/l/123.jpg', time: 180 }))`);
+  assert.equal(rpParsed.artist, 'Radiohead');
+  assert.equal(rpParsed.title, 'Reckoner');
+  assert.equal(rpParsed.album, 'In Rainbows');
+  assert.equal(rpParsed.coverUrl, 'https://img.radioparadise.com/covers/l/123.jpg');
+
+  const sfAd = run('FT_PRO.resolveLiveMetaAdapter("https://ice2.somafm.com/groovesalad-128-aac")');
+  assert.equal(sfAd && sfAd.provider, 'somafm');
+  assert.match(sfAd.apiUrl, /somafm\.com\/songs\/groovesalad\.json$/);
+  const sfParsed = run(`FT_PRO.parseLiveMetaPayload(${JSON.stringify(sfAd)}, JSON.stringify({ songs: [{ artist: 'Bonobo', title: 'Kiara', album: 'Black Sands' }] }))`);
+  assert.equal(sfParsed.artist, 'Bonobo');
+  assert.equal(sfParsed.title, 'Kiara');
+  assert.equal(sfParsed.album, 'Black Sands');
+});
+
+test('72. Lyrics panel stays top-aligned on new tracks, renders scrollbar, and supports persisted A- / A+ font sizing', () => {
+  const longLyrics = Array.from({ length: 45 }, (_, i) => `Line ${i + 1} of unsynced radio lyrics text`).join('\n');
+  const f1 = 'C:\\fake\\lyrics\\Band - Song1.txt';
+  const f2 = 'C:\\fake\\lyrics\\Band - Song2.txt';
+  const env = createProSandbox({
+    width: 340,
+    height: 360,
+    readFileOverride: (p) => (p === f1 ? longLyrics : (p === f2 ? 'First line of song two' : undefined)),
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_lyrics.js'));
+  env.sandbox.on_size(340, 360);
+  env.sandbox.on_notify_data('footuner_lyrics', JSON.stringify({ state: 'found', artist: 'Band', title: 'Song1', path: f1 }));
+  env.runPaint();
+
+  // Scroll down manually, then switch to a new song -> scrollY MUST reset to 0 (never hang at bottom)
+  env.sandbox.on_mouse_wheel(-5);
+  assert.ok(vm.runInContext('scrollY', env.ctx) > 0, 'Manual wheel scroll must move scrollY');
+  env.sandbox.on_notify_data('footuner_lyrics', JSON.stringify({ state: 'found', artist: 'Band', title: 'Song2', path: f2 }));
+  assert.equal(vm.runInContext('scrollY', env.ctx), 0, 'New unsynced track must always start at top (scrollY === 0)');
+
+  // A+ / A- font sizing persists via window.SetProperty
+  const beforeSize = vm.runInContext('fontSize', env.ctx);
+  vm.runInContext('adjustFontSize(2)', env.ctx);
+  assert.equal(vm.runInContext('fontSize', env.ctx), beforeSize + 2);
+  assert.equal(env.sandbox.window.GetProperty('footuner.lyricsFontSize', 0), beforeSize + 2);
+  vm.runInContext('adjustFontSize(-20)', env.ctx);
+  assert.ok(vm.runInContext('fontSize', env.ctx) >= 9, 'Font size must clamp to readable minimum');
+});
+
+test('73. Native dark ARTIST tab fetches Deezer + Wikipedia + MusicBrainz, syncs with live IDs, and ships in both FCL layouts', () => {
+  const artistPath = path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_artist.js');
+  assert.ok(fs.existsSync(artistPath), 'footuner_pro_artist.js must exist');
+
+  const env = createProSandbox({
+    width: 340,
+    height: 520,
+    tfMap: { '[%path%]': 'https://stream.example.org/rock', '[%artist%]': 'Black Sabbath', '[%title%]': 'Paranoid' },
+    httpHandler: (url) => {
+      if (url.includes('api.deezer.com/search/artist')) {
+        return {
+          status: 200,
+          responseText: JSON.stringify({
+            data: [{ name: 'Black Sabbath', nb_fan: 4500000, picture_big: 'https://cdn.example.com/sabbath.jpg' }],
+          }),
+        };
+      }
+      if (url.includes('en.wikipedia.org/api/rest_v1/page/summary/')) {
+        return {
+          status: 200,
+          responseText: JSON.stringify({
+            title: 'Black Sabbath',
+            type: 'standard',
+            description: 'English rock band',
+            extract: 'Black Sabbath were an English rock band formed in Birmingham in 1968.',
+            content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Black_Sabbath' } },
+          }),
+        };
+      }
+      if (url.includes('musicbrainz.org/ws/2/artist')) {
+        return {
+          status: 200,
+          responseText: JSON.stringify({
+            artists: [{
+              name: 'Black Sabbath',
+              area: { name: 'United Kingdom' },
+              'begin-area': { name: 'Birmingham' },
+              'life-span': { begin: '1968', end: '2017', ended: true },
+              tags: [{ name: 'heavy metal', count: 50 }, { name: 'hard rock', count: 30 }],
+            }],
+          }),
+        };
+      }
+      return { status: 404, responseText: '{}' };
+    },
+  });
+  env.sandbox.include(artistPath);
+  env.sandbox.on_size(340, 520);
+  env.drawnTexts.length = 0;
+  env.runPaint();
+
+  const text = env.drawnTexts.join('\n');
+  assert.match(text, /BLACK SABBATH/i, 'Artist heading must render');
+  assert.match(text, /Birmingham/i, 'MusicBrainz origin must render');
+  assert.match(text, /heavy metal/i, 'MusicBrainz genres must render');
+  assert.match(text, /formed in Birmingham in 1968/i, 'Wikipedia extract must render');
+  assert.ok(env.metrics.downloadAsyncCalls.some((c) => c.url === 'https://cdn.example.com/sabbath.jpg'), 'Deezer portrait must download asynchronously');
+
+  // Must also update when Hero broadcasts footuner_identified_track (e.g. FIP/NTS/Shazam)
+  env.sandbox.on_notify_data('footuner_identified_track', JSON.stringify({ artist: 'Miles Davis', title: 'So What', station: 'FIP' }));
+  assert.equal(vm.runInContext('curArtistName', env.ctx), 'Miles Davis');
+
+  // Guard against CP1252 mojibake (pure ASCII source using \uXXXX escapes) and unrelated Wikipedia fallback hits
+  const artistSrc = fs.readFileSync(artistPath, 'utf8');
+  assert.equal(/[^\x00-\x7F]/.test(artistSrc), false, 'footuner_pro_artist.js must stay pure ASCII (\\uXXXX escapes) to prevent JSplitter CP1252 mojibake');
+  assert.equal(vm.runInContext('wikiTitleMatchesArtist("Mathias Eick", "Tony Paeleman")', env.ctx), false, 'Wikipedia fallback must reject unrelated artist articles');
+  assert.equal(vm.runInContext('wikiTitleMatchesArtist("Black Sabbath (band)", "Black Sabbath")', env.ctx), true, 'Wikipedia fallback must accept disambiguated matching artist titles');
+
+  // Both FCL layouts must include footuner_pro_artist.js
+  for (const name of ['FooTuner_Pro_x64.fcl', 'FooTuner_Pro_x64_ESLyric.fcl']) {
+    const fcl = fs.readFileSync(path.join(ROOT, 'profile/layouts', name));
+    assert.ok(fcl.toString('utf8').includes('footuner_pro_artist.js'), `${name} must include ARTIST tab panel`);
+  }
+});
+
+test('74. Hero Deezer artwork fallback, footuner_artist_ask answer, and Watchlist match notification', () => {
+  const watchPath = path.join(ROOT, 'user-data\\stations\\wishlist.json');
+  const env = createProSandbox({
+    width: 900,
+    height: 204,
+    readFileOverride: (p) => (path.resolve(p) === path.resolve(watchPath) ? JSON.stringify({ version: 1, items: ['Miles Davis'] }) : undefined),
+    tfMap: { '[%path%]': 'https://radio.example.org/jazz', '[%artist%]': 'Miles Davis', '[%title%]': 'So What' },
+    httpHandler: (url) => {
+      if (url.includes('itunes.apple.com')) return { status: 200, responseText: JSON.stringify({ results: [] }) };
+      if (url.includes('api.deezer.com/search')) {
+        return {
+          status: 200,
+          responseText: JSON.stringify({
+            data: [{ artist: { name: 'Miles Davis' }, album: { title: 'Kind of Blue', cover_big: 'https://cdn.example.com/kob.jpg' } }],
+          }),
+        };
+      }
+      return { status: 200, responseText: '[]' };
+    },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  env.sandbox.on_size(900, 204);
+  env.runPaint();
+
+  assert.ok(env.metrics.downloadAsyncCalls.some((c) => c.url === 'https://cdn.example.com/kob.jpg'), 'Hero must fall back to Deezer cover when iTunes misses');
+  assert.equal(vm.runInContext('curWatchMatch', env.ctx), 'Miles Davis', 'Hero must detect watchlist match');
+  assert.ok(env.metrics.notifyCalls.some((c) => c.name === 'notify' && /WATCH/i.test(String(c.info))), 'Hero must notify header on watchlist match');
+
+  env.metrics.notifyCalls.length = 0;
+  env.sandbox.on_notify_data('footuner_artist_ask', '1');
+  const ans = env.metrics.notifyCalls.find((c) => c.name === 'footuner_identified_track');
+  assert.ok(ans && JSON.parse(ans.info).artist === 'Miles Davis', 'Hero must answer footuner_artist_ask with current artist');
+  env.sandbox.on_script_unload();
+});
+
+test('75. History repeat play counters (x2/x3), watchlist highlight, and 500-entry retention', () => {
+  const histPath = path.join(ROOT, 'user-data\\stations\\session_history.json');
+  const watchPath = path.join(ROOT, 'user-data\\stations\\wishlist.json');
+  const seed = [
+    { time: '10:00', title: 'Paranoid', artist: 'Black Sabbath', station: 'KSHE 95' },
+    { time: '09:40', title: 'Time', artist: 'Pink Floyd', station: 'Prog FM' },
+    { time: '09:10', title: 'Paranoid', artist: 'Black Sabbath', station: 'Rock FM' },
+  ];
+  const env = createProSandbox({
+    width: 340,
+    height: 420,
+    readFileOverride: (p) => {
+      if (path.resolve(p) === path.resolve(histPath)) return JSON.stringify(seed);
+      if (path.resolve(p) === path.resolve(watchPath)) return JSON.stringify({ version: 1, items: ['Black Sabbath'] });
+      return undefined;
+    },
+    tfMap: { '[%artist%]': '', '[%title%]': '' },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_history.js'));
+  env.sandbox.on_size(340, 420);
+  env.drawnTexts.length = 0;
+  env.runPaint();
+
+  assert.equal(vm.runInContext('getPlayCount("Black Sabbath", "Paranoid")', env.ctx), 2);
+  assert.ok(env.drawnTexts.some((t) => /×2|x2/i.test(t)), `History must render repeat play count badge, drew: ${env.drawnTexts.join(' | ')}`);
+  assert.ok(env.drawnTexts.some((t) => /★|WATCH/i.test(t)), 'History must highlight watched entries');
+});
+
+test('76. Header in-app GitHub Releases update checker detects newer tag, respects 24h cache, and renders update pill', () => {
+  const env = createProSandbox({
+    width: 1480,
+    height: 60,
+    httpHandler: (url) => {
+      if (url.includes('api.github.com/repos/SamDozer/footuner-pro-x64/releases/latest')) {
+        return {
+          status: 200,
+          responseText: JSON.stringify({
+            tag_name: 'v9.9.9',
+            html_url: 'https://github.com/SamDozer/footuner-pro-x64/releases/tag/v9.9.9',
+          }),
+        };
+      }
+      return { status: 200, responseText: '{}' };
+    },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  env.sandbox.on_size(1480, 60);
+  env.sandbox.FT_HEADER.checkForUpdates(true);
+
+  const upd = env.sandbox.FT_HEADER.getUpdateInfo();
+  assert.equal(upd.available, true, 'Update checker must flag v9.9.9 as newer than local APP_VERSION');
+  assert.equal(upd.latestTag, 'v9.9.9');
+  env.sandbox.on_size(1480, 60);
+  const lay = env.sandbox.FT_HEADER.getLayoutDebug();
+  assert.ok(lay.hitZones.some((z) => z.id === 'act_update'), 'Header must expose clickable update badge when newer version exists');
+  env.sandbox.on_script_unload();
+});
+
+test('77. DPI-aware dark installer: PerMonitorV2 manifest embedded in Setup_FooTuner.exe, dark titlebar & collapsible options in Setup_FooTuner.ps1', { skip: process.platform !== 'win32' }, () => {
+  const manifestPath = path.join(ROOT, 'tools', 'setup_launcher.manifest');
+  assert.ok(fs.existsSync(manifestPath), 'tools/setup_launcher.manifest must exist');
+  const manifestXml = fs.readFileSync(manifestPath, 'utf8');
+  assert.match(manifestXml, /PerMonitorV2/, 'Manifest must declare PerMonitorV2 DPI awareness');
+
+  const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
+  assert.match(setupPs, /SetProcessDpiAwarenessContext/, 'Setup_FooTuner.ps1 must opt into Per-Monitor V2 DPI');
+  assert.match(setupPs, /DwmSetWindowAttribute/, 'Setup_FooTuner.ps1 must enable native dark titlebar');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft dpi '));
+  try {
+    execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'tools', 'build_release.ps1'), '-ExeOnly', '-OutDir', dir], { encoding: 'utf8' });
+    const exeBuf = fs.readFileSync(path.join(dir, 'Setup_FooTuner.exe'));
+    assert.ok(exeBuf.includes('PerMonitorV2'), 'Compiled Setup_FooTuner.exe must embed the PerMonitorV2 manifest');
+
+    const probe = path.join(dir, 'probe.ps1');
+    fs.writeFileSync(probe, '\uFEFF' + [
+      ". '" + path.join(ROOT, 'Setup_FooTuner.ps1') + "' -NoShow",
+      "$form.Show()",
+      "'border:' + $form.FormBorderStyle",
+      "'collapsed:' + $optionsPanel.Visible",
+      "$optionsToggle.PerformClick()",
+      "'expanded:' + $optionsPanel.Visible",
+      "'fits:' + ($form.Height -le [System.Windows.Forms.Screen]::FromControl($form).WorkingArea.Height)",
+      "$form.Close()",
+    ].join('\r\n'));
+    const out = execFileSync('powershell', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', probe], { encoding: 'utf8', timeout: 120000 });
+    assert.match(out, /border:Sizable/, 'Installer window must be resizable for DPI/accessibility');
+    assert.match(out, /collapsed:False/, 'Options & Extras drawer must start collapsed');
+    assert.match(out, /expanded:True/, 'Clicking Options & Extras toggle must expand the drawer');
+    assert.match(out, /fits:True/, 'Installer window must fit inside the active screen WorkingArea');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  }
+});
+
+test('78. v2.50 theme presets (Classic Slate + Warm Tube WCAG AA contrast) & smart radio ad/ident classifier', () => {
+  const env = createProSandbox();
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  const run = (code) => vm.runInContext(code, env.ctx);
+
+  // Switch to Warm Tube & verify live THEME mutation + WCAG 2.2 AA contrast (>= 4.5:1)
+  assert.equal(run('FT_PRO.getThemePreset()'), 'slate');
+  assert.equal(run('FT_PRO.applyThemePreset("warm_tube")'), true);
+  assert.equal(run('FT_PRO.getThemePreset()'), 'warm_tube');
+  const warm = run('FT_PRO.THEME');
+  function relLum(argb) {
+    const ch = [(argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF].map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? (s / 12.92) : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+  }
+  const cr = (a, b) => (Math.max(relLum(a), relLum(b)) + 0.05) / (Math.min(relLum(a), relLum(b)) + 0.05);
+  for (const key of ['textPrimary', 'textSecondary', 'textMuted', 'accent', 'amber', 'info']) {
+    assert.ok(cr(warm[key], warm.surface1) >= 4.5, `Warm Tube THEME.${key} must meet WCAG AA >= 4.5:1, got ${cr(warm[key], warm.surface1).toFixed(2)}:1`);
+  }
+  assert.equal(run('FT_PRO.applyThemePreset("slate")'), true);
+
+  // Smart classifier filters ad breaks & station idents without touching real songs
+  assert.equal(run('FT_PRO.classifyRadioMeta("", "Commercial Break - Back in 2 mins", "Rock FM")'), 'ad_break');
+  assert.equal(run('FT_PRO.classifyRadioMeta("Station ID", "You are listening to Jazz FM", "Jazz FM")'), 'ident');
+  assert.equal(run('FT_PRO.classifyRadioMeta("", "News Update & Weather", "City FM")'), 'ad_break');
+  assert.equal(run('FT_PRO.classifyRadioMeta("Queen", "Radio Ga Ga", "Classic FM")'), 'song');
+  assert.equal(run('FT_PRO.classifyRadioMeta("AC/DC", "Back In Black", "Rock FM")'), 'song');
+  assert.equal(run('FT_PRO.isMissingTrackMeta("", "Commercial Break", "Rock FM", "")'), true);
+});
+
+test('79. v2.50 Live Dial Scan probe builder & Icecast/SHOUTcast status parsers', () => {
+  const env = createProSandbox();
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  const run = (code) => vm.runInContext(code, env.ctx);
+
+  const fipPlan = run('FT_PRO.buildStationProbePlan({ name: "FIP", url: "https://icecast.radiofrance.fr/fip-hifi.aac" })');
+  assert.equal(fipPlan.kind, 'adapter');
+  assert.equal(fipPlan.adapter.provider, 'radiofrance');
+
+  const icPlan = run('FT_PRO.buildStationProbePlan({ name: "My Ice", url: "https://radio.example.org:8000/live.mp3" })');
+  assert.equal(icPlan.kind, 'icecast');
+  assert.equal(icPlan.url, 'https://radio.example.org:8000/status-json.xsl');
+
+  const iceJson = JSON.stringify({
+    icestats: {
+      source: [
+        { listenurl: 'http://radio.example.org:8000/other', title: 'Other - Song' },
+        { listenurl: 'http://radio.example.org:8000/live.mp3', title: 'Miles Davis - Blue in Green' },
+      ],
+    },
+  });
+  const p1 = run(`FT_PRO.parseIcecastStatusText(${JSON.stringify(iceJson)}, "/live.mp3", "My Ice")`);
+  assert.equal(p1.artist, 'Miles Davis');
+  assert.equal(p1.title, 'Blue in Green');
+
+  const sc7 = '<html><body>42,1,120,200,42,128,Pink Floyd - Wish You Were Here</body></html>';
+  const p2 = run(`FT_PRO.parseIcecastStatusText(${JSON.stringify(sc7)}, "/stream", "Prog FM")`);
+  assert.equal(p2.artist, 'Pink Floyd');
+  assert.equal(p2.title, 'Wish You Were Here');
+});
+
+test('80. v2.50 Hero interactive FM dial tuning, Magic Eye tube indicator, and Seen HH:MM / STALE freshness readout', () => {
+  const env = createProSandbox({
+    width: 960,
+    height: 204,
+    tfMap: { '[%path%]': 'https://stream.zeno.fm/hm25xdd8mg0uv', '[%artist%]': 'Pink Floyd', '[%title%]': 'Time', '[%codec%]': 'MP3', '[%bitrate%]': '192' },
+    readFileOverride: (p) => (/stations_catalog\.json$/i.test(String(p)) ? stubCatalogJson() : undefined),
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  env.sandbox.on_size(960, 204);
+  env.drawnTexts.length = 0;
+  env.runPaint();
+
+  const dial = vm.runInContext('dialRect', env.ctx);
+  assert.ok(dial && dial.w > 100 && dial.h >= 20, 'Hero must expose interactive dialRect');
+  assert.ok(env.drawnTexts.some((t) => /Seen \d{2}:\d{2}/.test(t)), `Hero must display Seen HH:MM freshness timestamp, drew: ${env.drawnTexts.join(' | ')}`);
+  assert.equal(env.metrics.activeIntervals.size, 0, 'Magic Eye & interactive dial must use ZERO animation intervals');
+
+  // Force stale timestamp (>16 min ago) and verify STALE badge renders cleanly
+  vm.runInContext('trackSeenAtMs = Date.now() - 1000000; invalidateStaticCard()', env.ctx);
+  env.drawnTexts.length = 0;
+  env.runPaint();
+  assert.ok(env.drawnTexts.some((t) => /STALE/.test(t)), 'Hero must flag tracks unchanged for >15m as STALE');
+
+  // Clicking on the interactive FM dial tunes the nearest catalog station
+  const beforeCalls = env.metrics.addLocationsAsyncCalls.length;
+  env.sandbox.on_mouse_lbtn_down(dial.x + Math.floor(dial.w * 0.5), dial.y + Math.floor(dial.h / 2));
+  env.sandbox.on_mouse_lbtn_up(dial.x + Math.floor(dial.w * 0.5), dial.y + Math.floor(dial.h / 2));
+  assert.ok(env.metrics.addLocationsAsyncCalls.length > beforeCalls || env.metrics.execDefaultActionCalls.length > 0, 'Clicking FM dial must tune nearest station');
+  env.sandbox.on_script_unload();
+});
+
+test('81. v2.50 Station Directory SCAN DIAL populates live Now Playing tracks and filters stations by playing song', () => {
+  const cat = JSON.stringify({
+    version: 2,
+    stations: [
+      { id: 'fip', name: 'FIP Radio', url: 'https://icecast.radiofrance.fr/fip-hifi.aac', genre: 'Eclectic', format: 'AAC', bitrate: '192' },
+      { id: 'soma', name: 'SomaFM Groove', url: 'https://ice2.somafm.com/groovesalad-128-aac', genre: 'Ambient', format: 'AAC', bitrate: '128' },
+    ],
+  });
+  const env = createProSandbox({
+    width: 330,
+    height: 520,
+    readFileOverride: (p) => (/stations_catalog\.json$/i.test(String(p)) ? cat : undefined),
+    httpHandler: (url) => {
+      if (url.includes('api.radiofrance.fr')) {
+        return {
+          status: 200,
+          responseText: JSON.stringify({
+            levels: [{ position: 0, items: ['s1'] }],
+            steps: { s1: { title: 'Teardrop', authors: 'Massive Attack', end: Math.floor(Date.now() / 1000) + 120 } },
+          }),
+        };
+      }
+      if (url.includes('somafm.com/songs/groovesalad.json')) {
+        return { status: 200, responseText: JSON.stringify({ songs: [{ artist: 'Bonobo', title: 'Kiara' }] }) };
+      }
+      return { status: 404, responseText: '' };
+    },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+  env.sandbox.on_size(330, 520);
+  vm.runInContext('scanLiveDial()', env.ctx);
+  env.drawnTexts.length = 0;
+  env.runPaint();
+
+  assert.ok(env.drawnTexts.some((t) => t.includes('Massive Attack - Teardrop')), 'Stations must show live playing track from SCAN DIAL');
+  assert.ok(env.drawnTexts.some((t) => t.includes('Bonobo - Kiara')), 'Stations must show SomaFM live playing track');
+
+  // Filtering by playing artist ("Massive Attack") must match FIP Radio
+  vm.runInContext('filterQuery = "massive attack"; applyFilter()', env.ctx);
+  assert.equal(vm.runInContext('filteredStations.length', env.ctx), 1);
+  assert.equal(vm.runInContext('filteredStations[0].name', env.ctx), 'FIP Radio');
+});
+
+test('82. v2.50 Broadcast Log Today-in-Numbers stats, Time-Jump filter, and TOP 10 Airplay Charts mode', () => {
+  const histPath = path.join(ROOT, 'user-data\\stations\\session_history.json');
+  const seed = [
+    { time: '14:25', title: 'Paranoid', artist: 'Black Sabbath', station: 'KSHE 95' },
+    { time: '14:15', title: 'Iron Man', artist: 'Black Sabbath', station: 'KSHE 95' },
+    { time: '14:10', title: 'Paranoid', artist: 'Black Sabbath', station: 'Rock FM' },
+    { time: '09:05', title: 'Time', artist: 'Pink Floyd', station: 'Prog FM' },
+  ];
+  const env = createProSandbox({
+    width: 340,
+    height: 460,
+    readFileOverride: (p) => (path.resolve(p) === path.resolve(histPath) ? JSON.stringify(seed) : undefined),
+    tfMap: { '[%artist%]': '', '[%title%]': '' },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_history.js'));
+  env.sandbox.on_size(340, 460);
+
+  const stats = vm.runInContext('computeLogStats()', env.ctx);
+  assert.equal(stats.total, 4);
+  assert.equal(stats.unique, 3);
+  assert.equal(stats.topArtist, 'Black Sabbath');
+
+  // Time-Jump around 14:20 (+-30m) returns the 3 afternoon tracks, excluding 09:05
+  vm.runInContext('setTimeFilter("14:20")', env.ctx);
+  assert.equal(vm.runInContext('getVisibleEntries().length', env.ctx), 3);
+  vm.runInContext('setTimeFilter("")', env.ctx);
+
+  // TOP mode renders local Top 10 Songs & Top 10 Artists charts
+  vm.runInContext('toggleChartsMode()', env.ctx);
+  assert.equal(vm.runInContext('chartsMode', env.ctx), true);
+  env.drawnTexts.length = 0;
+  env.runPaint();
+  const txt = env.drawnTexts.join('\n');
+  assert.match(txt, /TOP SONGS/i);
+  assert.match(txt, /TOP ARTISTS/i);
+  assert.match(txt, /Black Sabbath/);
+});
+
+test('83. v2.50.0 release hygiene: version 2.50.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
+  const themeJs = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'), 'utf8');
+  assert.match(themeJs, /APP_VERSION\s*=\s*'2\.50\.0'/);
+  const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
+  assert.match(setupPs, /\$AppVersion\s*=\s*'2\.50\.0'/);
+  const manifest = fs.readFileSync(path.join(ROOT, 'tools/setup_launcher.manifest'), 'utf8');
+  assert.match(manifest, /version="2\.50\.0\.0"/);
+
+  // Every Pro JS panel must stay pure ASCII (using \uXXXX escapes) to prevent JSplitter CP1252 mojibake
+  const proDir = path.join(ROOT, 'profile/themes/footuner/js/pro');
+  for (const f of fs.readdirSync(proDir)) {
+    if (!f.endsWith('.js')) continue;
+    const src = fs.readFileSync(path.join(proDir, f), 'utf8');
+    // Check code/strings outside comments for non-ASCII, and verify artist/lyrics/history/stations/hero/header have no raw UTF-8 middot/dash
+    assert.equal(/[·–★×]/.test(src), false, `${f} must use \\uXXXX escapes instead of raw UTF-8 symbols`);
+  }
+
+  // Zero tuneping string in user-facing files
+  for (const rel of ['README.md', 'CHANGELOG.md', 'Setup_FooTuner.ps1']) {
+    const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.equal(/tuneping/i.test(content), false, `${rel} must not mention tuneping`);
+  }
 });
