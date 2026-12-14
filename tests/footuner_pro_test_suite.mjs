@@ -3331,3 +3331,76 @@ test('83. v2.50.0 release hygiene: version 2.50.0 across codebase, pure ASCII pr
     assert.equal(/tuneping/i.test(content), false, `${rel} must not mention tuneping`);
   }
 });
+
+test('84. Issue #2: Spotify search button (app URI vs web fallback, identify-first, narrow right-click only, Hero + History)', () => {
+  // 1) Theme URL helpers + app vs web detection
+  const noApp = createProSandbox({ enableUtilsRun: true });
+  noApp.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  assert.equal(vm.runInContext('FT_PRO.spotifySearchUrl("Pink Floyd", "Echoes", false)', noApp.ctx), 'https://open.spotify.com/search/Pink%20Floyd%20Echoes');
+  assert.equal(vm.runInContext('FT_PRO.spotifySearchUrl("Pink Floyd", "Echoes", true)', noApp.ctx), 'spotify:search:Pink%20Floyd%20Echoes');
+  assert.equal(vm.runInContext('FT_PRO.openSpotifySearch("Pink Floyd", "Echoes")', noApp.ctx), true);
+  assert.equal(noApp.metrics.utilsRunCalls.at(-1), 'https://open.spotify.com/search/Pink%20Floyd%20Echoes', 'Falls back to open.spotify.com when Spotify app is not installed');
+
+  // When Spotify protocol handler exists in registry -> opens spotify:search: URI
+  const withApp = createProSandbox({ enableUtilsRun: true });
+  const origActiveX = withApp.sandbox.ActiveXObject;
+  withApp.sandbox.ActiveXObject = function (id) {
+    const obj = origActiveX(id);
+    if (String(id).toLowerCase() === 'wscript.shell') {
+      obj.RegRead = (k) => (String(k).toLowerCase().includes('spotify') ? '"C:\\Users\\Me\\AppData\\Roaming\\Spotify\\Spotify.exe" --uri="%1"' : '');
+    }
+    return obj;
+  };
+  withApp.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  assert.equal(vm.runInContext('FT_PRO.openSpotifySearch("Pink Floyd", "Echoes")', withApp.ctx), true);
+  assert.equal(withApp.metrics.utilsRunCalls.at(-1), 'spotify:search:Pink%20Floyd%20Echoes', 'Opens spotify: app URI when Spotify desktop app is installed');
+
+  // 2) Hero: SPOTIFY button next to YT SEARCH on wide windows, omitted on narrow windows (right-click only)
+  const wide = createProSandbox({ width: 960, height: 204, tfMap: { '[%artist%]': 'Pink Floyd', '[%title%]': 'Echoes' } });
+  wide.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  wide.sandbox.on_size(960, 204);
+  wide.runPaint();
+  const wideIds = Array.from(vm.runInContext('actionRects.map((r) => r.id)', wide.ctx));
+  assert.equal(wideIds.indexOf('spotify'), wideIds.indexOf('youtube') + 1, `SPOTIFY must sit right after YT SEARCH on wide windows, got: ${JSON.stringify(wideIds)}`);
+  wide.sandbox.on_mouse_rbtn_up(10, 10);
+  assert.ok(wide.metrics.popupTrackCalls.at(-1).items.some((it) => /Spotify/i.test(it.text)), 'Hero right-click menu must include Spotify search');
+  wide.sandbox.on_script_unload();
+
+  const narrow = createProSandbox({ width: 600, height: 204, tfMap: { '[%artist%]': 'Pink Floyd', '[%title%]': 'Echoes' } });
+  narrow.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  narrow.sandbox.on_size(600, 204);
+  narrow.runPaint();
+  const narrowIds = Array.from(vm.runInContext('actionRects.map((r) => r.id)', narrow.ctx));
+  assert.equal(narrowIds.includes('spotify'), false, 'SPOTIFY must stay in right-click menu only on narrow windows');
+  narrow.sandbox.on_script_unload();
+
+  // 3) Identify-first rule: no song known -> identifies first, then opens Spotify; never searches station name
+  const bbc = createProSandbox({
+    width: 960, height: 204, enableUtilsRun: true,
+    tfMap: { '[%path%]': 'https://lsn.lv/bbcradio.m3u8?station=bbc_6music', '[%artist%]': '', '[%title%]': '' },
+    httpHandler: (url) => (url.includes('rms.api.bbc.co.uk')
+      ? { status: 200, responseText: JSON.stringify({ data: [{ titles: { primary: 'Kraftwerk', secondary: 'Tour De France' }, offset: { now_playing: true } }] }) }
+      : { status: 404, responseText: '' }),
+  });
+  bbc.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+  bbc.sandbox.on_size(960, 204);
+  bbc.runPaint();
+  bbc.metrics.utilsRunCalls.length = 0;
+  vm.runInContext('lookupNowPlayingSpotify()', bbc.ctx);
+  assert.ok(bbc.metrics.utilsRunCalls.some((u) => String(u).includes('open.spotify.com/search/Kraftwerk%20Tour%20De%20France')), `Must identify first and search song on Spotify, got: ${JSON.stringify(bbc.metrics.utilsRunCalls)}`);
+  bbc.sandbox.on_script_unload();
+
+  // 4) History: lookupHistorySpotify & right-click menu entry
+  const histPath = path.join(ROOT, 'user-data\\stations\\session_history.json');
+  const hi = createProSandbox({
+    width: 340, height: 420, enableUtilsRun: true,
+    readFileOverride: (p) => (path.resolve(p) === path.resolve(histPath) ? JSON.stringify([{ time: '14:20', title: 'Time', artist: 'Pink Floyd', station: 'Prog FM' }]) : undefined),
+    tfMap: { '[%artist%]': '', '[%title%]': '' },
+  });
+  hi.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_history.js'));
+  hi.sandbox.on_size(340, 420);
+  assert.equal(vm.runInContext('lookupHistorySpotify(0)', hi.ctx), true);
+  assert.equal(hi.metrics.utilsRunCalls.at(-1), 'https://open.spotify.com/search/Pink%20Floyd%20Time');
+  hi.sandbox.on_mouse_rbtn_up(40, 90);
+  assert.ok(hi.metrics.popupTrackCalls.at(-1).items.some((it) => /Spotify/i.test(it.text)), 'History right-click menu must include Search on Spotify');
+});

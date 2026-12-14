@@ -9,7 +9,7 @@ const {
     DT_LEFT, DT_RIGHT, DT_CENTER, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
     THEME, scalePx, makeFont, makeMonoFont, applyThemePreset,
     safePushClip, safePopClip, createFittedBitmap, drawBitmapFit, evalTF,
-    findStation, ensureDir, sanitizeFilename, cleanRadioMeta, openUrlExternal, youtubeSearchUrl,
+    findStation, ensureDir, sanitizeFilename, cleanRadioMeta, openUrlExternal, youtubeSearchUrl, openSpotifySearch,
     splitIcyArtistTitle, isStationNameArtist, formatCompactCount,
     addWatchEntry, removeWatchEntry, matchWatchlist, ARTIST_CACHE_DIR,
 } = FT_PRO;
@@ -597,6 +597,7 @@ function on_mouse_rbtn_up(x, y) {
     const watched = hasArtist ? matchWatchlist(curArtistName, '') : '';
     m.AppendMenuItem(bioData.wikiUrl ? 0 : 1, 1, 'Open on Wikipedia');
     m.AppendMenuItem(hasArtist ? 0 : 1, 2, 'Search Artist on YouTube');
+    m.AppendMenuItem(hasArtist ? 0 : 1, 7, 'Search Artist on Spotify');
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(hasArtist ? 0 : 1, 3, watched ? ('Unwatch "' + watched + '"') : ('Watch Artist "' + curArtistName + '" (Alert)'));
     m.AppendMenuItem(bioData.bio ? 0 : 1, 4, 'Copy Biography');
@@ -606,6 +607,7 @@ function on_mouse_rbtn_up(x, y) {
     const c = m.TrackPopupMenu(x, y);
     if (c === 1 && bioData.wikiUrl) openUrlExternal(bioData.wikiUrl);
     else if (c === 2 && hasArtist) openUrlExternal(youtubeSearchUrl(curArtistName, ''));
+    else if (c === 7 && hasArtist) openSpotifySearch(curArtistName, '');
     else if (c === 3 && hasArtist) {
         if (watched) {
             removeWatchEntry(watched);

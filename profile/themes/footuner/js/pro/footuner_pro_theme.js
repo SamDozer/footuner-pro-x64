@@ -817,6 +817,58 @@ const FT_PRO = (function () {
         return 'https://www.youtube.com/results?search_query=' + encodeURIComponent(q.trim());
     }
 
+    let _spotifyInstalledCache = null;
+    function isSpotifyAppInstalled() {
+        if (_spotifyInstalledCache !== null) return _spotifyInstalledCache;
+        let found = false;
+        try {
+            const sh = new ActiveXObject('WScript.Shell');
+            if (sh && typeof sh.RegRead === 'function') {
+                const cmd = String(sh.RegRead('HKCR\\spotify\\shell\\open\\command\\') || '').trim();
+                if (cmd) found = true;
+            }
+            if (!found && sh && typeof sh.ExpandEnvironmentStrings === 'function') {
+                const appData = String(sh.ExpandEnvironmentStrings('%APPDATA%') || '').trim();
+                if (appData && appData !== '%APPDATA%' && utils.FileTest(appData + '\\Spotify\\Spotify.exe', 'e')) {
+                    found = true;
+                }
+            }
+        } catch (e) {}
+        _spotifyInstalledCache = found;
+        return found;
+    }
+
+    function spotifySearchUrl(artist, title, useAppUri) {
+        const a = cleanRadioMeta(artist);
+        const t = cleanRadioMeta(title);
+        const q = (a && t && a.toLowerCase() !== t.toLowerCase()) ? (a + ' ' + t) : (t || a);
+        if (!q || !q.trim()) return '';
+        const enc = encodeURIComponent(q.trim());
+        return useAppUri ? ('spotify:search:' + enc) : ('https://open.spotify.com/search/' + enc);
+    }
+
+    function openSpotifySearch(artist, title) {
+        const useApp = isSpotifyAppInstalled();
+        const target = spotifySearchUrl(artist, title, useApp);
+        if (!target) return false;
+        if (!useApp) return openUrlExternal(target);
+        if (!/^spotify:search:[^\s"'<>|^`;]+$/i.test(target)) return false;
+        try {
+            if (typeof utils !== 'undefined' && typeof utils.Run === 'function') {
+                const res = utils.Run(target);
+                if (res && res.OK !== false) return true;
+            }
+        } catch (e) {}
+        if (/%[A-Za-z_][A-Za-z0-9_]*%/.test(target)) return false;
+        try {
+            const sh = new ActiveXObject('WScript.Shell');
+            sh.Run('"' + target + '"', 1, false);
+            return true;
+        } catch (e) {
+            return openUrlExternal(spotifySearchUrl(artist, title, false));
+        }
+    }
+
     function splitIcyArtistTitle(rawArtist, rawTitle, stationName) {
         const a = String(rawArtist || '').trim();
         const t = String(rawTitle || '').trim();
@@ -1617,7 +1669,7 @@ const FT_PRO = (function () {
         loadWatchlist, saveWatchlist, addWatchEntry, removeWatchEntry, matchWatchlist,
         loadCatalog, saveCatalog, findStation, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
-        openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
+        openUrlExternal, youtubeSearchUrl, spotifySearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
         addDirectStation, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
         readStationPack, countPackStations, countMissingPackStations, addStationPack, removeStationPack, applyStationPackRequest,
         classifyRadioMeta, isMissingTrackMeta, isStationNameArtist, resolveLiveMetaAdapter, parseLiveMetaPayload,

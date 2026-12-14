@@ -7,7 +7,7 @@ const {
     DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
     IDC_ARROW, IDC_HAND, THEME, scalePx, makeFont, makeMonoFont, drawBevelButton, applyThemePreset,
     safePushClip, safePopClip, evalTF,
-    findStation, ensureDir, openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, isStationNameArtist, classifyRadioMeta,
+    findStation, ensureDir, openUrlExternal, youtubeSearchUrl, openSpotifySearch, splitIcyArtistTitle, isStationNameArtist, classifyRadioMeta,
     loadWatchlist, addWatchEntry, removeWatchEntry, matchWatchlist, STATIONS_DIR,
 } = FT_PRO;
 
@@ -565,6 +565,14 @@ function lookupHistoryYouTube(idx) {
     return ok;
 }
 
+function lookupHistorySpotify(idx) {
+    const e = getVisibleEntries()[idx];
+    if (!e) return false;
+    const ok = openSpotifySearch(e.artist, e.title);
+    if (ok) window.NotifyOthers('notify', 'Spotify: ' + e.artist + ' - ' + e.title);
+    return ok;
+}
+
 function on_mouse_move(x, y) {
     lastMouseX = x;
     lastMouseY = y;
@@ -670,6 +678,7 @@ function on_mouse_rbtn_up(x, y) {
     if (row) {
         m.AppendMenuItem(0, 1, 'Copy Artist - Title');
         m.AppendMenuItem(0, 4, 'Search on YouTube');
+        m.AppendMenuItem(0, 13, 'Search on Spotify');
         m.AppendMenuItem(0, 7, 'Watch Artist "' + row.artist + '" (Alert)');
         m.AppendMenuItem(0x800, 0, '');
     }
@@ -689,6 +698,8 @@ function on_mouse_rbtn_up(x, y) {
         try { utils.SetClipboardText(row.artist + ' - ' + row.title); } catch (e) {}
     } else if (c === 4 && row) {
         lookupHistoryYouTube(idx);
+    } else if (c === 13 && row) {
+        lookupHistorySpotify(idx);
     } else if (c === 7 && row) {
         if (addWatchEntry(row.artist)) window.NotifyOthers('notify', 'Watching artist: ' + row.artist);
         window.Repaint();

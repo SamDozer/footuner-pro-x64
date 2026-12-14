@@ -10,7 +10,7 @@ const {
     extractAccentColor, drawBevelButton, stationFrequency, applyThemePreset,
     createFittedBitmap, drawBitmapFit, evalTF,
     loadCatalog, findStation, playStation, handleLocationsAdded, initialsFromName, ensureDir, sanitizeFilename, cleanRadioMeta,
-    openUrlExternal, youtubeSearchUrl, splitIcyArtistTitle, formatSampleRate,
+    openUrlExternal, youtubeSearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate,
     isMissingTrackMeta, resolveLiveMetaAdapter, parseLiveMetaPayload,
     md5Hex, signLastFmParams, formatCompactCount,
     matchWatchlist, addWatchEntry, removeWatchEntry,
@@ -112,8 +112,9 @@ function inDialRect(x, y) {
     return !!(dialRect && x >= dialRect.x && x <= dialRect.x + dialRect.w && y >= dialRect.y && y <= dialRect.y + dialRect.h);
 }
 let shazamReqId = 0;
-// reqToken of a YT SEARCH that is waiting for the song to be identified (0 = none)
+// reqToken of a YT SEARCH or SPOTIFY lookup waiting for the song to be identified (0 = none)
 let pendingYtToken = 0;
+let pendingSpotifyToken = 0;
 // reqToken that already used its one quick retry after a network error
 let netRetryToken = 0;
 let autoIdEnabled = true;
@@ -892,6 +893,7 @@ function clearIdentifyTimers() {
     if (lfmScrobbleTimer) { clearTimeout(lfmScrobbleTimer); lfmScrobbleTimer = null; }
     idBusy = false;
     pendingYtToken = 0;
+    pendingSpotifyToken = 0;
 }
 
 function getActiveStreamUrl() {
@@ -1019,6 +1021,10 @@ function applyIdentifiedTrack(rec, token) {
     if (pendingYtToken && pendingYtToken === token) {
         pendingYtToken = 0;
         openYouTubeForSong();
+    }
+    if (pendingSpotifyToken && pendingSpotifyToken === token) {
+        pendingSpotifyToken = 0;
+        openSpotifyForSong();
     }
     if (autoIdEnabled) {
         scheduleAutoId((rec.nextRefreshSec || 65) * 1000, token);
@@ -1567,10 +1573,15 @@ function drawStaticHero(gr) {
             { id: 'swap', label: tightRow ? 'SWAP' : (curReverse ? 'A/T SWAPPED' : 'SWAP A/T'), active: !!curReverse, activeCol: THEME.amber },
             { id: 'copy', label: 'COPY', active: false, activeCol: THEME.accent },
             { id: 'youtube', label: tightRow ? 'YT' : 'YT SEARCH', active: false, activeCol: THEME.danger },
+        ];
+        if (!tightRow) {
+            buttons.push({ id: 'spotify', label: 'SPOTIFY', active: false, activeCol: THEME.accent });
+        }
+        buttons.push(
             { id: 'identify', label: idBusy ? 'ID...' : (tightRow ? 'ID' : 'ID SONG'), active: !!idBusy, activeCol: THEME.accent },
             { id: 'autoid', label: tightRow ? 'AUTO' : (autoIdEnabled ? 'AUTO:ON' : 'AUTO:OFF'), active: !!autoIdEnabled, activeCol: THEME.amber },
-            { id: 'love', label: (!tightRow && curLoved) ? '\u2665 LOVED' : '\u2665', active: !!curLoved, activeCol: THEME.danger },
-        ];
+            { id: 'love', label: (!tightRow && curLoved) ? '\u2665 LOVED' : '\u2665', active: !!curLoved, activeCol: THEME.danger }
+        );
         const btnPad = tightRow ? scalePx(10) : scalePx(14);
         const btnGap = tightRow ? scalePx(4) : scalePx(7);
         for (let b = 0; b < buttons.length; b++) {
@@ -1766,11 +1777,35 @@ function lookupNowPlayingYouTube() {
     return true;
 }
 
-// An ID attempt ended without a song: drop a waiting YT SEARCH
+function openSpotifyForSong() {
+    const ok = openSpotifySearch(curTrackArtist, curTrackTitle);
+    if (ok) window.NotifyOthers('notify', 'Opening Spotify search...');
+    return ok;
+}
+
+function lookupNowPlayingSpotify() {
+    if (hasSongInfo()) return openSpotifyForSong();
+    // Same rule as YT SEARCH: identify first, never search the station name
+    pendingSpotifyToken = reqToken;
+    if (!identifyNowPlaying(true)) {
+        if (pendingSpotifyToken) {
+            pendingSpotifyToken = 0;
+            window.NotifyOthers('notify', 'No song info yet');
+        }
+        return false;
+    }
+    if (pendingSpotifyToken) window.NotifyOthers('notify', 'Identifying the song for Spotify...');
+    return true;
+}
+
+// An ID attempt ended without a song: drop any waiting YT SEARCH / SPOTIFY lookup
 function cancelPendingYouTube() {
-    if (!pendingYtToken) return;
+    const hadYt = !!pendingYtToken;
+    const hadSp = !!pendingSpotifyToken;
+    if (!hadYt && !hadSp) return;
     pendingYtToken = 0;
-    window.NotifyOthers('notify', 'No song info yet, YouTube search skipped');
+    pendingSpotifyToken = 0;
+    window.NotifyOthers('notify', hadSp && !hadYt ? 'No song info yet, Spotify search skipped' : 'No song info yet, YouTube search skipped');
 }
 
 function on_mouse_move(x, y) {
@@ -1873,6 +1908,8 @@ function on_mouse_lbtn_up(x, y) {
             copyNowPlaying();
         } else if (curBtn === 'youtube') {
             lookupNowPlayingYouTube();
+        } else if (curBtn === 'spotify') {
+            lookupNowPlayingSpotify();
         } else if (curBtn === 'identify') {
             identifyNowPlaying(true);
         } else if (curBtn === 'autoid') {
@@ -1904,6 +1941,7 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuItem(canWatch ? 0 : 1, 13, curWatchMatch ? ('Unwatch "' + curWatchMatch + '"') : (canWatch ? ('Watch Artist "' + curTrackArtist + '" (Alert)') : 'Watch Artist (No Track)'));
     m.AppendMenuItem(0, 4, 'Copy Artist - Title');
     m.AppendMenuItem(0, 5, 'Search Playing Track on YouTube');
+    m.AppendMenuItem(0, 14, 'Search Playing Track on Spotify');
     m.AppendMenuItem(curReverse ? 8 : 0, 2, 'Swap Stream Artist / Title');
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 3, 'Configure Tuner Faceplate...');
@@ -1926,6 +1964,7 @@ function on_mouse_rbtn_up(x, y) {
     else if (idx === 2) { curReverse = curReverse ? 0 : 1; refreshNowPlaying(true); }
     else if (idx === 4) copyNowPlaying();
     else if (idx === 5) lookupNowPlayingYouTube();
+    else if (idx === 14) lookupNowPlayingSpotify();
     else if (idx === 6) identifyNowPlaying(true);
     else if (idx === 7) toggleAutoId();
     else if (idx === 8) loveCurrentTrack();
