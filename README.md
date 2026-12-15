@@ -191,7 +191,7 @@ Importing `FooTuner_Pro_x64.fcl` also sets the Columns UI playlist columns to **
 │   ├── portable_seed/config.sqlite        # Starter foobar2000 settings for a new copy (Columns UI picked)
 │   └── sync_station_catalog.mjs           # Migrates/deduplicates user-data/mtags -> .m3u8 & stations_catalog.json
 ├── tests/
-│   └── footuner_pro_test_suite.mjs        # 83 automated x64, FCL, TDZ, WCAG contrast, HiDPI, GDI+, setup and feature tests
+│   └── footuner_pro_test_suite.mjs        # 88 automated x64, FCL, TDZ, WCAG contrast, HiDPI, GDI+, setup and feature tests
 └── user-data/
     └── settings.example.ini               # Optional Last.fm / Genius API config template
 ```
@@ -209,7 +209,7 @@ node .\tools\build_footuner_pro_layout.mjs
 # 2. Re-sync station catalog from user-data/mtags (pass --check to verify live streams)
 node .\tools\sync_station_catalog.mjs
 
-# 3. Run all 83 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, HiDPI, GDI+, Artist/Lyrics, Dial Scan, setup)
+# 3. Run all 88 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, HiDPI, GDI+, Artist/Lyrics, Dial Scan, setup)
 node --test .\tests\footuner_pro_test_suite.mjs
 ```
 
@@ -222,8 +222,8 @@ node --test .\tests\footuner_pro_test_suite.mjs
 
 ## Credits & License
 
-- **Original FooTuner Project:** **[smoralis/footuner](https://github.com/smoralis/footuner)** by `zeremy` — thank you for creating the original FooTuner internet radio workflow and directory integrations (RadioBrowser, TuneIn, Live365, Icecast).
-- **Optional components by smoralis / zeremy:** [foo_utag](https://github.com/smoralis/foo_utag) ([MIT](https://github.com/smoralis/foo_utag/blob/main/LICENSE)) for directory search, and [foo_liquidsoap_record](https://github.com/smoralis/foo_liquidsoap_record) ([MIT](https://github.com/smoralis/foo_liquidsoap_record/blob/main/LICENSE)) with [liquidsoap-record](https://github.com/smoralis/liquidsoap-record) ([MIT](https://github.com/smoralis/liquidsoap-record/blob/main/LICENSE)) for recording. Thanks also for the v2.4.0 review that shaped v2.5.0. Setup downloads foo_utag from its official release; FooTuner does not bundle code from any of these components.
+- **Original FooTuner Project & Ongoing Collaboration:** **[smoralis/footuner](https://github.com/smoralis/footuner)** by **zeremy (`smoralis`)** — thank you not only for creating the original FooTuner internet radio workflow and directory integrations (RadioBrowser, TuneIn, Live365, Icecast), but also for actively testing builds, sending detailed bug reports, suggesting features (including the Warm Tube playlist colors, inline search-as-you-type filter, 3-row Live Dial Scan cards, and installer fixes), and helping fix and polish FooTuner Pro x64 into what it is today.
+- **Optional components by smoralis / zeremy:** [foo_utag](https://github.com/smoralis/foo_utag) ([MIT](https://github.com/smoralis/foo_utag/blob/main/LICENSE)) for directory search, and [foo_liquidsoap_record](https://github.com/smoralis/foo_liquidsoap_record) ([MIT](https://github.com/smoralis/foo_liquidsoap_record/blob/main/LICENSE)) with [liquidsoap-record](https://github.com/smoralis/liquidsoap-record) ([MIT](https://github.com/smoralis/liquidsoap-record/blob/main/LICENSE)) for recording. Setup downloads `foo_utag` from its official release; FooTuner does not bundle code from any of these components.
 - **Upstream foobar2000 x64 Ecosystem:** [foobar2000](https://www.foobar2000.org/), [Columns UI](https://yuo.be/columns-ui) (`musicmusic`), [JSplitter](https://github.com/dima-lur/jsplitter) (`dima-lur`), [OpenLyrics](https://github.com/jacquesh/foo_openlyrics) (`jacquesh`), and the [Console panel](https://www.foobar2000.org/components/view/foo_uie_console) (`musicmusic`).
 - **Recommended stations:** the station list, genres and bios come from [recommended-radio-streams](https://github.com/deroverda/recommended-radio-streams) by deroverda, released under [CC0 1.0](https://github.com/deroverda/recommended-radio-streams/blob/main/LICENSE). Thank you for curating it.
 - **Inspiration from Open-Source Radio Community:** [Traydio](https://github.com/TheJoeFin/Traydio), [PCRadio](https://github.com/poimenov/PCRadio), [Tunexori](https://github.com/jemontenis/Tunexori), [PyRadio](https://github.com/coderholic/pyradio), and [Shortwave](https://gitlab.gnome.org/World/Shortwave).
