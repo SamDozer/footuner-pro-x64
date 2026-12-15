@@ -2524,7 +2524,7 @@ test('64. Setup window: "Ready to go" installs a separate portable foobar2000 th
       "'relative ok: ' + (Test-NewCopyFolder 'FooTuner')",
       "$form.Show(); $newCopy.Checked = $true; $newBox.Text = '" + path.join(dir, 'busy') + "'",
       "$install.PerformClick(); 'busy click: ' + $status.Text + ' | started: ' + [bool]$script:proc",
-      "$existing.Checked = $true; 'existing mode boxes: ' + $folderBox.Enabled + '/' + $newBox.Enabled",
+      "$existing.Checked = $true; 'existing mode boxes: ' + (-not $folderBox.ReadOnly) + '/' + (-not $newBox.ReadOnly)",
       "$form.Close()",
     ].join('\r\n'));
     const out = execFileSync('powershell', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script], { encoding: 'utf8', timeout: 120000 });
@@ -3308,13 +3308,13 @@ test('82. v2.50 Broadcast Log Today-in-Numbers stats, Time-Jump filter, and TOP 
   assert.match(txt, /Black Sabbath/);
 });
 
-test('83. v2.50.1 release hygiene: version 2.50.1 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
+test('83. v2.50.2 release hygiene: version 2.50.2 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
   const themeJs = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'), 'utf8');
-  assert.match(themeJs, /APP_VERSION\s*=\s*'2\.50\.1'/);
+  assert.match(themeJs, /APP_VERSION\s*=\s*'2\.50\.2'/);
   const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
-  assert.match(setupPs, /\$AppVersion\s*=\s*'2\.50\.1'/);
+  assert.match(setupPs, /\$AppVersion\s*=\s*'2\.50\.2'/);
   const manifest = fs.readFileSync(path.join(ROOT, 'tools/setup_launcher.manifest'), 'utf8');
-  assert.match(manifest, /version="2\.50\.1\.0"/);
+  assert.match(manifest, /version="2\.50\.2\.0"/);
 
   // Every Pro JS panel must stay pure ASCII (using \uXXXX escapes) to prevent JSplitter CP1252 mojibake
   const proDir = path.join(ROOT, 'profile/themes/footuner/js/pro');
@@ -3405,18 +3405,21 @@ test('84. Issue #2: Spotify search button (app URI vs web fallback, identify-fir
   assert.ok(hi.metrics.popupTrackCalls.at(-1).items.some((it) => /Spotify/i.test(it.text)), 'History right-click menu must include Search on Spotify');
 });
 
-test('85. Setup_FooTuner.ps1 guards empty/whitespace paths in Browse handlers (no Test-Path empty-string crash)', () => {
+test('85. Setup_FooTuner.ps1 guards empty paths, builds ProcessStartInfo safely, and renders readable dark disabled controls', () => {
   const setupSrc = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
   assert.doesNotMatch(setupSrc, /if\s*\(\s*Test-Path\s+\$(?:folderBox|newBox)\.Text\s*\)/, 'Browse handlers must guard empty TextBox before calling Test-Path');
+  assert.doesNotMatch(setupSrc, /New-Object\s+(?:System\.)?Diagnostics\.ProcessStartInfo\s*\(/, 'Must not use PS5.1 constructor paren syntax with + expressions for ProcessStartInfo');
+  assert.match(setupSrc, /UseMnemonic\s*=\s*\$false/, 'Labels/CheckBoxes must disable WinForms mnemonic stripping of &');
 
-  // Dot-source Setup_FooTuner.ps1 -NoShow and verify Test-SafeExistingDir handles empty/whitespace/valid dirs without throwing
+  // Dot-source Setup_FooTuner.ps1 -NoShow and verify Test-SafeExistingDir + New-InstallProcessStartInfo work with zero errors
   const out = execFileSync('powershell.exe', [
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
     `. '${path.join(ROOT, 'Setup_FooTuner.ps1').replace(/'/g, "''")}' -NoShow; ` +
     `$res1 = Test-SafeExistingDir ''; $res2 = Test-SafeExistingDir '   '; $res3 = Test-SafeExistingDir '${ROOT.replace(/'/g, "''")}'; ` +
-    `Write-Output "$res1|$res2|$res3"`,
+    `$psi = New-InstallProcessStartInfo 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' '-NoProfile -File "x.ps1"' 'C:\\temp\\a.log'; ` +
+    `Write-Output "$res1|$res2|$res3|$($psi.FileName)|$($psi.Arguments.Contains('a.log'))"`,
   ], { encoding: 'utf8' }).trim();
-  assert.equal(out.split(/\r?\n/).at(-1).trim(), 'False|False|True', `Test-SafeExistingDir must return False for empty/whitespace and True for valid dir, got: ${out}`);
+  assert.equal(out.split(/\r?\n/).at(-1).trim(), 'False|False|True|cmd.exe|True', `Setup helpers must succeed cleanly, got: ${out}`);
 });
 
 test('86. Rotating auth-token URLs are never persisted across sessions (resolvePlaylistUrl, crb.js, session-only findStation)', () => {

@@ -2,6 +2,12 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v2.50.2] - 2026-12-15
+
+### Fixed
+- **Setup Installer `ProcessStartInfo` Crash on Install (`Setup_FooTuner.ps1`):** Replaced PowerShell 5.1's `New-Object Diagnostics.ProcessStartInfo('cmd.exe', ... + ...)` call (which PS 5.1 command-mode parser split on `+` into 8 arguments, throwing `Cannot find an overload for "ProcessStartInfo" and the argument count: "8"`) with explicit `New-InstallProcessStartInfo` property assignment.
+- **Unreadable Dark-Mode Disabled Text in Setup Installer:** Added custom dark-mode paint for disabled `CheckBox`/`RadioButton` controls (rendering crisp WCAG AA `#94a3b8` text instead of WinForms' unreadable dark-gray white-embossed disabled text), switched inactive folder `TextBox` controls to `ReadOnly` with readable muted text, and set `UseMnemonic = $false` so `&` in status text (`components & layout...`) is never stripped.
+
 ## [v2.50.1] - 2026-12-15
 
 Special thanks to **zeremy (`smoralis`)** — creator of the original FooTuner — and our community testers for the bug reports and UX feedback that shaped this release.

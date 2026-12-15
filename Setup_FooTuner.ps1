@@ -7,7 +7,7 @@ param([switch]$NoShow)
 
 $ErrorActionPreference = 'Stop'
 $SourceRoot = $PSScriptRoot
-$AppVersion = '2.50.1'
+$AppVersion = '2.50.2'
 $ReleasesUrl = 'https://github.com/SamDozer/footuner-pro-x64/releases/latest'
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -91,6 +91,16 @@ function Test-PeX64([string]$FilePath) {
     } catch { return $false }
 }
 
+function New-InstallProcessStartInfo([string]$PsExe, [string]$PsArgs, [string]$LogFile) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = 'cmd.exe'
+    $psi.Arguments = '/c ""' + $PsExe + '" ' + $PsArgs + ' > "' + $LogFile + '" 2>&1"'
+    $psi.WorkingDirectory = $SourceRoot
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    return $psi
+}
+
 function Find-Python {
     foreach ($name in 'py', 'python') {
         $c = Get-Command $name -ErrorAction SilentlyContinue
@@ -128,7 +138,32 @@ function New-Control($Type, [string]$Text, [Drawing.Font]$Font, $Fg, $Bg) {
     if ($Font) { $c.Font = $Font }
     if ($Fg)   { $c.ForeColor = $Fg }
     if ($Bg)   { $c.BackColor = $Bg }
+    if ($Type -in 'Label', 'CheckBox', 'RadioButton', 'Button') { $c.UseMnemonic = $false }
+    # WinForms ControlPaint.DrawStringDisabled paints dark-gray embossed text that is unreadable on dark surfaces.
+    # Repaint disabled CheckBox / RadioButton labels cleanly in WCAG AA muted slate (#94a3b8).
+    if ($Type -in 'CheckBox', 'RadioButton') {
+        $c.Add_Paint({
+            param($sender, $e)
+            if (-not $sender.Enabled) {
+                $glyW = S 18
+                $rect = New-Object Drawing.Rectangle($glyW, 0, [Math]::Max(1, $sender.ClientSize.Width - $glyW), $sender.ClientSize.Height)
+                $b = New-Object Drawing.SolidBrush($sender.BackColor)
+                try {
+                    $e.Graphics.FillRectangle($b, $rect)
+                    [Windows.Forms.TextRenderer]::DrawText($e.Graphics, $sender.Text, $sender.Font, $rect, $cMuted,
+                        [Windows.Forms.TextFormatFlags]::Left -bor [Windows.Forms.TextFormatFlags]::VerticalCenter -bor [Windows.Forms.TextFormatFlags]::NoPrefix)
+                } finally { $b.Dispose() }
+            }
+        })
+    }
     return $c
+}
+
+function Set-BoxActive($box, [bool]$Active) {
+    $box.ReadOnly = -not $Active
+    $box.TabStop = $Active
+    $box.BackColor = if ($Active) { $cSurf2 } else { $cSurf1 }
+    $box.ForeColor = if ($Active) { $cText } else { $cMuted }
 }
 
 function Set-BevelButton($btn, [bool]$Primary = $false) {
@@ -665,9 +700,9 @@ $syncMode = {
     $script:inSyncMode = $true
     try {
         $isNew = $newCopy.Checked
-        $newBox.Enabled = $isNew
+        Set-BoxActive $newBox $isNew
         $newBrowse.Enabled = $isNew
-        $folderBox.Enabled = -not $isNew
+        Set-BoxActive $folderBox (-not $isNew)
         $browse.Enabled = -not $isNew
         $newLbl.ForeColor = if ($isNew) { $cAccent } else { $cMuted }
         $oldLbl.ForeColor = if ($isNew) { $cMuted } else { $cAccent }
@@ -786,7 +821,9 @@ $install.Add_Click({
         }
     }
 
-    foreach ($c in $install, $closeBtn, $newCopy, $existing, $newBox, $newBrowse, $folderBox, $browse, $packBox, $utagBox, $shazamBox, $eslBox) { $c.Enabled = $false }
+    foreach ($c in $install, $closeBtn, $newCopy, $existing, $newBrowse, $browse, $packBox, $utagBox, $shazamBox, $eslBox) { $c.Enabled = $false }
+    Set-BoxActive $newBox $false
+    Set-BoxActive $folderBox $false
     $log.Clear()
     $script:progMode = 'running'
     $script:progPos = 0.0
@@ -799,10 +836,7 @@ $install.Add_Click({
     $packVal = $packChoices[$packBox.SelectedIndex].Value
     $psArgs = (Get-SetupArgs $folder $utagBox.Checked $shazamBox.Checked $isNew $packVal $eslBox.Checked)
     $psExe = Join-Path $PSHOME 'powershell.exe'
-    $psi = New-Object Diagnostics.ProcessStartInfo('cmd.exe', '/c ""' + $psExe + '" ' + $psArgs + ' > "' + $script:logFile + '" 2>&1"')
-    $psi.WorkingDirectory = $SourceRoot
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
+    $psi = New-InstallProcessStartInfo $psExe $psArgs $script:logFile
     $script:proc = [Diagnostics.Process]::Start($psi)
     $timer.Start()
 })
