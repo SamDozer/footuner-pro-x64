@@ -243,11 +243,15 @@ function crb_process_menu(selection, title) {
                 crb_stations_results = [];
 
                 for (let i = 0; i < json_data.length; i++) {
-                    // url_resolved skips resolving, but can be stale or empty: fall back to the station's own url
+                    // url_resolved skips resolving, but rotating auth tokens (rj-tok/token/expires/sig) expire across sessions:
+                    // fall back to the stable plain url whenever url_resolved is missing or carries a volatile auth token.
                     if (!json_data[i] || !(json_data[i].url_resolved || json_data[i].url)) continue;
+                    const _resolved = String(json_data[i].url_resolved || '').trim();
+                    const _plain = String(json_data[i].url || '').trim();
+                    const _hasAuthToken = /[?&](?:rj-tok|rj-ttl|token|access_token|auth|auth_token|sig|signature|expires|exp|hdnts|hdnea|wmsauthsign|session|sessionid|sid|jwt|x-amz-signature)=/i.test(_resolved);
                     crb_stations_results.push({
                         name: String(json_data[i].name || 'Unknown').substring(0, 50),
-                        url: json_data[i].url_resolved || json_data[i].url,
+                        url: (_resolved && !_hasAuthToken) ? _resolved : (_plain || _resolved),
                         stationuuid: json_data[i].stationuuid,
                         clickcount: json_data[i].clickcount,
                         logo: json_data[i].favicon,

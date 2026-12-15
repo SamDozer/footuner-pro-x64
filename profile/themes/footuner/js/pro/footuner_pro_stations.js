@@ -27,6 +27,9 @@ let hotSearch = false;
 let hotClear = false;
 let hotGroupBtn = false;
 let hotScanBtn = false;
+let searchFocused = false;
+let caretVisible = true;
+let caretTimer = null;
 let lastMouseX = -1;
 let lastMouseY = -1;
 let activeUrl = '';
@@ -41,6 +44,7 @@ const logoCache = new Map();
 
 const HEADER_H = scalePx(74);
 const ROW_H = scalePx(80);
+const ROW_H_LIVE = scalePx(96);
 const GROUP_H = scalePx(30);
 const THUMB_SZ = scalePx(60);
 
@@ -139,6 +143,8 @@ function scanLiveDial() {
                 if (rec && (rec.artist || rec.title)) {
                     const label = (rec.artist && rec.title) ? (rec.artist + ' - ' + rec.title) : (rec.title || rec.artist);
                     liveNowPlaying.set(job.key, label);
+                    rebuildDisplayRows();
+                    clampScroll();
                 }
                 scanPending = Math.max(0, scanPending - 1);
                 if (scanPending === 0) {
@@ -165,8 +171,10 @@ function rebuildDisplayRows() {
     let y = 0;
     if (!groupMode) {
         for (let i = 0; i < filteredStations.length; i++) {
-            displayRows.push({ kind: 'station', station: filteredStations[i], y: y, h: ROW_H });
-            y += ROW_H;
+            const st = filteredStations[i];
+            const rh = getLiveTrackFor(st) ? ROW_H_LIVE : ROW_H;
+            displayRows.push({ kind: 'station', station: st, y: y, h: rh });
+            y += rh;
         }
         totalListH = y;
         return;
@@ -188,12 +196,34 @@ function rebuildDisplayRows() {
         y += GROUP_H;
         if (!isCollapsed) {
             for (let j = 0; j < items.length; j++) {
-                displayRows.push({ kind: 'station', station: items[j], y: y, h: ROW_H });
-                y += ROW_H;
+                const st = items[j];
+                const rh = getLiveTrackFor(st) ? ROW_H_LIVE : ROW_H;
+                displayRows.push({ kind: 'station', station: st, y: y, h: rh });
+                y += rh;
             }
         }
     }
     totalListH = y;
+}
+
+function setSearchFocus(focused) {
+    const next = !!focused;
+    if (next === searchFocused) return;
+    searchFocused = next;
+    caretVisible = true;
+    if (caretTimer) {
+        try { window.ClearInterval(caretTimer); } catch (e) {}
+        caretTimer = null;
+    }
+    if (searchFocused) {
+        try {
+            caretTimer = window.SetInterval(() => {
+                caretVisible = !caretVisible;
+                window.Repaint();
+            }, 530);
+        } catch (e) {}
+    }
+    window.Repaint();
 }
 
 function reloadStations(force) {
@@ -287,13 +317,23 @@ function on_paint(gr) {
         gr.GdiDrawText(groupMode ? 'GRP' : 'A-Z', fGroupBtn, groupMode || hotGroupBtn ? THEME.textPrimary : THEME.textSecondary, groupBtnRect.x, groupBtnRect.y, groupBtnRect.w, groupBtnRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
-    gr.FillSolidRect(searchRect.x, searchRect.y, searchRect.w, searchRect.h, hotSearch ? THEME.surface2 : THEME.canvas);
+    gr.FillSolidRect(searchRect.x, searchRect.y, searchRect.w, searchRect.h, (searchFocused || hotSearch) ? THEME.surface2 : THEME.canvas);
     gr.DrawRect(searchRect.x, searchRect.y, searchRect.w - 1, searchRect.h - 1, 1,
-        filterQuery ? THEME.accent : (hotSearch ? THEME.textSecondary : THEME.border));
-    const searchTxt = filterQuery ? filterQuery : 'Filter stations or genres...';
-    gr.GdiDrawText(searchTxt, fSearch, filterQuery ? THEME.textPrimary : THEME.textMuted,
-        searchRect.x + 10, searchRect.y, Math.max(10, searchRect.w - (filterQuery ? 34 : 18)), searchRect.h,
-        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        (searchFocused || filterQuery) ? THEME.accent : (hotSearch ? THEME.textSecondary : THEME.border));
+    const searchTextW = Math.max(10, searchRect.w - (filterQuery ? 34 : 18));
+    const searchTxt = filterQuery ? filterQuery : (searchFocused ? '' : 'Filter stations or genres...');
+    if (searchTxt) {
+        gr.GdiDrawText(searchTxt, fSearch, filterQuery ? THEME.textPrimary : THEME.textMuted,
+            searchRect.x + 10, searchRect.y, searchTextW, searchRect.h,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
+    if (searchFocused && caretVisible) {
+        const qW = filterQuery ? Math.min(searchTextW - 2, Math.ceil(gr.CalcTextWidth(filterQuery, fSearch))) : 0;
+        const cxCaret = searchRect.x + 10 + qW;
+        const cyCaret = searchRect.y + scalePx(7);
+        const chCaret = Math.max(8, searchRect.h - scalePx(14));
+        gr.FillSolidRect(cxCaret, cyCaret, 1, chCaret, THEME.accent);
+    }
     if (filterQuery) {
         gr.GdiDrawText('\u2715', fSub, hotClear ? THEME.textPrimary : THEME.textSecondary,
             clearRect.x, clearRect.y, clearRect.w, clearRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -381,11 +421,15 @@ function on_paint(gr) {
             if (s.format) subParts.push(s.format.toUpperCase());
             const liveTrack = getLiveTrackFor(s);
             const nameCol = isActive ? THEME.accent : (s.online === false ? THEME.textMuted : THEME.textPrimary);
-            gr.GdiDrawText(s.name, fName, nameCol, tx, cy + scalePx(10), tw, scalePx(24), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            const subLine = subParts.join(' \u00B7 ') || 'Internet Radio';
+            const subCol = s.online === false ? THEME.textMuted : THEME.textSecondary;
             if (liveTrack) {
-                gr.GdiDrawText('\u266B ' + liveTrack, fSub, THEME.accent, tx, cy + scalePx(38), tw, scalePx(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                gr.GdiDrawText(s.name, fName, nameCol, tx, cy + scalePx(7), tw, scalePx(22), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                gr.GdiDrawText(subLine, fSub, subCol, tx, cy + scalePx(33), tw, scalePx(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                gr.GdiDrawText('\u266B ' + liveTrack, fSub, THEME.accent, tx, cy + scalePx(56), tw, scalePx(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             } else {
-                gr.GdiDrawText(subParts.join(' \u00B7 ') || 'Internet Radio', fSub, s.online === false ? THEME.textMuted : THEME.textSecondary, tx, cy + scalePx(38), tw, scalePx(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                gr.GdiDrawText(s.name, fName, nameCol, tx, cy + scalePx(10), tw, scalePx(24), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                gr.GdiDrawText(subLine, fSub, subCol, tx, cy + scalePx(38), tw, scalePx(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
             }
         }
     } finally {
@@ -477,20 +521,17 @@ function on_mouse_lbtn_up(x, y) {
         applyFilter();
         return;
     }
+    if (wasTarget === 'search' && inSearchRect(x, y)) {
+        setSearchFocus(true);
+        return;
+    }
+    if (searchFocused) setSearchFocus(false);
     if (wasTarget === 'scan_dial' && inScanBtnRect(x, y)) {
         scanLiveDial();
         return;
     }
     if (wasTarget === 'group_toggle' && inGroupBtnRect(x, y)) {
         toggleGroupMode();
-        return;
-    }
-    if (wasTarget === 'search' && inSearchRect(x, y)) {
-        try {
-            const q = utils.InputBox(window.ID, 'Filter stations by name or genre (leave empty to show all):', 'Filter Radio Stations', filterQuery, false);
-            filterQuery = String(q || '');
-            applyFilter();
-        } catch (e) {}
         return;
     }
     const idx = rowIndexAt(x, y);
@@ -569,6 +610,60 @@ function on_mouse_rbtn_up(x, y) {
     return true;
 }
 
+function on_char(code) {
+    if (!searchFocused) return;
+    if (typeof code !== 'number' || code < 32 || code === 127) return;
+    filterQuery += String.fromCharCode(code);
+    caretVisible = true;
+    applyFilter();
+}
+
+function on_key_down(vkey) {
+    const ctrl = (typeof utils.IsKeyPressed === 'function') ? !!utils.IsKeyPressed(0x11) : false;
+    if (!searchFocused) {
+        if ((ctrl && vkey === 70) || vkey === 191) {
+            setSearchFocus(true);
+        }
+        return;
+    }
+    if (vkey === 8) { // Backspace
+        if (filterQuery) {
+            filterQuery = ctrl ? filterQuery.replace(/\s*\S+\s*$/, '') : filterQuery.slice(0, -1);
+            caretVisible = true;
+            applyFilter();
+        }
+    } else if (vkey === 27) { // Escape
+        if (filterQuery) {
+            filterQuery = '';
+            caretVisible = true;
+            applyFilter();
+        } else {
+            setSearchFocus(false);
+        }
+    } else if (vkey === 13) { // Enter
+        setSearchFocus(false);
+    } else if (ctrl && vkey === 86) { // Ctrl+V paste
+        try {
+            const clip = String(utils.GetClipboardText() || '').replace(/[\r\n]+/g, ' ').trim();
+            if (clip) {
+                filterQuery += clip;
+                caretVisible = true;
+                applyFilter();
+            }
+        } catch (e) {}
+    } else if (ctrl && vkey === 46) { // Ctrl+Delete clear
+        if (filterQuery) {
+            filterQuery = '';
+            caretVisible = true;
+            applyFilter();
+        }
+    }
+}
+
+function on_focus(is_focused) {
+    if (!is_focused && searchFocused) setSearchFocus(false);
+}
+
 function on_playback_new_track() { syncActiveUrl(); window.Repaint(); }
 function on_playback_stop(reason) {
     if (reason === 2) return;
@@ -589,6 +684,10 @@ function on_notify_data(name, info) {
     else if (name === 'footuner_theme_changed') { applyThemePreset(info, false); window.Repaint(); }
 }
 function on_script_unload() {
+    if (caretTimer) {
+        try { window.ClearInterval(caretTimer); } catch (e) {}
+        caretTimer = null;
+    }
     scanSeq++;
     pendingScanHttp.clear();
     logoCache.clear();

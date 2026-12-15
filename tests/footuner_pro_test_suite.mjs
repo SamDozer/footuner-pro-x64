@@ -2723,9 +2723,9 @@ test('65. Stream links: playlist URLs are resolved when added, Radio Browser kee
   const m3u = [...env.writtenFiles.entries()].find(([k]) => /T_.*\.m3u8$/.test(k) && String(env.writtenFiles.get(k)).includes(':8000/live'));
   assert.ok(m3u, 'The saved station file points at the resolved stream');
 
-  // Radio Browser: url_resolved first, plain url when it is missing
+  // Radio Browser: url_resolved first unless it carries a volatile auth token, plain url as fallback
   const crb = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/crb.js'), 'utf8');
-  assert.match(crb, /url:\s*json_data\[i\]\.url_resolved\s*\|\|\s*json_data\[i\]\.url/);
+  assert.match(crb, /url:\s*\(_resolved\s*&&\s*!_hasAuthToken\)\s*\?\s*_resolved\s*:\s*\(_plain\s*\|\|\s*_resolved\)/);
   assert.doesNotMatch(crb, /if \(!json_data\[i\] \|\| !json_data\[i\]\.url_resolved\) continue;/);
 
   const missing = (a, t, s) => vm.runInContext(`FT_PRO.isMissingTrackMeta(${JSON.stringify(a)}, ${JSON.stringify(t)}, ${JSON.stringify(s)}, '')`, env.ctx);
@@ -3308,13 +3308,13 @@ test('82. v2.50 Broadcast Log Today-in-Numbers stats, Time-Jump filter, and TOP 
   assert.match(txt, /Black Sabbath/);
 });
 
-test('83. v2.50.0 release hygiene: version 2.50.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
+test('83. v2.50.1 release hygiene: version 2.50.1 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
   const themeJs = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'), 'utf8');
-  assert.match(themeJs, /APP_VERSION\s*=\s*'2\.50\.0'/);
+  assert.match(themeJs, /APP_VERSION\s*=\s*'2\.50\.1'/);
   const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
-  assert.match(setupPs, /\$AppVersion\s*=\s*'2\.50\.0'/);
+  assert.match(setupPs, /\$AppVersion\s*=\s*'2\.50\.1'/);
   const manifest = fs.readFileSync(path.join(ROOT, 'tools/setup_launcher.manifest'), 'utf8');
-  assert.match(manifest, /version="2\.50\.0\.0"/);
+  assert.match(manifest, /version="2\.50\.1\.0"/);
 
   // Every Pro JS panel must stay pure ASCII (using \uXXXX escapes) to prevent JSplitter CP1252 mojibake
   const proDir = path.join(ROOT, 'profile/themes/footuner/js/pro');
@@ -3403,4 +3403,120 @@ test('84. Issue #2: Spotify search button (app URI vs web fallback, identify-fir
   assert.equal(hi.metrics.utilsRunCalls.at(-1), 'https://open.spotify.com/search/Pink%20Floyd%20Time');
   hi.sandbox.on_mouse_rbtn_up(40, 90);
   assert.ok(hi.metrics.popupTrackCalls.at(-1).items.some((it) => /Spotify/i.test(it.text)), 'History right-click menu must include Search on Spotify');
+});
+
+test('85. Setup_FooTuner.ps1 guards empty/whitespace paths in Browse handlers (no Test-Path empty-string crash)', () => {
+  const setupSrc = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
+  assert.doesNotMatch(setupSrc, /if\s*\(\s*Test-Path\s+\$(?:folderBox|newBox)\.Text\s*\)/, 'Browse handlers must guard empty TextBox before calling Test-Path');
+
+  // Dot-source Setup_FooTuner.ps1 -NoShow and verify Test-SafeExistingDir handles empty/whitespace/valid dirs without throwing
+  const out = execFileSync('powershell.exe', [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+    `. '${path.join(ROOT, 'Setup_FooTuner.ps1').replace(/'/g, "''")}' -NoShow; ` +
+    `$res1 = Test-SafeExistingDir ''; $res2 = Test-SafeExistingDir '   '; $res3 = Test-SafeExistingDir '${ROOT.replace(/'/g, "''")}'; ` +
+    `Write-Output "$res1|$res2|$res3"`,
+  ], { encoding: 'utf8' }).trim();
+  assert.equal(out.split(/\r?\n/).at(-1).trim(), 'False|False|True', `Test-SafeExistingDir must return False for empty/whitespace and True for valid dir, got: ${out}`);
+});
+
+test('86. Rotating auth-token URLs are never persisted across sessions (resolvePlaylistUrl, crb.js, session-only findStation)', () => {
+  const env = createProSandbox({
+    readFileOverride: (p) => (/stations_catalog\.json$/i.test(String(p)) ? '[]' : undefined),
+    httpHandler: (url) => {
+      if (url === 'https://radio.example.org/auth.pls') {
+        return { status: 200, responseText: '[playlist]\nFile1=https://n0c.radiojar.com/abc123?rj-ttl=5&rj-tok=AAABk8h7iq0AQ2PMSYqqrfwS6A\n' };
+      }
+      if (url === 'https://radio.example.org/jwt.m3u') {
+        return { status: 200, responseText: '#EXTM3U\nhttps://cdn.example.org/live.aac?token=eyJhbGciOiJIUzI1NiJ9&expires=1799999999\n' };
+      }
+      return { status: 200, responseText: '[]' };
+    },
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  assert.equal(vm.runInContext('FT_PRO.hasVolatileAuthToken("https://n0c.radiojar.com/abc?rj-ttl=5&rj-tok=XYZ")', env.ctx), true);
+  assert.equal(vm.runInContext('FT_PRO.hasVolatileAuthToken("https://cdn.example.org/stream?token=abc&expires=123")', env.ctx), true);
+  assert.equal(vm.runInContext('FT_PRO.hasVolatileAuthToken("https://stream-relay-geo.ntslive.net/stream?client=direct")', env.ctx), false);
+  assert.equal(vm.runInContext('FT_PRO.hasVolatileAuthToken("https://icecast.radiofrance.fr/fip-hifi.aac")', env.ctx), false);
+
+  const st1 = vm.runInContext('FT_PRO.addDirectStation({ url: "https://radio.example.org/auth.pls", name: "RadioJar Test" }, false)', env.ctx);
+  assert.equal(st1.url, 'https://radio.example.org/auth.pls', 'Must NOT cache tokenized rj-tok resolved URL across sessions');
+  const st2 = vm.runInContext('FT_PRO.addDirectStation({ url: "https://radio.example.org/jwt.m3u", name: "JWT Test" }, false)', env.ctx);
+  assert.equal(st2.url, 'https://radio.example.org/jwt.m3u', 'Must NOT cache tokenized ?token= resolved URL across sessions');
+
+  // Session-only matching: playing a playlist URL matches its ephemeral redirected URL in-memory during the session
+  vm.runInContext('FT_PRO.playStation(FT_PRO.loadCatalog(false)[0])', env.ctx);
+  const matched = vm.runInContext('FT_PRO.findStation({ Path: "https://cdn.example.org/live.aac?token=freshSessionTok&expires=999999" })', env.ctx);
+  assert.equal(matched && matched.name, 'JWT Test', 'findStation must match session-redirected tokenized stream back to its station in memory');
+
+  // crb.js must skip url_resolved when it carries a volatile auth token and fall back to stable url
+  const crb = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/crb.js'), 'utf8');
+  assert.match(crb, /rj-tok|hasVolatileAuthToken|_hasAuthToken/, 'crb.js must avoid persisting tokenized url_resolved');
+});
+
+test('87. Station Directory: SCAN keeps genre/bitrate/codec visible on its own row + inline search-as-you-type (no InputBox popup)', () => {
+  const env = createProSandbox({
+    width: 330, height: 600,
+    readFileOverride: (p) => (/stations_catalog\.json$/i.test(String(p)) ? JSON.stringify({
+      version: 2,
+      stations: [
+        { id: 'fip', name: 'FIP Groove', url: 'https://icecast.radiofrance.fr/fipgroove-hifi.aac', genre: 'Funk / Soul', format: 'aac', bitrate: '192', logo: '', online: true },
+        { id: 'bbc6', name: 'BBC Radio 6 Music', url: 'https://lsn.lv/bbcradio.m3u8?station=bbc_6music', genre: 'Alternative', format: 'hls', bitrate: '320', logo: '', online: true },
+      ],
+    }) : undefined),
+  });
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+  env.sandbox.on_size(330, 600);
+
+  // 1) Inject a live scanned track and verify BOTH genre/bitrate/codec AND live track render simultaneously
+  vm.runInContext('liveNowPlaying.set(liveKeyFor("https://icecast.radiofrance.fr/fipgroove-hifi.aac"), "Marvin Gaye - What\'s Going On"); rebuildDisplayRows();', env.ctx);
+  env.drawnTexts.length = 0;
+  env.runPaint();
+  assert.ok(env.drawnTexts.some((t) => t.includes('Funk / Soul') && t.includes('192 kbps') && t.includes('AAC')),
+    `Genre/bitrate/codec must remain visible when SCAN finds a live track, got: ${JSON.stringify(env.drawnTexts)}`);
+  assert.ok(env.drawnTexts.some((t) => t.includes('Marvin Gaye - What\'s Going On')),
+    `Live Now Playing track must render in its own row, got: ${JSON.stringify(env.drawnTexts)}`);
+
+  // 2) Clicking search box activates inline typing without opening utils.InputBox popup
+  env.metrics.inputBoxCalls = 0;
+  const sr = vm.runInContext('searchRect', env.ctx);
+  env.sandbox.on_mouse_lbtn_down(sr.x + 12, sr.y + 12);
+  env.sandbox.on_mouse_lbtn_up(sr.x + 12, sr.y + 12);
+  assert.equal(env.metrics.inputBoxCalls, 0, 'Clicking search box must NOT open an InputBox popup');
+  assert.equal(vm.runInContext('searchFocused', env.ctx), true, 'Clicking search box must focus inline search');
+
+  // Typing "bbc" filters live on every keystroke
+  env.sandbox.on_char('b'.charCodeAt(0));
+  env.sandbox.on_char('b'.charCodeAt(0));
+  env.sandbox.on_char('c'.charCodeAt(0));
+  assert.equal(vm.runInContext('filterQuery', env.ctx), 'bbc');
+  assert.equal(vm.runInContext('filteredStations.length', env.ctx), 1);
+  assert.equal(vm.runInContext('filteredStations[0].name', env.ctx), 'BBC Radio 6 Music');
+
+  // Backspace updates filter live; Escape clears filter
+  env.sandbox.on_key_down(8); // VK_BACK
+  assert.equal(vm.runInContext('filterQuery', env.ctx), 'bb');
+  env.sandbox.on_key_down(27); // VK_ESCAPE
+  assert.equal(vm.runInContext('filterQuery', env.ctx), '');
+  assert.equal(vm.runInContext('filteredStations.length', env.ctx), 2);
+  env.sandbox.on_script_unload();
+});
+
+test('88. Warm Tube theme ships colour-only Columns UI FCLs and applies them when switching themes', () => {
+  const warmFcl = path.join(ROOT, 'profile/layouts/FooTuner_Colors_WarmTube.fcl');
+  const slateFcl = path.join(ROOT, 'profile/layouts/FooTuner_Colors_Slate.fcl');
+  assert.ok(fs.existsSync(warmFcl), 'FooTuner_Colors_WarmTube.fcl must exist');
+  assert.ok(fs.existsSync(slateFcl), 'FooTuner_Colors_Slate.fcl must exist');
+  const warmBuf = fs.readFileSync(warmFcl);
+  // Warm Tube canvas RGB(18, 14, 9) -> COLORREF little-endian bytes: 0x12, 0x0e, 0x09, 0x00
+  assert.ok(warmBuf.includes(Buffer.from([18, 14, 9, 0])), 'WarmTube FCL must contain Warm Tube #120e09 background COLORREF');
+  // Colour-only FCL must NOT contain DATASET_LAYOUT GUID so switching themes never reloads panels or interrupts playback
+  const layoutGuidBytes = Buffer.from('6503f02cd7f2784e9fcac1d56e2707d8', 'hex');
+  assert.equal(warmBuf.includes(layoutGuidBytes), false, 'Colour-only FCL must not include Layout dataset');
+
+  // Calling applyThemePreset("warm_tube", true) triggers /columnsui:import-quiet for FooTuner_Colors_WarmTube.fcl
+  const env = createProSandbox();
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+  vm.runInContext('FT_PRO.applyThemePreset("warm_tube", true)', env.ctx);
+  assert.ok(env.metrics.wshRunCalls.some((c) => String(c).includes('/columnsui:import-quiet') && String(c).includes('FooTuner_Colors_WarmTube.fcl')),
+    `Switching to warm_tube must import FooTuner_Colors_WarmTube.fcl, got: ${JSON.stringify(env.metrics.wshRunCalls)}`);
 });

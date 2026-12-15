@@ -7,7 +7,7 @@ param([switch]$NoShow)
 
 $ErrorActionPreference = 'Stop'
 $SourceRoot = $PSScriptRoot
-$AppVersion = '2.50.0'
+$AppVersion = '2.50.1'
 $ReleasesUrl = 'https://github.com/SamDozer/footuner-pro-x64/releases/latest'
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -75,8 +75,13 @@ function Find-ExistingFoobar {
     return ''
 }
 
+function Test-SafeExistingDir([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+    try { return [bool](Test-Path -LiteralPath $Path.Trim() -PathType Container) } catch { return $false }
+}
+
 function Test-PeX64([string]$FilePath) {
-    if (-not (Test-Path $FilePath)) { return $false }
+    if ([string]::IsNullOrWhiteSpace($FilePath) -or -not (Test-Path -LiteralPath $FilePath -PathType Leaf)) { return $false }
     try {
         $b = [IO.File]::ReadAllBytes($FilePath)
         if ($b.Length -lt 64) { return $false }
@@ -434,7 +439,7 @@ $newBrowse.Add_Click({
     $d = New-Object Windows.Forms.FolderBrowserDialog
     $d.Description = 'Choose an empty folder for the new FooTuner portable copy'
     $d.ShowNewFolderButton = $true
-    if (Test-Path $newBox.Text) { $d.SelectedPath = $newBox.Text }
+    if (Test-SafeExistingDir $newBox.Text) { $d.SelectedPath = $newBox.Text.Trim() }
     if ($d.ShowDialog() -eq 'OK') { $newBox.Text = $d.SelectedPath }
 })
 
@@ -456,7 +461,7 @@ $browse.Add_Click({
     $d = New-Object Windows.Forms.FolderBrowserDialog
     $d.Description = 'Select your 64-bit foobar2000 folder (containing foobar2000.exe)'
     $d.ShowNewFolderButton = $false
-    if (Test-Path $folderBox.Text) { $d.SelectedPath = $folderBox.Text }
+    if (Test-SafeExistingDir $folderBox.Text) { $d.SelectedPath = $folderBox.Text.Trim() }
     if ($d.ShowDialog() -eq 'OK') { $folderBox.Text = $d.SelectedPath }
 })
 

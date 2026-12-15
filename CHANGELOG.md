@@ -2,6 +2,22 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v2.50.1] - 2026-12-15
+
+Special thanks to **zeremy (`smoralis`)** — creator of the original FooTuner — and our community testers for the bug reports and UX feedback that shaped this release.
+
+### Added
+- **1-Click Spotify Song Search (Issue #2):** Added a `SPOTIFY` button right next to `YT SEARCH` on the Now Playing faceplate (plus right-click entries in Hero, History, and Artist tabs). Automatically detects whether the Spotify desktop app is installed (`spotify:search:`) or falls back to `open.spotify.com/search/`, obeys the identify-first guard (never searches station names), and stays right-click-only on narrow windows.
+- **Inline Search-as-You-Type Station Filter:** Clicking the Station Directory filter box (or pressing `/` or `Ctrl+F`) now lets you type directly in-place with a live blinking caret (`Backspace`, `Ctrl+Backspace`, `Ctrl+V`, `Esc` to clear/blur) — no popup `InputBox` window.
+- **Colour-Only Columns UI Theme FCLs (`Warm Tube` & `Classic Slate`):** Switching to **Warm Tube** in `☰` now also imports a lightweight 226-byte colour-only FCL (`FooTuner_Colors_WarmTube.fcl`) via `/columnsui:import-quiet`, matching the center NG Playlist background (`#120e09`), selection highlight (`#2d2214`), and Console panel with zero layout reload or audio interruption.
+
+### Changed
+- **Station Directory `SCAN` Cards Preserve Metadata:** When `SCAN` discovers a live track, station cards now expand cleanly to 3 rows (`Name` / `Genre · Bitrate · Codec` / `♪ Artist - Title`) instead of overwriting codec/bitrate info.
+
+### Fixed
+- **Setup Installer Empty-Path Crash (`Setup_FooTuner.ps1`):** Guarded `Browse...` handlers with `Test-SafeExistingDir` (`-LiteralPath` + null/whitespace check) so clicking Browse on an empty **Existing foobar2000** field never throws `Cannot bind argument to parameter 'Path' because it is an empty string`.
+- **Rotating Auth-Token Stream URLs Never Cached Across Sessions:** `resolvePlaylistUrl()`, `crb.js`, and `build_recommended_pack.mjs` now detect short-lived auth/session query parameters (`rj-tok`, `rj-ttl`, `token`, `auth`, `sig`, `expires`, `hdnts`, `wmsauthsign`, `session`, `jwt`, etc.) and keep the stable playlist/canonical URL on disk while matching redirected tokenized streams in memory for the current session only.
+
 ## [v2.50.0] - 2026-12-14
 
 ### Added

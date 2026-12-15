@@ -234,7 +234,7 @@ const FT_PRO = (function () {
     const _fbRootLow = String(fb.FoobarPath || '').toLowerCase();
     const _profLow = String(fb.ProfilePath || '').toLowerCase();
     const IS_PORTABLE_LAYOUT = !!(_fbRootLow && _profLow.indexOf(_fbRootLow) === 0);
-    const APP_VERSION = '2.50.0';
+    const APP_VERSION = '2.50.1';
     const GITHUB_REPO = 'SamDozer/footuner-pro-x64';
     const USER_DATA_DIR = IS_PORTABLE_LAYOUT ? (fb.FoobarPath + 'user-data\\') : (fb.ProfilePath + 'user-data\\');
     const SETTINGS_INI_PATH = USER_DATA_DIR + 'settings.ini';
@@ -258,6 +258,14 @@ const FT_PRO = (function () {
         if (persist) {
             try { utils.WriteINI(SETTINGS_INI_PATH, 'ui', 'theme', key); } catch (e) {}
             try { window.NotifyOthers('footuner_theme_changed', key); } catch (e) {}
+            try {
+                const fclName = (key === 'warm_tube') ? 'FooTuner_Colors_WarmTube.fcl' : 'FooTuner_Colors_Slate.fcl';
+                const fclPath = fb.ProfilePath + 'layouts\\' + fclName;
+                if (utils.FileTest(fclPath, 'e')) {
+                    const WshShell = new ActiveXObject('WScript.Shell');
+                    WshShell.Run('"' + fb.FoobarPath + 'foobar2000.exe" /columnsui:import-quiet "' + fclPath + '"', 0, false);
+                }
+            } catch (e) {}
         }
         return true;
     }
@@ -475,20 +483,35 @@ const FT_PRO = (function () {
         }
     }
 
+    const _sessionUrlToStation = new Map();
+    let _lastPlayedStation = null;
+
     function findStation(metadb) {
         if (!metadb) return null;
         loadCatalog(false);
-        if (!_byUrl.size && !_byM3u8.size) return null;
+        if (!_byUrl.size && !_byM3u8.size && !_sessionUrlToStation.size) return null;
         let rawPath = '';
         try {
             rawPath = String(metadb.Path || evalTF('[%path%]', metadb) || '');
         } catch (e) {}
         const nPath = normUrl(rawPath);
         if (!nPath) return null;
-        return _byUrl.get(nPath)
+        const direct = _byUrl.get(nPath)
             || _byM3u8.get(nPath)
             || _byStripped.get(nPath.replace(/^https?:\/\//, ''))
+            || _sessionUrlToStation.get(nPath)
             || null;
+        if (direct) return direct;
+        // Session-only alias: if user just played a playlist/redirect URL and foobar2000 resolved an ephemeral tokenized stream,
+        // bind it in memory for this session only (never persisted to disk).
+        if (_lastPlayedStation && _lastPlayedStation.station && (Date.now() - _lastPlayedStation.ts) < 15000) {
+            const playedUrl = String(_lastPlayedStation.station.url || '');
+            if (/\.(pls|m3u|asx|xspf)(\?.*)?$/i.test(playedUrl.split('#')[0]) || hasVolatileAuthToken(rawPath)) {
+                _sessionUrlToStation.set(nPath, _lastPlayedStation.station);
+                return _lastPlayedStation.station;
+            }
+        }
+        return null;
     }
 
     // Native in-process station switching (zero foobar2000.exe child process spawns) + click debounce
@@ -563,8 +586,10 @@ const FT_PRO = (function () {
 
     function playStation(station) {
         if (!station) return;
-        const target = (station.m3u8 && utils.FileTest(station.m3u8, 'e')) ? station.m3u8 : station.url;
+        const preferredUrl = (station.playlistUrl && hasVolatileAuthToken(station.url)) ? station.playlistUrl : station.url;
+        const target = (station.m3u8 && !hasVolatileAuthToken(station.url) && utils.FileTest(station.m3u8, 'e')) ? station.m3u8 : preferredUrl;
         if (!target) return;
+        _lastPlayedStation = { station: station, ts: Date.now() };
 
         const playKey = normUrl(station.url || target);
         const now = Date.now();
@@ -899,8 +924,16 @@ const FT_PRO = (function () {
         return (n % 1000 === 0) ? ((n / 1000) + ' kHz') : ((n / 1000).toFixed(1) + ' kHz');
     }
 
+    // Detect short-lived rotating auth tokens in redirected stream URLs so we never cache them across sessions.
+    function hasVolatileAuthToken(url) {
+        const s = String(url || '').trim();
+        if (!s || s.indexOf('?') === -1) return false;
+        return /[?&](?:rj-tok|rj-ttl|token|access_token|auth|auth_token|sig|signature|expires|exp|hdnts|hdnea|wmsauthsign|session|sessionid|sid|jwt|x-amz-signature|x-amz-security-token)=/i.test(s);
+    }
+
     // A link to a .pls/.m3u/.asx/.xspf playlist is not the stream itself: read it once and keep the first stream inside.
     // Only these extensions are fetched (a real stream never ends, so it is never downloaded). HLS .m3u8 is a stream.
+    // Never cache a resolved URL that carries a rotating auth token — keep the original playlist URL so each session gets a fresh token.
     function resolvePlaylistUrl(url, depth) {
         const u = String(url || '').trim();
         if (!/\.(pls|m3u|asx|xspf)(\?.*)?$/i.test(u.split('#')[0])) return u;
@@ -918,7 +951,9 @@ const FT_PRO = (function () {
         const found = body.match(/(?:^|[\s="'>])(https?:\/\/[^\s"'<>]+)/im);
         if (!found) return u;
         const inner = found[1].trim();
-        return (depth || 0) < 1 ? resolvePlaylistUrl(inner, 1) : inner;
+        if (hasVolatileAuthToken(inner)) return u;
+        const resolved = (depth || 0) < 1 ? resolvePlaylistUrl(inner, 1) : inner;
+        return hasVolatileAuthToken(resolved) ? u : resolved;
     }
 
     function addDirectStation(info, playNow) {
@@ -1670,7 +1705,7 @@ const FT_PRO = (function () {
         loadCatalog, saveCatalog, findStation, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, spotifySearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
-        addDirectStation, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
+        addDirectStation, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
         readStationPack, countPackStations, countMissingPackStations, addStationPack, removeStationPack, applyStationPackRequest,
         classifyRadioMeta, isMissingTrackMeta, isStationNameArtist, resolveLiveMetaAdapter, parseLiveMetaPayload,
         buildStationProbePlan, parseIcecastStatusText,

@@ -12,6 +12,9 @@ const ROOT = process.argv[2] || 'd:/foobar2000 Radio';
 const OUT_FCL = path.join(ROOT, 'profile/layouts/FooTuner_Pro_x64.fcl');
 // Same layout with the ESLyric panel in the LYRICS tab (setup's optional ESLyric choice)
 const OUT_FCL_ESLYRIC = path.join(ROOT, 'profile/layouts/FooTuner_Pro_x64_ESLyric.fcl');
+// Colour-only FCLs imported via /columnsui:import-quiet when switching Classic Slate <-> Warm Tube (zero layout reload)
+const OUT_FCL_COLORS_SLATE = path.join(ROOT, 'profile/layouts/FooTuner_Colors_Slate.fcl');
+const OUT_FCL_COLORS_WARMTUBE = path.join(ROOT, 'profile/layouts/FooTuner_Colors_WarmTube.fcl');
 
 function guidToBuf(guidStr) {
     const p = guidStr.replace(/[{}]/g, '').split('-');
@@ -191,24 +194,44 @@ function buildTabStack(tabs, activeTabIdx = 0) {
     return Buffer.concat(parts);
 }
 
-function buildColoursDatasetPayload() {
-    // Global Dark Entry (OLED Dark Audio Palette: #0d1017 canvas, #1c2638 selection, #f1f5f9 text, #22c55e accent)
+function buildColoursDatasetPayload(preset = 'slate') {
+    const isWarm = preset === 'warm_tube';
+    // Global Dark Entry: Classic Slate (#0d1017) or Warm Tube (#120e09) — matches THEME_PRESETS in footuner_pro_theme.js
     const darkEntry = Buffer.concat([
-        fclItem(0, Buffer.alloc(16)),             // identifier_id = guid_null (global)
-        fclItem(1, u32(3)),                       // identifier_scheme = Custom (3)
-        fclItem(2, colorRef(13, 16, 23)),         // background: #0d1017
-        fclItem(3, colorRef(28, 38, 56)),         // selection_background: #1c2638
-        fclItem(4, colorRef(26, 32, 48)),         // inactive_selection_background: #1a2030
-        fclItem(5, colorRef(248, 250, 252)),      // text: #f8fafc
-        fclItem(6, colorRef(255, 255, 255)),      // selection_text: #ffffff
-        fclItem(7, colorRef(226, 232, 240)),      // inactive_selection_text: #e2e8f0
-        fclItem(8, colorRef(34, 197, 94)),        // custom_active_item_frame: #22c55e
-        fclItem(9, u8(1)),                        // use_custom_active_item_frame = true
+        fclItem(0, Buffer.alloc(16)),                                             // identifier_id = guid_null (global)
+        fclItem(1, u32(3)),                                                       // identifier_scheme = Custom (3)
+        fclItem(2, isWarm ? colorRef(18, 14, 9) : colorRef(13, 16, 23)),          // background
+        fclItem(3, isWarm ? colorRef(45, 34, 20) : colorRef(28, 38, 56)),         // selection_background
+        fclItem(4, isWarm ? colorRef(38, 30, 20) : colorRef(26, 32, 48)),         // inactive_selection_background
+        fclItem(5, isWarm ? colorRef(247, 240, 230) : colorRef(248, 250, 252)),   // text
+        fclItem(6, colorRef(255, 255, 255)),                                      // selection_text: #ffffff
+        fclItem(7, isWarm ? colorRef(223, 211, 195) : colorRef(226, 232, 240)),   // inactive_selection_text
+        fclItem(8, colorRef(34, 197, 94)),                                        // custom_active_item_frame: #22c55e
+        fclItem(9, u8(1)),                                                        // use_custom_active_item_frame = true
     ]);
 
     return Buffer.concat([
         fclItem(4, u32(1)),       // identifier_mode = DarkModeStatus::Enabled (1)
         fclItem(2, darkEntry),    // identifier_global_dark_entry
+    ]);
+}
+
+function buildColorsOnlyFcl(preset = 'slate') {
+    const coloursData = buildColoursDatasetPayload(preset);
+    const dsParts = [
+        u32(1), // 1 dataset (Colours only — never reloads layout or panels)
+        guidToBuf(GUIDS.DATASET_COLOURS),
+        lpStr('Colours (unified)'),
+        u32(0), // 0 panel indices
+        u32(coloursData.length),
+        coloursData,
+    ];
+    return Buffer.concat([
+        guidToBuf(GUIDS.FCL_HEADER),
+        u32(2), // fcl_stream_version = 2
+        u32(0), // mode = type_public (0)
+        u32(0), // 0 required panels
+        ...dsParts,
     ]);
 }
 
@@ -360,3 +383,9 @@ console.log(`Generated official Columns UI v3.7.1 FCL: ${OUT_FCL} (${fclBuf.leng
 const eslBuf = buildFclFile(true);
 fs.writeFileSync(OUT_FCL_ESLYRIC, eslBuf);
 console.log(`Generated ESLyric variant: ${OUT_FCL_ESLYRIC} (${eslBuf.length} bytes)`);
+const slateColorsBuf = buildColorsOnlyFcl('slate');
+fs.writeFileSync(OUT_FCL_COLORS_SLATE, slateColorsBuf);
+console.log(`Generated Slate colours-only FCL: ${OUT_FCL_COLORS_SLATE} (${slateColorsBuf.length} bytes)`);
+const warmColorsBuf = buildColorsOnlyFcl('warm_tube');
+fs.writeFileSync(OUT_FCL_COLORS_WARMTUBE, warmColorsBuf);
+console.log(`Generated Warm Tube colours-only FCL: ${OUT_FCL_COLORS_WARMTUBE} (${warmColorsBuf.length} bytes)`);

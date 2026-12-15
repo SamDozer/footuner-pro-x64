@@ -31,10 +31,12 @@
 !/profile/layouts/
 !/profile/themes/
 
-# Keep only the native x64 FCL layout in profile/layouts
+# Keep only the native x64 FCL layouts & colour-only theme FCLs in profile/layouts
 /profile/layouts/*
 !/profile/layouts/FooTuner_Pro_x64.fcl
 !/profile/layouts/FooTuner_Pro_x64_ESLyric.fcl
+!/profile/layouts/FooTuner_Colors_Slate.fcl
+!/profile/layouts/FooTuner_Colors_WarmTube.fcl
 
 # Keep only FooTuner theme scripts/assets, exclude bundled third-party binaries & runtime caches
 /profile/themes/*

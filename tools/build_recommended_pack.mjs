@@ -83,7 +83,9 @@ async function main() {
     try {
       const body = await (await fetch(s.url, { signal: AbortSignal.timeout(8000) })).text();
       const inner = (body.match(/(?:^|[\s="'>])(https?:\/\/[^\s"'<>]+)/im) || [])[1];
-      if (inner) { s.playlistUrl = s.url; s.url = inner.trim(); }
+      const hasToken = inner && /[?&](?:rj-tok|rj-ttl|token|access_token|auth|auth_token|sig|signature|expires|exp|hdnts|hdnea|wmsauthsign|session|sessionid|sid|jwt|x-amz-signature)=/i.test(inner);
+      if (inner && !hasToken) { s.playlistUrl = s.url; s.url = inner.trim(); }
+      else if (hasToken) console.log('keeping playlist URL (rotating auth token):', s.url);
       else console.log('no stream inside', s.url);
     } catch (e) {
       console.log('could not read', s.url, String(e.message || e));
