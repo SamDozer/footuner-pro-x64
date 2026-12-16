@@ -18,8 +18,10 @@ $OutDir = (Resolve-Path $OutDir).Path
 
 $exe = Join-Path $OutDir 'Setup_FooTuner.exe'
 $manifest = Join-Path $PSScriptRoot 'setup_launcher.manifest'
+$icon = Join-Path $root 'profile\themes\footuner\images\footuner_logo.ico'
 $cscArgs = @('/nologo', '/target:winexe', '/optimize+', "/out:$exe", '/r:System.Windows.Forms.dll')
 if (Test-Path $manifest) { $cscArgs += "/win32manifest:$manifest" }
+if (Test-Path $icon) { $cscArgs += "/win32icon:$icon" }
 $cscArgs += (Join-Path $PSScriptRoot 'setup_launcher.cs')
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" @cscArgs
 if ($LASTEXITCODE -ne 0) { throw 'csc could not build Setup_FooTuner.exe' }

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">FooTuner Pro x64 small icon</title>
+  <rect x="6" y="6" width="244" height="244" rx="54" fill="#0d1017" stroke="#64748b" stroke-width="10"/>
+  <!-- Headphone Arch & Earcups -->
+  <path d="M 42.5 139.0 A 86 86 0 0 1 87.6 72.1" fill="none" stroke="#cbd5e1" stroke-width="15" stroke-linecap="round"/>
+  <path d="M 168.4 72.1 A 86 86 0 0 1 213.5 139.0" fill="none" stroke="#cbd5e1" stroke-width="15" stroke-linecap="round"/>
+  <rect x="30" y="128" width="22" height="50" rx="11" fill="#cbd5e1"/>
+  <rect x="204" y="128" width="22" height="50" rx="11" fill="#cbd5e1"/>
+  <!-- Broadcast Wave -->
+  <path d="M 87.5 47.9 A 108 108 0 0 1 168.5 47.9" fill="none" stroke="#cbd5e1" stroke-width="12" stroke-linecap="round"/>
+  <!-- Amber FM Needle -->
+  <line x1="128.0" y1="90.0" x2="128.0" y2="68.0" stroke="#f59e0b" stroke-width="14" stroke-linecap="round"/>
+  <!-- Phosphor-Green EM34 Magic Eye & Wave -->
+  <path d="M 92.8 133.8 A 38 38 0 0 1 163.2 133.8" fill="none" stroke="#22c55e" stroke-width="10" stroke-linecap="round"/>
+  <path d="M 163.2 162.2 A 38 38 0 0 1 92.8 162.2" fill="none" stroke="#22c55e" stroke-width="10" stroke-linecap="round"/>
+  <path d="M 76 148 L 104 148 L 116 127.2 L 140 168.8 L 152 148 L 180 148" fill="none" stroke="#22c55e" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

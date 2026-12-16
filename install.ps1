@@ -167,7 +167,7 @@ function Get-SmartAppControlState {
     return 'off'
 }
 
-function New-FooTunerShortcuts([string]$Exe) {
+function New-FooTunerShortcuts([string]$Exe, [string]$IconPath = '') {
     try {
         $sh = New-Object -ComObject WScript.Shell
         foreach ($place in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
@@ -175,7 +175,7 @@ function New-FooTunerShortcuts([string]$Exe) {
             $lnk = $sh.CreateShortcut((Join-Path $place 'FooTuner.lnk'))
             $lnk.TargetPath = $Exe
             $lnk.WorkingDirectory = Split-Path -Parent $Exe
-            $lnk.IconLocation = "$Exe,0"
+            $lnk.IconLocation = if ($IconPath -and (Test-Path -LiteralPath $IconPath -PathType Leaf)) { "$IconPath,0" } else { "$Exe,0" }
             $lnk.Description = 'FooTuner Pro x64 internet radio'
             $lnk.Save()
         }
@@ -507,7 +507,10 @@ if (-not $allReady) {
     exit 1
 }
 
-if ($Shortcuts) { New-FooTunerShortcuts $fbExe }
+if ($Shortcuts) {
+    $shortcutIco = Join-Path $profileDir 'themes\footuner\images\footuner_logo.ico'
+    New-FooTunerShortcuts $fbExe $shortcutIco
+}
 
 # Import official Columns UI .fcl layout and launch foobar2000
 $eslFcl = Join-Path $dstLayouts 'FooTuner_Pro_x64_ESLyric.fcl'

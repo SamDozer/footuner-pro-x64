@@ -283,6 +283,7 @@ var FT_HEADER = (function () {
         DT_NOPREFIX: H_NOPREFIX, DT_END_ELLIPSIS: H_ELLIPSIS,
         IDC_ARROW: H_ARROW, IDC_HAND: H_HAND,
         THEME, RGBA, blendCol, withAlpha, scalePx, makeFont, makeMonoFont, drawBevelButton, getThemePreset, applyThemePreset,
+        getCachedLogo, drawBitmapFit,
         evalTF, APP_VERSION, GITHUB_REPO, compareSemver, openUrlExternal,
         addPlaylistFileNative, addDirectStation, formatSampleRate,
         exportCatalogToM3u, exportCatalogToCsv, importStationsFromFile,
@@ -299,6 +300,8 @@ var FT_HEADER = (function () {
     let hotVol = false;
     let downId = '';
     let dragVol = false;
+    const brandLogoCache = new Map();
+    const BRAND_LOGO_PATH = fb.ProfilePath + 'themes\\footuner\\images\\footuner_logo_sm.png';
     let statusNote = '';
     let statusTimer = null;
     let sleepEndMs = 0;
@@ -1007,6 +1010,7 @@ var FT_HEADER = (function () {
             if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
             if (updateBootTimer) { clearTimeout(updateBootTimer); updateBootTimer = null; }
             pendingHdrHttp.clear();
+            brandLogoCache.clear();
             clearSleepTimer();
             dragVol = false;
         },
@@ -1026,15 +1030,29 @@ var FT_HEADER = (function () {
 
             const cy = Math.floor(wh / 2);
 
-            // Engraved vintage receiver silkscreen nameplate + power LED jewel (no SaaS pills)
+            // Engraved vintage receiver silkscreen nameplate + FooTuner vector badge & power LED jewel
             const isPlaying = fb.IsPlaying && !fb.IsPaused;
-            gr.FillSolidRect(12, cy - 4, 8, 8, THEME.canvas);
-            gr.FillSolidRect(13, cy - 3, 6, 6, isPlaying ? THEME.accent : THEME.textMuted);
-            gr.DrawRect(12, cy - 4, 7, 7, 1, THEME.border);
+            const logoSz = scalePx(26);
+            const brandLogo = getCachedLogo(brandLogoCache, BRAND_LOGO_PATH, logoSz, logoSz);
+            if (brandLogo) {
+                const lx = scalePx(8);
+                const ly = Math.floor((wh - logoSz) / 2);
+                drawBitmapFit(gr, brandLogo, lx, ly, logoSz, logoSz);
+                // Live power status jewel at bottom-right corner of badge
+                const jx = lx + logoSz - scalePx(6);
+                const jy = ly + logoSz - scalePx(6);
+                gr.FillSolidRect(jx - 1, jy - 1, scalePx(7), scalePx(7), THEME.canvas);
+                gr.FillSolidRect(jx, jy, scalePx(5), scalePx(5), isPlaying ? THEME.accent : THEME.textMuted);
+            } else {
+                gr.FillSolidRect(12, cy - 4, 8, 8, THEME.canvas);
+                gr.FillSolidRect(13, cy - 3, 6, 6, isPlaying ? THEME.accent : THEME.textMuted);
+                gr.DrawRect(12, cy - 4, 7, 7, 1, THEME.border);
+            }
             if (ww >= scalePx(900)) {
-                gr.GdiDrawText('FOO-TUNER', fBrand, THEME.textPrimary, scalePx(26), 0, scalePx(88), wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
-                gr.GdiDrawText('FM', fBadge, THEME.amber, scalePx(111), 0, scalePx(22), wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
-                gr.FillSolidRect(scalePx(136), 12, 1, wh - 24, THEME.borderSoft);
+                const txBrand = brandLogo ? scalePx(39) : scalePx(26);
+                gr.GdiDrawText('FOO-TUNER', fBrand, THEME.textPrimary, txBrand, 0, scalePx(80), wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
+                gr.GdiDrawText('FM', fBadge, THEME.amber, txBrand + scalePx(77), 0, scalePx(22), wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
+                gr.FillSolidRect(scalePx(140), 12, 1, wh - 24, THEME.borderSoft);
             }
 
             const recActive = recordingActive;

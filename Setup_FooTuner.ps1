@@ -214,6 +214,15 @@ $form.StartPosition = 'CenterScreen'
 $form.BackColor = $cCanvas
 $form.ForeColor = $cText
 $form.Font = $fBody
+$iconPath = Join-Path $SourceRoot 'profile\themes\footuner\images\footuner_logo.ico'
+if (Test-Path -LiteralPath $iconPath -PathType Leaf) {
+    try { $form.Icon = New-Object Drawing.Icon($iconPath) } catch {}
+}
+$logoPngPath = Join-Path $SourceRoot 'profile\themes\footuner\images\footuner_logo_sm.png'
+$script:headerLogoBmp = $null
+if (Test-Path -LiteralPath $logoPngPath -PathType Leaf) {
+    try { $script:headerLogoBmp = [Drawing.Image]::FromFile($logoPngPath) } catch {}
+}
 
 $workArea = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $initW = [Math]::Min((S 600), [Math]::Max((S 480), $workArea.Width - (S 40)))
@@ -252,12 +261,21 @@ $headerPanel.Add_Paint({
     $pBrd = New-Object Drawing.Pen($cBorder, 1)
     $pSub = New-Object Drawing.Pen($cBorderS, 1)
     try {
-        $g.FillRectangle($bCan, $ledX, $ledY, $ledSz, $ledSz)
-        $g.FillRectangle($bAcc, $ledX + 1, $ledY + 1, $ledSz - 2, $ledSz - 2)
-        $g.DrawRectangle($pBrd, $ledX, $ledY, $ledSz - 1, $ledSz - 1)
-        $g.DrawString('FOO-TUNER PRO x64', $fBrand, $bTxt, (S 34), (S 11))
-        $g.DrawString("v$AppVersion", $fBadge, $bAmb, $w - (S 74), (S 15))
-        $g.DrawString('Dark FM receiver setup for 64-bit foobar2000', $fSmall, $bMut, (S 35), (S 35))
+        if ($script:headerLogoBmp) {
+            $iconSz = S 34
+            $g.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $g.DrawImage($script:headerLogoBmp, (S 16), (S 12), $iconSz, $iconSz)
+            $g.DrawString('FOO-TUNER PRO x64', $fBrand, $bTxt, (S 58), (S 10))
+            $g.DrawString("v$AppVersion", $fBadge, $bAmb, $w - (S 74), (S 15))
+            $g.DrawString('Dark FM receiver setup for 64-bit foobar2000', $fSmall, $bMut, (S 59), (S 34))
+        } else {
+            $g.FillRectangle($bCan, $ledX, $ledY, $ledSz, $ledSz)
+            $g.FillRectangle($bAcc, $ledX + 1, $ledY + 1, $ledSz - 2, $ledSz - 2)
+            $g.DrawRectangle($pBrd, $ledX, $ledY, $ledSz - 1, $ledSz - 1)
+            $g.DrawString('FOO-TUNER PRO x64', $fBrand, $bTxt, (S 34), (S 11))
+            $g.DrawString("v$AppVersion", $fBadge, $bAmb, $w - (S 74), (S 15))
+            $g.DrawString('Dark FM receiver setup for 64-bit foobar2000', $fSmall, $bMut, (S 35), (S 35))
+        }
         # Subtle vintage FM frequency dial scale accent line at bottom of header
         $railY = $h - (S 7)
         $g.DrawLine($pSub, (S 18), $railY, $w - (S 18), $railY)

@@ -8,7 +8,7 @@ const {
     DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
     IDC_ARROW, IDC_HAND, THEME, RGBA, blendCol, withAlpha, scalePx, makeFont, makeMonoFont,
     extractAccentColor, drawBevelButton, stationFrequency, applyThemePreset,
-    createFittedBitmap, drawBitmapFit, evalTF,
+    createFittedBitmap, getCachedLogo, drawBitmapFit, evalTF,
     loadCatalog, findStation, playStation, handleLocationsAdded, initialsFromName, ensureDir, sanitizeFilename, cleanRadioMeta,
     openUrlExternal, youtubeSearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate,
     isMissingTrackMeta, resolveLiveMetaAdapter, parseLiveMetaPayload,
@@ -46,6 +46,8 @@ let logoImg = null;
 let coverScaled = null;
 let logoScaled = null;
 let logoBadgeScaled = null;
+const standbyLogoCache = new Map();
+const STANDBY_LOGO_PATH = fb.ProfilePath + 'themes\\footuner\\images\\footuner_logo.png';
 let scaledArtSz = 0;
 let accentCol = THEME.accent;
 let reqToken = 0;
@@ -1460,6 +1462,13 @@ function drawStaticHero(gr) {
     gr.DrawRect(artX, artY, artSize - 1, artSize - 1, 1, activeRaw ? THEME.border : THEME.borderSoft);
     if (activeEntry) {
         drawBitmapFit(gr, activeEntry, artX + 3, artY + 3, innerArt, innerArt);
+    } else if (!curStation) {
+        const standbyLogo = getCachedLogo(standbyLogoCache, STANDBY_LOGO_PATH, innerArt, innerArt);
+        if (standbyLogo) {
+            drawBitmapFit(gr, standbyLogo, artX + 3, artY + 3, innerArt, innerArt);
+        } else {
+            gr.GdiDrawText('FM', fInitial, THEME.textMuted, artX, artY, artSize, artSize, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        }
     } else {
         const initTxt = initialsFromName(curStation ? curStation.name : 'FM');
         gr.GdiDrawText(initTxt, fInitial, THEME.textMuted, artX, artY, artSize, artSize, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
