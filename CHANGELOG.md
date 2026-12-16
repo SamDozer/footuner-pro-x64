@@ -2,6 +2,27 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v3.0.0] - 2026-12-16
+
+**Major community collaboration release!** A massive thank you to **zeremy (`smoralis`)** — creator of the original FooTuner — who built and contributed the themed overlay menu engine, the new themed `CONSOLE` tab, the themed `+ Stream` popup, the `foobar2000 Menu...` integration, and 22 automated overlay tests, plus the UX review that shaped `v3.0.0`.
+
+### Added (Contributed by zeremy / `smoralis`)
+- **Themed Overlay Popup Menus (`footuner_pro_menu.js`, optional — on by default):** Every FooTuner Pro menu (`RadioBrowser`, `TuneIn`, `Live365`, `Icecast`, `☰`, Hero, History, Artist, Lyrics, Stations, QuickPresets) now renders in the active **Classic Slate** or **Warm Tube** palette with keyboard navigation, scrollbars, click-only submenus where appropriate, and global `Esc`/click-away dismiss. Toggle anytime via `☰ > Overlay Menus` to fall back to standard Windows menus.
+- **New Themed `CONSOLE` Tab (`footuner_pro_console.js`):** Replaces the stock `foo_uie_console` panel in both FCL layouts. Logs track/ICY changes, playback events, stream URLs (with query strings stripped so auth tokens never appear in logs), lyrics, song IDs, volume, and theme switches — complete with `CLR`, `A-`/`A+`, `LATEST`, `(xN)` repeat folding, and an interactive command line (`help`, `now`, `status`, `play`, `pause`, `stop`, `vol`, `stations`, `tune`, `theme`, `level`, `filter`, `eval`, `copy`, `save`, `native`).
+- **Themed `+ Stream` Popup & `foobar2000 Menu...` in `☰`:** Replaces the raw Windows `+ Stream` input box with a themed Paste/Cancel/Add dialog, and puts the native `File / Edit / View / Playback / Library / Help` menus inside `☰ > foobar2000 Menu...` so users can hide the stock top menu bar cleanly.
+
+### Added (v3.0.0 Polish & Scrobbling / Extras)
+- **Optional Pano Scrobbler Installer (`Setup_FooTuner.ps1` + `install.ps1`):** Added an opt-in checkbox in Setup (`Options & Extras`) to download and launch the official Windows x64 installer from `kawaiiDango/pano-scrobbler`.
+- **1-Click Guided Pano Scrobbler Link Helper & Post-Setup Shazam Installer (`☰ > Scrobbling & Song ID`):**
+  - **`Link & Test Pano Scrobbler (Choose FooTuner_SMTC)...`** auto-builds `FooTuner_SMTC.exe` if missing, broadcasts a live test track so **`FooTuner_SMTC`** appears immediately in Pano Scrobbler's *Choose Apps* picker, launches Pano Scrobbler, and clears the test track when finished.
+  - **`Install / Enable Shazam Song ID (shazamio)...`** lets any user enable universal Shazam song ID after installation even if they unticked it during Setup.
+  - **`Install Pano Scrobbler for Windows...`** downloads and launches the official Windows x64 installer anytime from inside the app.
+- **Station Directory Group Collapse/Expand & Delete Station:** Right-clicking in the Station Directory now offers **`Collapse All Groups`**, **`Expand All Groups`**, **`Collapse/Expand "<Group>"`** (no more scrolling to hunt for group headers), and **`Remove "<Station>" from Directory`**.
+- **Official FooTuner Pro x64 Brand Logo (`docs/logo.png`):** Custom dark machined hardware badge merging minimalist headphones, vintage analog FM tuning dial with amber needle, broadcast arcs, and phosphor-green EM34 Magic Eye soundwave.
+
+### Changed
+- **Overlay Menu Anti-Slop Polish:** Tightened row height (`26px`) and separator spacing (`9px`) across both `FT_OVL` and the `Radio Browser` overlay, removed duplicate `>` chevrons, added subtle 1px row boundaries between items, and added a crisp bordered hover highlight with a 3px phosphor-green left accent bar.
+
 ## [v2.50.2] - 2026-12-15
 
 ### Fixed

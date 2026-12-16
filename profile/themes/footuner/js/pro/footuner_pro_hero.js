@@ -1921,7 +1921,7 @@ function on_mouse_lbtn_up(x, y) {
 }
 
 function on_mouse_rbtn_up(x, y) {
-    const m = window.CreatePopupMenu();
+    const m = FT_MENU.create();
     const lfmCfg = getLastFmConfig(false);
     const lfmConnected = !!(lfmCfg.apiKey && lfmCfg.secret && lfmCfg.sessionKey);
     m.AppendMenuItem(0, 6, 'Identify Playing Song (Live API / Shazam)');
@@ -1945,7 +1945,7 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuItem(curReverse ? 8 : 0, 2, 'Swap Stream Artist / Title');
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 3, 'Configure Tuner Faceplate...');
-    const idx = m.TrackPopupMenu(x, y);
+    m.show(x, y, '', (idx) => {
     if (idx === 12) openSavedLyrics();
     else if (idx === 13 && curTrackArtist) {
         if (curWatchMatch) {
@@ -1972,6 +1972,7 @@ function on_mouse_rbtn_up(x, y) {
     else if (idx === 10) disconnectLastFm();
     else if (idx === 11) toggleSmtcBridge();
     else if (idx === 3) window.ShowConfigure();
+    });
     return true;
 }
 
@@ -2073,3 +2074,6 @@ function on_script_unload() {
 
 refreshNowPlaying(true);
 inStartupInit = false;
+
+// Overlay popup menus (see footuner_pro_menu.js)
+FT_OVL.install({ name: 'hero', host: true });

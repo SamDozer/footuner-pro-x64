@@ -61,7 +61,6 @@ const GUIDS = {
     NG_PLAYLIST: 'FB059406-5F14-4BD0-8A11-4242854CBBA5',
     JSPLITTER: 'B42C29E2-486B-46CF-AA2C-F66FB1201BAD',
     OPENLYRICS: '6E24D0BE-AD68-4BC9-A062-2EC7B353D5BD',
-    CONSOLE: '3C85D0A9-19D5-4144-BCC2-949AB764233A',
     ESLYRIC: '547ABB10-D8AC-4C39-9F8B-9C7AF989443D', // foo_uie_eslyric 1.0.7.0 x64 (from a Columns UI export)
     DATASET_PV_COLUMNS: '2415AAE7-7F5E-4AD8-94E2-1E730A2139EF',
     DATASET_PV_GROUPS: 'A89F68C6-B40A-4200-BA2A-68999F704FFD',
@@ -266,6 +265,11 @@ function buildLayoutDatasetPayload(withESLyric) {
         'FooTuner Pro Artist',
         'themes\\footuner\\js\\pro\\footuner_pro_artist.js'
     );
+    const consoleData = buildJSplitterPanelData(
+        'A1000008-4F54-4750-9A08-000000000008',
+        'FooTuner Pro Console',
+        'themes\\footuner\\js\\pro\\footuner_pro_console.js'
+    );
     const presetsData = buildJSplitterPanelData(
         'A1000005-4F54-4750-9A05-000000000005',
         'FooTuner Pro Presets',
@@ -283,7 +287,7 @@ function buildLayoutDatasetPayload(withESLyric) {
             : { guid: GUIDS.JSPLITTER, data: lyricsData, title: 'LYRICS' },
         { guid: GUIDS.JSPLITTER, data: artistData, title: 'ARTIST' },
         { guid: GUIDS.JSPLITTER, data: historyData, title: 'HISTORY' },
-        { guid: GUIDS.CONSOLE, data: Buffer.alloc(0), title: 'CONSOLE' },
+        { guid: GUIDS.JSPLITTER, data: consoleData, title: 'CONSOLE' },
     ], 0);
 
     const middleWorkspace = buildFlatSplitter([
@@ -332,7 +336,6 @@ function buildFclFile(withESLyric = false) {
         [GUIDS.TAB_STACK, 'Tab stack'],
         [GUIDS.NG_PLAYLIST, 'Playlist view'],
         [GUIDS.JSPLITTER, 'JSplitter'],
-        [GUIDS.CONSOLE, 'Console'],
         [GUIDS.MENU_TOOLBAR, 'Menu'],
     ];
     if (withESLyric) requiredPanels.push([GUIDS.ESLYRIC, 'ESLyric']);
@@ -348,8 +351,8 @@ function buildFclFile(withESLyric = false) {
 
     const datasets = [
         { guid: GUIDS.DATASET_COLOURS, name: 'Colours (unified)', panelIndices: [], data: coloursData },
-        { guid: GUIDS.DATASET_TOOLBARS, name: 'Toolbars', panelIndices: [6], data: toolbarsData },
-        { guid: GUIDS.DATASET_LAYOUT, name: 'Layout', panelIndices: withESLyric ? [0, 1, 2, 3, 4, 5, 7] : [0, 1, 2, 3, 4, 5], data: layoutData },
+        { guid: GUIDS.DATASET_TOOLBARS, name: 'Toolbars', panelIndices: [5], data: toolbarsData },
+        { guid: GUIDS.DATASET_LAYOUT, name: 'Layout', panelIndices: withESLyric ? [0, 1, 2, 3, 4, 6] : [0, 1, 2, 3, 4], data: layoutData },
         { guid: GUIDS.DATASET_PV_COLUMNS, name: 'Columns', panelIndices: [], data: buildPlaylistColumnsPayload() },
         { guid: GUIDS.DATASET_PV_GROUPS, name: 'Groups', panelIndices: [], data: buildPlaylistGroupsPayload() },
         { guid: GUIDS.DATASET_MISC_LAYOUT, name: 'Misc layout', panelIndices: [], data: buildMiscLayoutPayload() },

@@ -21,7 +21,8 @@ param(
     [switch]$Shortcuts,   # add FooTuner shortcuts to the desktop and Start menu
     [ValidateSet('', 'add', 'only')]
     [string]$StationPack = '',  # add the recommended-radio-streams stations ('only': without the FooTuner starter stations)
-    [switch]$ESLyric      # use the ESLyric panel for lyrics (not code-signed: skipped when Smart App Control is on)
+    [switch]$ESLyric,     # use the ESLyric panel for lyrics (not code-signed: skipped when Smart App Control is on)
+    [switch]$PanoScrobbler # download & launch official Pano Scrobbler for Windows x64 (scrobbles radio tracks via SMTC)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -485,6 +486,18 @@ if (-not $SkipImport -and -not $SkipDownloads) {
     } else {
         Write-Host "[i] Live song ID works out of the box for FIP / Radio France & NTS." -ForegroundColor DarkCyan
         Write-Host "    (Install Python 3 if you ever want universal Shazam ID for every other station.)" -ForegroundColor DarkGray
+    }
+}
+
+if ($PanoScrobbler -and -not $SkipDownloads) {
+    $extrasScript = Join-Path $profileDir 'themes\footuner\tools\setup_extras.ps1'
+    if (Test-Path $extrasScript) {
+        Write-Host "`n[..] Optional: Installing Pano Scrobbler for Windows x64..." -ForegroundColor Cyan
+        try {
+            & $extrasScript -Action pano_install -ProfileDir $profileDir -UserDataDir $userDataDir -NonInteractive
+        } catch {
+            Write-Host "[i] Skipped optional Pano Scrobbler download (you can install or link it anytime from Menu -> Scrobbling & Song ID)." -ForegroundColor DarkYellow
+        }
     }
 }
 

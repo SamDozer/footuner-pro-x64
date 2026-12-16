@@ -59,7 +59,8 @@ function live365_main_menu() {
     let subgenres_id_arr = [];
     let subgenres_names_arr = [];
 
-    let _menu = window.CreatePopupMenu();
+    let _menu = FT_MENU.create();
+    _menu.clickSubmenus = true;
 
     _menu.AppendMenuItem(MF_GRAYED, 0, "Live365 Main Menu");
     _menu.AppendMenuSeparator();
@@ -70,7 +71,7 @@ function live365_main_menu() {
     for (let i = 0; i < json_data.length; i++) {
         count += json_data[i]['playing-stations-count'];
         let subgenrename = "_genre" + i;
-        subgenrename = window.CreatePopupMenu();
+        subgenrename = FT_MENU.create();
         subgenrename.AppendTo(_menu, MF_STRING, json_data[i].name + " (" + json_data[i]['playing-stations-count'] + ")");
         for (let j = 0; j < json_data[i]['sub-genres'].length; j++) {
             subgenrename.AppendMenuItem(MF_STRING, json_data[i]['sub-genres'][j].id, json_data[i]['sub-genres'][j].name + " (" + json_data[i]['sub-genres'][j]['playing-stations-count'] + ")");
@@ -84,7 +85,7 @@ function live365_main_menu() {
     _menu.AppendMenuSeparator();
     _menu.AppendMenuItem(MF_STRING, 0, "<< Close Menu >>");
 
-    let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
+    FT_MENU.show(_menu, (typeof dirMenuX === 'number' ? dirMenuX : 0), bs, 'Live365', (idx) => {
 
     switch (true) {
     case idx == 0:
@@ -139,6 +140,7 @@ function live365_main_menu() {
         break;
     }
     }
+    });
 }
 
 function live365_process_menu(selection, title) {
@@ -174,7 +176,8 @@ function live365_process_menu(selection, title) {
         });
     }
 
-    let _menu = window.CreatePopupMenu();
+    let _menu = FT_MENU.create();
+    _menu.clickSubmenus = true;
 
     _menu.AppendMenuItem(MF_GRAYED, 0, (title ? title : "") + " (Total : " + live365_stations_results.length + ")" + " 0+");
     _menu.AppendMenuSeparator();
@@ -200,7 +203,7 @@ function live365_process_menu(selection, title) {
 
     window.SetCursor(32649);
 
-    let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
+    FT_MENU.show(_menu, (typeof dirMenuX === 'number' ? dirMenuX : 0), bs, 'Live365', (idx) => {
 
     switch (idx) {
 
@@ -220,10 +223,12 @@ function live365_process_menu(selection, title) {
         }
         break;
     }
+    });
 }
 
 function live365_process_menu_next_prev(counter, title) {
-    let _pmenu = window.CreatePopupMenu();
+    let _pmenu = FT_MENU.create();
+    _pmenu.clickSubmenus = true;
 
     _pmenu.AppendMenuItem(MF_GRAYED, 0, (title ? title : "") + " (Total : " + live365_stations_results.length + ") " + (counter * 100) + '+');
     _pmenu.AppendMenuSeparator();
@@ -258,7 +263,7 @@ function live365_process_menu_next_prev(counter, title) {
 
     window.SetCursor(32649);
 
-    let idx = _pmenu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
+    FT_MENU.show(_pmenu, (typeof dirMenuX === 'number' ? dirMenuX : 0), bs, 'Live365', (idx) => {
 
     switch (idx) {
 
@@ -283,6 +288,7 @@ function live365_process_menu_next_prev(counter, title) {
         }
         break;
     }
+    });
 }
 
 function live3652mtag(station) {

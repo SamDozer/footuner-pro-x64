@@ -4,7 +4,13 @@ const crb2mtag_bat = fb.ProfilePath + "themes\\footuner\\bin\\crb2mtag.bat";
 const radio_ico = fb.ProfilePath + "themes\\footuner\\images\\buttons\\radio.png";
 
 let crb_servers = ['https://de1.api.radio-browser.info/', 'https://fr1.api.radio-browser.info/', 'https://nl1.api.radio-browser.info/'];
-let crb_server = window.GetProperty('crb_server', 0);
+// The server choice is shared between panels (the Stations overlay shows it), so it lives in settings.ini.
+let crb_server = (function () {
+    let v = window.GetProperty('crb_server', 0);
+    try { if (typeof FT_PRO !== 'undefined') v = utils.ReadINI(FT_PRO.USER_DATA_DIR + 'settings.ini', 'crb', 'server', v); } catch (e) {}
+    v = Number(v) || 0;
+    return Math.max(0, Math.min(crb_servers.length - 1, v));
+})();
 let crb_countries_file = fb.ProfilePath + 'themes\\footuner\\crb_countries.json';
 let crb_tags_file = fb.ProfilePath + 'themes\\footuner\\crb_tags.json';
 let crb_stats_file = fb.ProfilePath + 'themes\\footuner\\crb_stats.json';
@@ -43,185 +49,11 @@ function _crbLoadBuckets(filePath, alphabet, upperCase) {
 }
 
 function crb_main_menu() {
-    statustext = "CRB Main Menu....  ";
+    statustext = "CRB Main Menu....";
     window.NotifyOthers("tunein", statustext);
     _crbMaybeRefreshCaches();
-    let _menu = window.CreatePopupMenu();
-    let _csubmenu = window.CreatePopupMenu();
-    let _tsubmenu = window.CreatePopupMenu();
-    let _submenu = window.CreatePopupMenu();
-
-    _menu.AppendMenuItem(MF_GRAYED, 0, "CRB Main Menu");
-    _menu.AppendMenuSeparator();
-    _menu.AppendMenuItem(MF_STRING, 1, "Search by Name");
-    _menu.AppendMenuSeparator();
-    _menu.AppendMenuItem(MF_STRING, 2, "Stations by recently changed/added");
-    _menu.AppendMenuItem(MF_STRING, 3, "Stations by clicks");
-    _menu.AppendMenuItem(MF_STRING, 4, "Stations by votes");
-    _menu.AppendMenuItem(MF_STRING, 5, "Stations by recent click");
-    _menu.AppendMenuSeparator();
-    _csubmenu.AppendTo(_menu, MF_STRING, "Search by Country");
-    _tsubmenu.AppendTo(_menu, MF_STRING, "Search by Tag");
-
-    const countryLetters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
-    if (!_crbCountriesBuckets) _crbCountriesBuckets = _crbLoadBuckets(crb_countries_file, countryLetters, true);
-    let results_countries_idx = [];
-    let idz = -1;
-
-    _csubmenu.AppendMenuItem(MF_STRING, 999, "Input Country...");
-    _csubmenu.AppendMenuSeparator();
-
-    for (let i = 0; i < countryLetters.length; i++) {
-        const letter = countryLetters[i];
-        const list = _crbCountriesBuckets.get(letter);
-        if (!list || !list.length) continue;
-        const submenuname = window.CreatePopupMenu();
-        submenuname.AppendTo(_csubmenu, MF_STRING, letter);
-        submenuname.AppendMenuItem(MF_GRAYED | MF_MENUBARBREAK, i + 10000, letter);
-        submenuname.AppendMenuSeparator();
-        for (let j = 0; j < list.length; j++) {
-            idz++;
-            submenuname.AppendMenuItem(MF_STRING, idz + 1000, list[j].name);
-            results_countries_idx.push(list[j].name);
-        }
-    }
-
-    const tagLetters = '#1234567890abcdefghijklmnopqrstuvwxyz'.split('');
-    if (!_crbTagsBuckets) _crbTagsBuckets = _crbLoadBuckets(crb_tags_file, tagLetters, false);
-    let results_tags_idx = [];
-    idz = -1;
-
-    _tsubmenu.AppendMenuItem(MF_STRING, 1999, "Input Tag...");
-    _tsubmenu.AppendMenuSeparator();
-    for (let i = 0; i < tagLetters.length; i++) {
-        const letter = tagLetters[i];
-        const list = _crbTagsBuckets.get(letter);
-        if (!list || !list.length) continue;
-        const submenuname = window.CreatePopupMenu();
-        submenuname.AppendTo(_tsubmenu, MF_STRING, letter);
-        submenuname.AppendMenuItem(MF_GRAYED, i + 10000, letter);
-        submenuname.AppendMenuSeparator();
-        for (let j = 0; j < list.length; j++) {
-            idz++;
-            submenuname.AppendMenuItem(MF_STRING, idz + 2000, list[j].name + ' (' + (list[j].stationcount || 0) + ')');
-            results_tags_idx.push(list[j].name);
-        }
-    }
-    _menu.AppendMenuSeparator();
-    _submenu.AppendTo(_menu, MF_STRING, "CRB Server");
-    _.forEach(crb_servers, (item, i) => {
-        _submenu.AppendMenuItem(MF_STRING, i + 100, item);
-    });
-    _submenu.CheckMenuRadioItem(100, 102, crb_server + 100);
-
-    _menu.AppendMenuSeparator();
-
-    if (!_crbStatsCache) _crbStatsCache = _jsonParse(utils.ReadTextFile(crb_stats_file)) || {};
-    _menu.AppendMenuItem(MF_GRAYED, 0, "Total Stations: " + (_crbStatsCache.stations != null ? _crbStatsCache.stations : 0));
-    _menu.AppendMenuSeparator();
-
-    _menu.AppendMenuItem(MF_STRING, 0, "<< Close Menu >>");
-
-    let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
-
-    switch (true) {
-    case idx == 0:
-        statustext = "Idle.";
-        window.NotifyOthers("tunein", statustext);
-        break;
-    case idx == 1:
-        let s_input = "";
-        try {
-            statustext = "Search Station - Waiting for input.";
-            window.NotifyOthers("tunein", statustext);
-            s_input = utils.InputBox(window.ID, "ENTER Station name", "Search for Stations", "", true);
-            crb_selection = crb_servers[crb_server] + 'json/stations/search?name=' + encodeURIComponent(s_input) + "&order=name";
-            crb_back = crb_selection;
-            crb_process_menu(crb_selection, s_input);
-        } catch (e) {
-            statustext = "Search Canceled.";
-            window.NotifyOthers("tunein", statustext);
-        }
-        break;
-    case idx == 2:
-        statustext = "Stations by recently changed/added";
-        window.NotifyOthers("tunein", statustext);
-        crb_selection = crb_servers[crb_server] + 'json/stations/lastchange/500';
-        crb_back = crb_selection;
-        crb_process_menu(crb_selection, statustext);
-        break;
-    case idx == 3:
-        statustext = "Stations by clicks";
-        window.NotifyOthers("tunein", statustext);
-        crb_selection = crb_servers[crb_server] + 'json/stations/topclick/500';
-        crb_back = crb_selection;
-        crb_process_menu(crb_selection, statustext);
-        break;
-    case idx == 4:
-        statustext = "Stations by votes";
-        window.NotifyOthers("tunein", statustext);
-        crb_selection = crb_servers[crb_server] + 'json/stations/topvote/500';
-        crb_back = crb_selection;
-        crb_process_menu(crb_selection, statustext);
-        break;
-    case idx == 5:
-        statustext = "Stations by recent click";
-        window.NotifyOthers("tunein", statustext);
-        crb_selection = crb_servers[crb_server] + 'json/stations/lastclick/500';
-        crb_back = crb_selection;
-        crb_process_menu(crb_selection, statustext);
-        break;
-    case idx >= 100 && idx <= 102:
-        crb_server = idx - 100;
-        window.SetProperty("crb_server", idx - 100);
-        statustext = "Server set to " + crb_servers[crb_server];
-        window.NotifyOthers("tunein", statustext);
-        let n_timer = setTimeout(() => {
-                statustext = "Idle.";
-                window.NotifyOthers("tunein", statustext);
-            }, 2000);
-        break;
-    case idx == 999:
-        let c_input = "";
-        try {
-            statustext = "Search Country - Waiting for input.";
-            window.NotifyOthers("tunein", statustext);
-            c_input = utils.InputBox(window.ID, "ENTER Country", "Search for Country", "", true);
-            crb_selection = crb_servers[crb_server] + 'json/stations/search?country=' + encodeURIComponent(c_input) + "&order=name";
-            crb_back = crb_selection;
-            crb_process_menu(crb_selection, c_input);
-        } catch (e) {
-            statustext = "Search Canceled.";
-            window.NotifyOthers("tunein", statustext);
-        }
-        break;
-    case idx >= 1000 && idx < 1999:
-        crb_selection = crb_servers[crb_server] + 'json/stations/search?country=' + encodeURIComponent(results_countries_idx[idx - 1000]) + "&order=name";
-        crb_back = crb_selection;
-        crb_process_menu(crb_selection, results_countries_idx[idx - 1000]);
-        break;
-    case idx == 1999:
-        let t_input = "";
-        try {
-            statustext = "Search Tag - Waiting for input.";
-            window.NotifyOthers("tunein", statustext);
-            t_input = utils.InputBox(window.ID, "ENTER Tag", "Search for Tag", "", true);
-            crb_selection = crb_servers[crb_server] + 'json/stations/search?tag=' + encodeURIComponent(t_input) + "&order=name";
-            crb_back = crb_selection;
-            crb_process_menu(crb_selection, t_input);
-        } catch (e) {
-            statustext = "Search Canceled.";
-            window.NotifyOthers("tunein", statustext);
-        }
-        break;
-    case idx >= 2000:
-        crb_selection = crb_servers[crb_server] + 'json/stations/search?tag=' + encodeURIComponent(results_tags_idx[idx - 2000]) + "&order=name";
-        crb_back = crb_selection;
-        crb_process_menu(crb_selection, results_tags_idx[idx - 2000]);
-        break;
-    default:
-        break;
-    }
+    // The graphical menu is rendered by the standard layout's Stations panel.
+    window.NotifyOthers("footuner_crb_ui_open", String(typeof dirMenuX === 'number' ? dirMenuX : 0));
 }
 
 function crb_process_menu(selection, title) {
@@ -229,7 +61,6 @@ function crb_process_menu(selection, title) {
     window.NotifyOthers("tunein", statustext);
     xmlhttp.open('GET', selection);
     xmlhttp.setRequestHeader('User-Agent', "foobar2000/spider_monkey_panel_footuner");
-
     xmlhttp.onreadystatechange = () => {
         if (xmlhttp.readyState == 4) {
             if (xmlhttp.status == 200) {
@@ -237,146 +68,37 @@ function crb_process_menu(selection, title) {
                 window.NotifyOthers("tunein", statustext);
                 let json_data = _jsonParse(xmlhttp.responseText);
                 if (!Array.isArray(json_data)) json_data = [];
-
-                let counter = 0;
-
                 crb_stations_results = [];
-
                 for (let i = 0; i < json_data.length; i++) {
+                    const d = json_data[i];
+                    if (!d || !(d.url_resolved || d.url)) continue;
                     // url_resolved skips resolving, but rotating auth tokens (rj-tok/token/expires/sig) expire across sessions:
                     // fall back to the stable plain url whenever url_resolved is missing or carries a volatile auth token.
-                    if (!json_data[i] || !(json_data[i].url_resolved || json_data[i].url)) continue;
-                    const _resolved = String(json_data[i].url_resolved || '').trim();
-                    const _plain = String(json_data[i].url || '').trim();
+                    const _resolved = String(d.url_resolved || '').trim();
+                    const _plain = String(d.url || '').trim();
                     const _hasAuthToken = /[?&](?:rj-tok|rj-ttl|token|access_token|auth|auth_token|sig|signature|expires|exp|hdnts|hdnea|wmsauthsign|session|sessionid|sid|jwt|x-amz-signature)=/i.test(_resolved);
                     crb_stations_results.push({
-                        name: String(json_data[i].name || 'Unknown').substring(0, 50),
-                        url: (_resolved && !_hasAuthToken) ? _resolved : (_plain || _resolved),
-                        stationuuid: json_data[i].stationuuid,
-                        clickcount: json_data[i].clickcount,
-                        logo: json_data[i].favicon,
-                        country: json_data[i].country,
-                        language: json_data[i].language,
-                        tags: json_data[i].tags,
-                        bitrate: json_data[i].bitrate,
-                        codec: json_data[i].codec,
+                        name: String(d.name || 'Unknown').substring(0, 80),
+                        url: (_resolved && !_hasAuthToken) ? _resolved : (_plain || _resolved), stationuuid: d.stationuuid,
+                        clickcount: d.clickcount, logo: d.favicon,
+                        country: d.country, language: d.language,
+                        tags: d.tags, bitrate: d.bitrate, codec: d.codec
                     });
                 }
-
-                let _menu = window.CreatePopupMenu();
-
-                _menu.AppendMenuItem(MF_GRAYED, 0, (title ? title : "") + " (Total : " + crb_stations_results.length + ")" + " 0+");
-                _menu.AppendMenuSeparator();
-
-                for (let i = 0; i < 100; i++) {
-                    if (i < crb_stations_results.length) {
-                        let n = i / 35;
-                        if ((n != Math.floor(n) == false) && (n != 0)) {
-                            _menu.AppendMenuItem(MF_GRAYED | MF_MENUBARBREAK, i + 9000, " (+)");
-                            _menu.AppendMenuSeparator();
-                        }
-                        _menu.AppendMenuItem(ml_arr.includes(crb_stations_results[i].stationuuid) ? MF_STRING | MF_CHECKED : MF_STRING, i + 1, _menuEscape(crb_stations_results[i].name) + ' [' + crb_stations_results[i].bitrate + " " + crb_stations_results[i].codec + ']' + ' (clicks: ' + crb_stations_results[i].clickcount + ')');
-                    }
-                }
-
-                if (crb_stations_results.length > 100) {
-                    _menu.AppendMenuSeparator();
-                    _menu.AppendMenuItem(MF_STRING, 10000, 'Next 100 stations');
-                }
-
-                _menu.AppendMenuSeparator();
-                _menu.AppendMenuItem(MF_STRING, 0, "<< Close Menu >>");
-
-                window.SetCursor(32649);
-
-                let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
-
-                switch (idx) {
-
-                case 0:
-                    statustext = "Idle.";
-                    window.NotifyOthers("tunein", statustext);
-                    break;
-                case 10000:
-                    statustext = "Next 100 stations";
-                    window.NotifyOthers("tunein", statustext);
-                    counter++;
-                    crb_process_menu_next_prev(counter, title);
-                    break;
-                default:
-                    if (idx > 0 && crb_stations_results[idx - 1]) {
-                        crb_count(crb_stations_results[idx - 1].stationuuid);
-                        crb2mtag(crb_stations_results[idx - 1]);
-                    }
-                    break;
-                }
+                // Send only the station data needed by the graphical menu.
+                window.NotifyOthers('footuner_crb_ui_stations', JSON.stringify({
+                    title: title || 'Radio Browser', stations: crb_stations_results
+                }));
+            } else {
+                window.NotifyOthers('footuner_crb_ui_error', 'Radio Browser request failed: HTTP ' + xmlhttp.status);
             }
         }
-    }
+    };
     xmlhttp.send("");
 }
 
 function crb_process_menu_next_prev(counter, title) {
-    let _pmenu = window.CreatePopupMenu();
-
-    _pmenu.AppendMenuItem(MF_GRAYED, 0, (title ? title : "") + " (Total : " + crb_stations_results.length + ") " + (counter * 100) + '+');
-    _pmenu.AppendMenuSeparator();
-
-    let x;
-
-    for (let i = (counter * 100); i < (counter * 100) + 100; i++) {
-        x = i;
-        if (i < crb_stations_results.length) {
-            let n = (i - (counter * 100)) / 35;
-            if ((n != Math.floor(n) == false) && (n != 0)) {
-                _pmenu.AppendMenuItem(MF_GRAYED | MF_MENUBARBREAK, i + 9000, " (+)");
-                _pmenu.AppendMenuSeparator();
-            }
-            _pmenu.AppendMenuItem(ml_arr.includes(crb_stations_results[i].stationuuid) ? MF_STRING | MF_CHECKED : MF_STRING, i + 1, _menuEscape(crb_stations_results[i].name) + ' [' + crb_stations_results[i].bitrate + " " + crb_stations_results[i].codec + ']' + ' (' + crb_stations_results[i].clickcount + ' clicks)');
-        }
-    }
-
-    if (crb_stations_results.length > (counter + 1) * 100) {
-        _pmenu.AppendMenuSeparator();
-        _pmenu.AppendMenuItem(MF_STRING, 10000, 'Next 100 stations');
-
-    }
-    if (counter != 0) {
-        _pmenu.AppendMenuSeparator();
-        _pmenu.AppendMenuItem(MF_STRING, 10001, 'Previous 100 stations');
-    }
-
-    _pmenu.AppendMenuSeparator();
-    _pmenu.AppendMenuItem(MF_STRING, 0, "<< Close Menu >>");
-
-    window.SetCursor(32649);
-
-    let idx = _pmenu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
-
-    switch (idx) {
-
-    case 0:
-        statustext = "Idle.";
-        window.NotifyOthers("tunein", statustext);
-        break;
-    case 10000:
-        statustext = "Next 100 stations";
-        window.NotifyOthers("tunein", statustext);
-        counter++;
-        crb_process_menu_next_prev(counter, title);
-        break;
-    case 10001:
-        statustext = "Previous 100 stations";
-        window.NotifyOthers("tunein", statustext);
-        crb_process_menu_next_prev(counter - 1, title);
-        break;
-    default:
-        if (idx > 0 && crb_stations_results[idx - 1]) {
-            crb_count(crb_stations_results[idx - 1].stationuuid);
-            crb2mtag(crb_stations_results[idx - 1]);
-        }
-        break;
-    }
+    window.NotifyOthers('footuner_crb_ui_page', String(counter));
 }
 
 function crb_count(stationuuid) {

@@ -531,7 +531,7 @@ function inChartsRect(x, y) {
 function showWatchlistMenu(x, y) {
     try {
         const list = loadWatchlist(true);
-        const m = window.CreatePopupMenu();
+        const m = FT_MENU.create();
         m.AppendMenuItem(0, 1, '+ Add Artist or Track to Watchlist...');
         if (list.length) {
             m.AppendMenuItem(0x800, 0, '');
@@ -539,7 +539,7 @@ function showWatchlistMenu(x, y) {
                 m.AppendMenuItem(0, 100 + i, 'Remove: ' + list[i]);
             }
         }
-        const c = m.TrackPopupMenu(x, y);
+        m.show(x, y, '', (c) => {
         if (c === 1) {
             const term = utils.InputBox(window.ID, 'Artist or song title to alert when it airs on any station:', 'FooTuner Pro - Watchlist Alert', '', true);
             if (term && String(term).trim()) {
@@ -552,7 +552,8 @@ function showWatchlistMenu(x, y) {
             window.NotifyOthers('notify', 'Removed watch: ' + rem);
             window.Repaint();
         }
-    } catch (e) {}
+    
+        });} catch (e) {}
 }
 
 function lookupHistoryYouTube(idx) {
@@ -674,7 +675,7 @@ function on_mouse_rbtn_up(x, y) {
     const idx = rowAt(y);
     const vis = getVisibleEntries();
     const row = (idx >= 0 && idx < vis.length) ? vis[idx] : null;
-    const m = window.CreatePopupMenu();
+    const m = FT_MENU.create();
     if (row) {
         m.AppendMenuItem(0, 1, 'Copy Artist - Title');
         m.AppendMenuItem(0, 4, 'Search on YouTube');
@@ -693,7 +694,7 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 2, 'Clear History');
     m.AppendMenuItem(0, 3, 'Configure History Panel...');
-    const c = m.TrackPopupMenu(x, y);
+    m.show(x, y, '', (c) => {
     if (c === 1 && row) {
         try { utils.SetClipboardText(row.artist + ' - ' + row.title); } catch (e) {}
     } else if (c === 4 && row) {
@@ -736,6 +737,7 @@ function on_mouse_rbtn_up(x, y) {
     } else if (c === 3) {
         window.ShowConfigure();
     }
+    });
     return true;
 }
 
@@ -762,3 +764,6 @@ function on_notify_data(name, info) {
 
 loadHistory();
 recordCurrentTrack();
+
+// Overlay popup menus (see footuner_pro_menu.js)
+FT_OVL.install({ name: 'history', host: true });

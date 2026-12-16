@@ -7,7 +7,7 @@ param([switch]$NoShow)
 
 $ErrorActionPreference = 'Stop'
 $SourceRoot = $PSScriptRoot
-$AppVersion = '2.50.2'
+$AppVersion = '3.0.0'
 $ReleasesUrl = 'https://github.com/SamDozer/footuner-pro-x64/releases/latest'
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -38,7 +38,7 @@ try {
 function S([double]$px) { return [int][Math]::Round($px * $script:DpiScale) }
 
 # --- Pure setup helpers (shared with tests) ---
-function Get-SetupArgs([string]$Target, [bool]$Utag, [bool]$Shazam, [bool]$NewCopy = $false, [string]$StationPack = '', [bool]$ESLyric = $false) {
+function Get-SetupArgs([string]$Target, [bool]$Utag, [bool]$Shazam, [bool]$NewCopy = $false, [string]$StationPack = '', [bool]$ESLyric = $false, [bool]$Pano = $false) {
     $a = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $SourceRoot 'install.ps1') + '" -NonInteractive'
     $clean = if ($Target) { $Target.Trim().TrimEnd('\') } else { '' }
     if ($NewCopy) {
@@ -50,6 +50,7 @@ function Get-SetupArgs([string]$Target, [bool]$Utag, [bool]$Shazam, [bool]$NewCo
     if ($Shazam) { $a += ' -Shazam' }
     if ($StationPack) { $a += ' -StationPack ' + $StationPack }
     if ($ESLyric) { $a += ' -ESLyric' }
+    if ($Pano) { $a += ' -PanoScrobbler' }
     return $a
 }
 
@@ -510,7 +511,7 @@ $folderCard.Controls.Add($folderGrid)
 [void]$stack.Controls.Add($folderCard)
 
 # --- Row 2: Collapsible "Options & Extras" Drawer (Collapsed by default) ---
-$optionsToggle = New-Control Button ([char]0x25B8 + '  Options & Extras (Station packs, Shazam ID, ESLyric)') $fBody $cText2 $cSurf1
+$optionsToggle = New-Control Button ([char]0x25B8 + '  Options & Extras (Station packs, Pano Scrobbler, Shazam ID, ESLyric)') $fBody $cText2 $cSurf1
 $optionsToggle.Dock = 'Top'
 $optionsToggle.Height = S 32
 $optionsToggle.TextAlign = 'MiddleLeft'
@@ -582,6 +583,10 @@ if (-not $pyPath) {
     $shazamBox.Text = 'Universal Shazam song ID (requires Python 3; FIP/NTS/BBC/KEXP work without it)'
 }
 
+$panoBox = New-Control CheckBox 'Install Pano Scrobbler for Windows (scrobbles radio tracks to Last.fm / ListenBrainz)' $fBody $cText $cSurf1
+$panoBox.AutoSize = $true
+$panoBox.Margin = New-Object Windows.Forms.Padding(0, (S 2), 0, (S 4))
+
 $sacState = 0
 try { $sacState = [int](Get-ItemPropertyValue 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -Name VerifiedAndReputablePolicyState -ErrorAction Stop) } catch {}
 $eslBox = New-Control CheckBox 'Use ESLyric panel instead of FooTuner lyrics (advanced, unsigned DLL)' $fBody $cText $cSurf1
@@ -597,6 +602,7 @@ if ($sacState -eq 1) {
 [void]$optStack.Controls.Add($packBox)
 [void]$optStack.Controls.Add($utagBox)
 [void]$optStack.Controls.Add($shazamBox)
+[void]$optStack.Controls.Add($panoBox)
 [void]$optStack.Controls.Add($eslBox)
 $optionsPanel.Controls.Add($optStack)
 [void]$stack.Controls.Add($optionsPanel)
@@ -604,9 +610,9 @@ $optionsPanel.Controls.Add($optStack)
 $optionsToggle.Add_Click({
     $optionsPanel.Visible = -not $optionsPanel.Visible
     $arrow = if ($optionsPanel.Visible) { [char]0x25BE } else { [char]0x25B8 }
-    $optionsToggle.Text = "$arrow  Options & Extras (Station packs, Shazam ID, ESLyric)"
+    $optionsToggle.Text = "$arrow  Options & Extras (Station packs, Pano Scrobbler, Shazam ID, ESLyric)"
     $wa = [Windows.Forms.Screen]::FromControl($form).WorkingArea
-    $targetH = if ($optionsPanel.Visible) { (S 690) } else { (S 520) }
+    $targetH = if ($optionsPanel.Visible) { (S 718) } else { (S 520) }
     $clampedH = [Math]::Min($targetH, [Math]::Max((S 420), $wa.Height - (S 60)))
     $form.ClientSize = New-Object Drawing.Size($form.ClientSize.Width, $clampedH)
 })
@@ -792,6 +798,7 @@ $timer.Add_Tick({
             $packBox.Enabled = $true
             $utagBox.Enabled = $true
             $shazamBox.Enabled = [bool]$pyPath
+            $panoBox.Enabled = $true
             $eslBox.Enabled = ($sacState -ne 1)
         }
     }
@@ -821,7 +828,7 @@ $install.Add_Click({
         }
     }
 
-    foreach ($c in $install, $closeBtn, $newCopy, $existing, $newBrowse, $browse, $packBox, $utagBox, $shazamBox, $eslBox) { $c.Enabled = $false }
+    foreach ($c in $install, $closeBtn, $newCopy, $existing, $newBrowse, $browse, $packBox, $utagBox, $shazamBox, $panoBox, $eslBox) { $c.Enabled = $false }
     Set-BoxActive $newBox $false
     Set-BoxActive $folderBox $false
     $log.Clear()
@@ -834,7 +841,7 @@ $install.Add_Click({
     $script:logFile = Join-Path ([IO.Path]::GetTempPath()) ('footuner_setup_' + [guid]::NewGuid().ToString('N') + '.log')
     $script:logPos = 0
     $packVal = $packChoices[$packBox.SelectedIndex].Value
-    $psArgs = (Get-SetupArgs $folder $utagBox.Checked $shazamBox.Checked $isNew $packVal $eslBox.Checked)
+    $psArgs = (Get-SetupArgs $folder $utagBox.Checked $shazamBox.Checked $isNew $packVal $eslBox.Checked $panoBox.Checked)
     $psExe = Join-Path $PSHOME 'powershell.exe'
     $psi = New-InstallProcessStartInfo $psExe $psArgs $script:logFile
     $script:proc = [Diagnostics.Process]::Start($psi)

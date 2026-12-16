@@ -237,7 +237,7 @@ function on_mouse_wheel(step) {
 
 function on_mouse_rbtn_up(x, y) {
     const has = info.state === 'found' && !!lyricsText;
-    const m = window.CreatePopupMenu();
+    const m = FT_MENU.create();
     m.AppendMenuItem(has ? 0 : 1, 1, 'Copy Lyrics');
     m.AppendMenuItem(has ? 0 : 1, 2, 'Open Lyrics File');
     m.AppendMenuItem(0x800, 0, '');
@@ -246,7 +246,7 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuItem(fontSize !== 12 ? 0 : 1, 6, 'Reset Font Size');
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 3, 'Configure Lyrics Panel...');
-    const c = m.TrackPopupMenu(x, y);
+    m.show(x, y, '', (c) => {
     if (c === 1) {
         try { utils.SetClipboardText(lyricsText); } catch (e) {}
     } else if (c === 2) {
@@ -260,6 +260,7 @@ function on_mouse_rbtn_up(x, y) {
     } else if (c === 3) {
         window.ShowConfigure();
     }
+    });
     return true;
 }
 
@@ -282,3 +283,6 @@ function on_notify_data(name, data) {
 
 // The Hero panel answers with the current song's lyrics state
 try { window.NotifyOthers('footuner_lyrics_request', '1'); } catch (e) {}
+
+// Overlay popup menus (see footuner_pro_menu.js)
+FT_OVL.install({ name: 'lyrics', host: true });

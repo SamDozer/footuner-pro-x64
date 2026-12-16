@@ -1,4 +1,8 @@
-# FooTuner Pro x64 — High-Visibility Dark Internet Radio Console for foobar2000 v2 (64-bit)
+<p align="center">
+  <img src="docs/logo.png" alt="FooTuner Pro x64 Logo" width="128" height="128" />
+</p>
+
+<h1 align="center">FooTuner Pro x64 — High-Visibility Dark Internet Radio Console for foobar2000 v2 (64-bit)</h1>
 
 [![Latest Release](https://img.shields.io/github/v/release/SamDozer/footuner-pro-x64?color=22c55e&label=Download%20Release)](https://github.com/SamDozer/footuner-pro-x64/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/SamDozer/footuner-pro-x64/total?color=38bdf8&label=Downloads)](https://github.com/SamDozer/footuner-pro-x64/releases)
@@ -6,14 +10,18 @@
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows)](https://www.foobar2000.org/download)
 [![foobar2000 v2.26+ x64](https://img.shields.io/badge/foobar2000-v2.26%2B%20x64-22c55e)](https://www.foobar2000.org/)
 [![Columns UI + JSplitter](https://img.shields.io/badge/UI-Columns%20UI%20%2B%20JSplitter%20v4.4-f59e0b)](https://github.com/dima-lur/jsplitter)
-[![Tests: 88 Passing](https://img.shields.io/badge/Tests-88%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
+[![Tests: 113 Passing](https://img.shields.io/badge/Tests-113%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
 
-> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v2.50.2.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics, Console panel, plus the optional foo_utag), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads 22 ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
+> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v3.0.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics, optional `foo_utag` and optional **Pano Scrobbler**), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
 
-> **Upstream Attribution:** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** project by **[smoralis / zeremy](https://github.com/smoralis/footuner)**. This repository modernizes FooTuner for **native 64-bit foobar2000 v2.26+**, replaces deprecated 32-bit components (`foo_spider_monkey_panel`, `foo_uie_eslyric`, `foo_uie_panel_splitter`, `foo_ui_hacks`, `foo_tags`), delivers a **high-contrast Vintage Dark FM Receiver UI** (WCAG 2.2 AA+ legibility), and brings the best discovery workflows from modern open-source radio players (**Traydio**, **PCRadio**, **Tunexori**, **PyRadio**, **Shortwave**) straight into foobar2000.
+> **Built Together With zeremy (`smoralis`):** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** by **[smoralis / zeremy](https://github.com/smoralis/footuner)** — and **v3.0.0** directly incorporates zeremy's own contributed **themed overlay menu engine**, **themed `CONSOLE` tab**, **themed `+ Stream` popup**, and **`foobar2000 Menu...`** integration, alongside his ongoing testing, bug reports, and UX feedback. Huge thank you, zeremy!
 
-![FooTuner Pro x64 — Desktop 1480x820](docs/screenshots/footuner-pro-x64-full.png)
+### Classic Slate — Live Radio, EM34 Magic Eye, Album Art & Themed Console (`v3.0.0`)
+![FooTuner Pro x64 v3.0.0 — Classic Slate 1480x820](docs/screenshots/footuner-pro-x64-full.png)
+
+### Warm Tube Night Theme — Themed Overlay Menus, Warm Playlist & Console (`v3.0.0`)
+![FooTuner Pro x64 v3.0.0 — Warm Tube + Overlay Menu + Console](docs/screenshots/footuner-v3-warmtube.png)
 
 <details>
 <summary>Responsive Compact View (1024x680)</summary>
@@ -81,7 +89,7 @@
 
 You do **not** need foobar2000 already, PowerShell commands, or manual plugin hunting:
 
-1. Download and unzip **[FooTuner-Pro-x64-v2.50.2.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere.
+1. Download and unzip **[FooTuner-Pro-x64-v3.0.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere.
 2. **Double-click `Setup_FooTuner.exe`** (or `Setup_FooTuner.bat`) and press **Install**.
 
 The exe is not code-signed, so Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or use the `.bat`. The Per-Monitor V2 DPI-aware dark setup window gives you two clean options:
@@ -89,7 +97,7 @@ The exe is not code-signed, so Windows may show "Windows protected your PC": cli
 - **Fresh Portable Copy (recommended).** Setup downloads the official 64-bit foobar2000 from foobar2000.org (it verifies the Authenticode signature), installs it as a *portable* copy in its own folder (`%LOCALAPPDATA%\FooTuner` unless you change it), adds FooTuner to it, and puts a **FooTuner** shortcut on the desktop and in the Start menu. Any existing foobar2000 on your PC stays untouched, and deleting the folder removes FooTuner completely. It opens straight into FooTuner with no "choose a user interface" prompt.
 - **Existing foobar2000.** For existing 64-bit foobar2000 v2.26+ users (Standard or Portable). Setup auto-detects your installation and updates its Columns UI layout.
 
-Expand **Options & Extras** to pick your station pack, toggle `foo_utag`, enable optional Python `shazamio`, or opt into the advanced ESLyric variant. Click **Show log** at any time (or automatically on error) to inspect full setup output.
+Expand **Options & Extras** to pick your station pack, toggle `foo_utag`, enable optional **Pano Scrobbler**, enable optional Python `shazamio`, or opt into the advanced ESLyric variant. **Missed Shazam or Pano Scrobbler during setup?** You can install Shazam (`shazamio`), install Pano Scrobbler, or run the 1-click **Link & Test Pano Scrobbler (`FooTuner_SMTC`)** helper anytime later from **`☰ → Scrobbling & Song ID`**.
 
 <details>
 <summary>Dark FM Setup Installer Preview (Per-Monitor V2 DPI-Aware)</summary>
@@ -222,7 +230,7 @@ node --test .\tests\footuner_pro_test_suite.mjs
 
 ## Credits & License
 
-- **Original FooTuner Project & Ongoing Collaboration:** **[smoralis/footuner](https://github.com/smoralis/footuner)** by **zeremy (`smoralis`)** — thank you not only for creating the original FooTuner internet radio workflow and directory integrations (RadioBrowser, TuneIn, Live365, Icecast), but also for actively testing builds, sending detailed bug reports, suggesting features (including the Warm Tube playlist colors, inline search-as-you-type filter, 3-row Live Dial Scan cards, and installer fixes), and helping fix and polish FooTuner Pro x64 into what it is today.
+- **Original FooTuner Project & v3.0.0 Co-Creator:** **[smoralis/footuner](https://github.com/smoralis/footuner)** by **zeremy (`smoralis`)** — huge thank you not only for creating the original FooTuner internet radio workflow and directory integrations (RadioBrowser, TuneIn, Live365, Icecast), but also for **building and contributing the `v3.0.0` themed overlay menu engine (`footuner_pro_menu.js`), the themed interactive `CONSOLE` tab (`footuner_pro_console.js`), the themed `+ Stream` popup, `foobar2000 Menu...` integration, and 22 overlay tests**, as well as actively testing builds, reporting bugs, and suggesting the Warm Tube playlist colors, inline search-as-you-type filter, 3-row Live Dial Scan cards, and group collapse/expand controls. FooTuner Pro x64 v3.0.0 would not exist without him.
 - **Optional components by smoralis / zeremy:** [foo_utag](https://github.com/smoralis/foo_utag) ([MIT](https://github.com/smoralis/foo_utag/blob/main/LICENSE)) for directory search, and [foo_liquidsoap_record](https://github.com/smoralis/foo_liquidsoap_record) ([MIT](https://github.com/smoralis/foo_liquidsoap_record/blob/main/LICENSE)) with [liquidsoap-record](https://github.com/smoralis/liquidsoap-record) ([MIT](https://github.com/smoralis/liquidsoap-record/blob/main/LICENSE)) for recording. Setup downloads `foo_utag` from its official release; FooTuner does not bundle code from any of these components.
 - **Upstream foobar2000 x64 Ecosystem:** [foobar2000](https://www.foobar2000.org/), [Columns UI](https://yuo.be/columns-ui) (`musicmusic`), [JSplitter](https://github.com/dima-lur/jsplitter) (`dima-lur`), [OpenLyrics](https://github.com/jacquesh/foo_openlyrics) (`jacquesh`), and the [Console panel](https://www.foobar2000.org/components/view/foo_uie_console) (`musicmusic`).
 - **Recommended stations:** the station list, genres and bios come from [recommended-radio-streams](https://github.com/deroverda/recommended-radio-streams) by deroverda, released under [CC0 1.0](https://github.com/deroverda/recommended-radio-streams/blob/main/LICENSE). Thank you for curating it.

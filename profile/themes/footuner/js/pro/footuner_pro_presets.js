@@ -290,7 +290,7 @@ function on_mouse_lbtn_up(x, y, mask) {
 
 function on_mouse_rbtn_up(x, y) {
     const z = hitAt(x, y);
-    const m = window.CreatePopupMenu();
+    const m = FT_MENU.create();
     if (z && z.kind === 'slot') {
         m.AppendMenuItem(0, 1, 'Pin Currently Playing Station Here');
         if (presets[z.slotIndex]) {
@@ -300,7 +300,8 @@ function on_mouse_rbtn_up(x, y) {
         m.AppendMenuItem(0x800, 0, '');
     }
     m.AppendMenuItem(0, 4, 'Configure QuickPresets Panel...');
-    const c = m.TrackPopupMenu(x, y);
+    m.fitPanel = true; // open at the pointer inside this short dock
+    m.show(x, y, '', (c) => {
     if (c === 1 && z) pinCurrentToSlot(z.slotIndex);
     else if (c === 2 && z && presets[z.slotIndex]) {
         try {
@@ -314,6 +315,7 @@ function on_mouse_rbtn_up(x, y) {
     } else if (c === 4) {
         window.ShowConfigure();
     }
+    });
     return true;
 }
 
@@ -346,3 +348,6 @@ function on_script_unload() { logoCache.clear(); }
 
 loadPresets();
 syncActive();
+
+// Overlay popup menus (see footuner_pro_menu.js)
+FT_OVL.install({ name: 'presets' });

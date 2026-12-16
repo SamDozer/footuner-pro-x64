@@ -234,7 +234,7 @@ const FT_PRO = (function () {
     const _fbRootLow = String(fb.FoobarPath || '').toLowerCase();
     const _profLow = String(fb.ProfilePath || '').toLowerCase();
     const IS_PORTABLE_LAYOUT = !!(_fbRootLow && _profLow.indexOf(_fbRootLow) === 0);
-    const APP_VERSION = '2.50.2';
+    const APP_VERSION = '3.0.0';
     const GITHUB_REPO = 'SamDozer/footuner-pro-x64';
     const USER_DATA_DIR = IS_PORTABLE_LAYOUT ? (fb.FoobarPath + 'user-data\\') : (fb.ProfilePath + 'user-data\\');
     const SETTINGS_INI_PATH = USER_DATA_DIR + 'settings.ini';
@@ -1712,3 +1712,6 @@ const FT_PRO = (function () {
         md5Hex, signLastFmParams, formatCompactCount,
     };
 })();
+
+// Overlay popup menus: FT_MENU (menu API) and FT_OVL (GDI overlay engine), shared by all panels
+include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_menu.js');

@@ -7,7 +7,7 @@ const {
     DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
     IDC_ARROW, IDC_HAND, THEME, withAlpha, scalePx, makeFont, makeMonoFont, drawBevelButton, applyThemePreset,
     safePushClip, safePopClip, getCachedLogo, drawBitmapFit,
-    loadCatalog, findStation, playStation, handleLocationsAdded, urlsMatch, initialsFromName, colorFromString,
+    loadCatalog, saveCatalog, findStation, playStation, handleLocationsAdded, urlsMatch, initialsFromName, colorFromString,
     buildStationProbePlan, parseLiveMetaPayload, parseIcecastStatusText,
     exportCatalogToM3u, exportCatalogToCsv, importStationsFromFile, STATIONS_DIR, applyStationPackRequest,
 } = FT_PRO;
@@ -268,6 +268,196 @@ function syncActiveUrl() {
     activeUrl = st ? st.url.toLowerCase() : (np ? String(np.Path || '').toLowerCase() : '');
 }
 
+
+// -----------------------------------------------------------------------------
+// Radio Browser custom overlay menu (rendered in the standard layout's Stations panel)
+// Header owns network / station-processing actions; this panel owns the graphics.
+// -----------------------------------------------------------------------------
+const _crbUi = { open:false, levels:[], hover:-1, stations:[], title:'Radio Browser', page:0, scroll:0, stationMode:false, error:'' };
+const _crbUiMinW = scalePx(236), _crbUiMaxW = scalePx(560), _crbUiRow = scalePx(26), _crbUiSep = scalePx(9), _crbUiHead = scalePx(32), _crbUiPad = scalePx(4), _crbUiMax = 16;
+const _crbUiFont = makeFont(11, false);
+const _crbUiBold = makeFont(11, true);
+function _crbUiRowH(it) { return (it && it.separator) ? _crbUiSep : _crbUiRow; }
+function _crbUiSliceHeight(items, scroll) {
+    const start = scroll || 0, end = Math.min(items.length, start + _crbUiMax);
+    let total = _crbUiHead + _crbUiPad * 2;
+    for (let i = start; i < end; i++) total += _crbUiRowH(items[i]);
+    if (items.length > _crbUiMax) total += scalePx(16);
+    return total;
+}
+function _crbUiSend(action, data) { try { window.NotifyOthers('footuner_crb_ui_action', JSON.stringify(Object.assign({action:action}, data || {}))); } catch(e) {} }
+function _crbUiItem(label, action, data, sub, hint, disabled) { return {label:String(label), action:action||'', data:data||{}, submenu:sub||null, hint:hint||'', disabled:!!disabled}; }
+// Estimate Segoe UI 11px text width before a graphics context is available.
+// This sizes each menu to its contents instead of clipping everything to a fixed 318px.
+function _crbUiTextEstimate(value) {
+    const s=String(value==null?'':value); let width=0;
+    for(let i=0;i<s.length;i++) {
+        const c=s.charAt(i), code=s.charCodeAt(i);
+        if(c===' ') width+=3.5;
+        else if("ilI.,:;!|'`".indexOf(c)>=0) width+=3.2;
+        else if('MW@%&'.indexOf(c)>=0) width+=9.2;
+        else if(/[A-Z0-9]/.test(c)) width+=7.1;
+        else if(code>255) width+=8.0;
+        else width+=6.2;
+    }
+    return width;
+}
+function _crbUiMeasureWidth(items,title) {
+    let wanted=_crbUiTextEstimate(title)+44;
+    for(let i=0;i<items.length;i++) {
+        const it=items[i]; if(!it||it.separator) continue;
+        let row=_crbUiTextEstimate(it.label)+48+(it.submenu?22:0);
+        if(it.hint) row+=Math.min(190,_crbUiTextEstimate(it.hint))+14;
+        if(row>wanted) wanted=row;
+    }
+    const available=Math.max(120,ww-16);
+    return Math.max(Math.min(_crbUiMinW,available),Math.min(_crbUiMaxW,available,Math.ceil(wanted)));
+}
+function _crbUiOpen(items, title) { if(typeof FT_MENU!=='undefined'&&!FT_MENU.overlayEnabled()){_crbNativeOpen(items,title);return;} const t=title||'Radio Browser',w=_crbUiMeasureWidth(items,t); const h=_crbUiSliceHeight(items,0); const x=Math.max(8,Math.min(ww-w-8,12)); const y=Math.max(8,Math.min(wh-h-8,8)); _crbUi.open=true; _crbUiStartPoll(); _crbUi.stationMode=false; _crbUi.error=''; _crbUi.hover=-1; _crbUi.levels=[{items:items,title:t,x:x,y:y,w:w,scroll:0}]; window.Repaint(); }
+let _crbPoll=null,_crbInside=false;
+function _crbUiKey(vk){try{return !!utils.IsKeyPressed(vk);}catch(e){return false;}}
+function _crbUiStartPoll(){if(_crbPoll)return;let pe=_crbUiKey(0x1B),pb=_crbUiKey(1)||_crbUiKey(2)||_crbUiKey(4);const tick=function(){_crbPoll=null;if(!_crbUi.open)return;const e=_crbUiKey(0x1B);if(e&&!pe){pe=e;if(_crbUi.levels.length>1){_crbUi.levels.length-=1;window.Repaint();}else{_crbUiClose();return;}}pe=e;const b=_crbUiKey(1)||_crbUiKey(2)||_crbUiKey(4);if(b&&!pb&&!_crbInside){_crbUiClose();return;}pb=b;_crbPoll=setTimeout(tick,40);};_crbPoll=setTimeout(tick,40);}
+function _crbUiClose() { _crbUi.open=false; _crbUi.levels=[]; _crbUi.hover=-1; window.Repaint(); }
+function _crbUiReadArray(path) { try { const a=JSON.parse(utils.ReadTextFile(path)); return Array.isArray(a)?a:[]; } catch(e) { return []; } }
+function _crbUiBuckets(list, lower) { const map={}; for(let i=0;i<list.length;i++){const n=String(list[i]&&list[i].name||'');if(!n)continue;const c=lower?n.charAt(0).toLowerCase():n.charAt(0).toUpperCase();(map[c]||(map[c]=[])).push(list[i]);}return map; }
+function _crbUiMainItems() {
+    const base=fb.ProfilePath+'themes\\footuner\\';
+    const countries=_crbUiReadArray(base+'crb_countries.json'), tags=_crbUiReadArray(base+'crb_tags.json');
+    const cb=_crbUiBuckets(countries,false), tb=_crbUiBuckets(tags,true);
+    const country=[_crbUiItem('Enter country...','search_country_input'),{separator:true}];
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').forEach(c=>{if(cb[c]&&cb[c].length)country.push(_crbUiItem(c,'',{}, {title:'Countries - '+c,items:cb[c].map(v=>_crbUiItem(v.name,'search',{kind:'country',value:v.name}))}));});
+    const tag=[_crbUiItem('Enter tag...','search_tag_input'),{separator:true}];
+    '#1234567890abcdefghijklmnopqrstuvwxyz'.split('').forEach(c=>{if(tb[c]&&tb[c].length)tag.push(_crbUiItem(c.toUpperCase(),'',{}, {title:'Tags - '+c.toUpperCase(),items:tb[c].map(v=>_crbUiItem(v.name+'  ('+(v.stationcount||0)+')','search',{kind:'tag',value:v.name}))}));});
+    const servers=['https://de1.api.radio-browser.info/','https://fr1.api.radio-browser.info/','https://nl1.api.radio-browser.info/'];
+    let current=0;try{current=Number(utils.ReadINI(FT_PRO.USER_DATA_DIR+'settings.ini','crb','server',window.GetProperty('crb_server',0)))||0;}catch(e){}
+    const server=servers.map((v,i)=>_crbUiItem((i===current?'[x] ':'    ')+v,'server',{index:i}));
+    let total=0;try{const st=JSON.parse(utils.ReadTextFile(base+'crb_stats.json'));total=st.stations||0;}catch(e){}
+    return [
+        _crbUiItem('Search by station name','search_name'),{separator:true},
+        _crbUiItem('Recently changed / added','list',{kind:'changed'}),
+        _crbUiItem('Most clicked stations','list',{kind:'clicks'}),
+        _crbUiItem('Most voted stations','list',{kind:'votes'}),
+        _crbUiItem('Recently clicked stations','list',{kind:'recent'}),{separator:true},
+        _crbUiItem('Search by country','',{}, {title:'Search by country',items:country}),
+        _crbUiItem('Search by tag','',{}, {title:'Search by tag',items:tag}),{separator:true},
+        _crbUiItem('Radio Browser server','',{}, {title:'Select server',items:server}),{separator:true},
+        _crbUiItem('Total stations: '+total,'',{},null,'',true),
+        _crbUiItem('Close menu','close')
+    ];
+}
+function _crbUiViewRoot() { let root=0; for(let i=1;i<_crbUi.levels.length;i++) if(_crbUi.levels[i].overlay) root=i; return root; }
+function _crbUiOpenSub(levelIndex,index) {
+    const lev=_crbUi.levels[levelIndex],it=lev&&lev.items[index];
+    if(!it||!it.submenu)return;
+    let anchorY=lev.y+_crbUiHead+_crbUiPad;
+    for(let i=(lev.scroll||0);i<index&&i<lev.items.length;i++) anchorY+=_crbUiRowH(lev.items[i]);
+    const sub=it.submenu, subW=_crbUiMeasureWidth(sub.items,sub.title);
+    const h=_crbUiSliceHeight(sub.items,0);
+    const parentW=lev.w||_crbUiMinW, gap=6, rightX=lev.x+parentW+gap, leftX=lev.x-subW-gap;
+    let x, y, overlay=false, w=subW;
+    if(rightX+subW<=ww-8) { x=rightX; y=anchorY; }
+    else if(leftX>=8) { x=leftX; y=anchorY; }
+    else { overlay=true; w=Math.min(subW,Math.max(120,ww-16)); x=Math.max(8,Math.min(ww-w-8,lev.x)); y=lev.y; }
+    y=Math.max(8,Math.min(wh-h-8,y));
+    _crbUi.levels.length=levelIndex+1;
+    _crbUi.levels.push({items:sub.items,title:(overlay?'\u25C2 ':'')+sub.title,x:x,y:y,w:w,scroll:0,hover:-1,overlay:overlay});
+}
+function _crbUiHit(x,y) {
+    const root=_crbUiViewRoot();
+    for(let l=_crbUi.levels.length-1;l>=root;l--) {
+        const a=_crbUi.levels[l],w=a.w||_crbUiMinW,scroll=a.scroll||0,n=Math.min(_crbUiMax,a.items.length-scroll),h=_crbUiSliceHeight(a.items,scroll);
+        if(x>=a.x&&x<=a.x+w&&y>=a.y&&y<=a.y+h) {
+            if(y<a.y+_crbUiHead+_crbUiPad) return {level:l,index:-1,item:null};
+            let ry=a.y+_crbUiHead+_crbUiPad;
+            for(let j=0;j<n;j++) {
+                const ix=scroll+j, it=a.items[ix], rh=_crbUiRowH(it);
+                if(y>=ry&&y<ry+rh) return {level:l,index:ix,item:it};
+                ry+=rh;
+            }
+            return {level:l,index:-1,item:null};
+        }
+    }
+    return null;
+}
+function _crbUiPaint(gr) {
+    if(!_crbUi.open)return;
+    const root=_crbUiViewRoot();
+    const rowRule=withAlpha(THEME.borderSoft,120);
+    for(let l=root;l<_crbUi.levels.length;l++) {
+        const a=_crbUi.levels[l],w=a.w||_crbUiMinW,scroll=a.scroll||0,n=Math.min(_crbUiMax,a.items.length-scroll),h=_crbUiSliceHeight(a.items,scroll),x=a.x,y=a.y;
+        gr.SetSmoothingMode(0);
+        gr.FillSolidRect(x+3,y+3,w,h,0x55000000);
+        gr.FillSolidRect(x,y,w,h,THEME.surface2);
+        gr.FillSolidRect(x+1,y+1,w-2,_crbUiHead-1,THEME.surface3);
+        gr.FillSolidRect(x+1,y+_crbUiHead-1,w-2,1,THEME.border);
+        gr.DrawRect(x,y,w-1,h-1,1,THEME.border);
+        gr.GdiDrawText(a.title,_crbUiBold,THEME.textPrimary,x+12,y+1,w-24,_crbUiHead-2,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+        let ry=y+_crbUiHead+_crbUiPad;
+        for(let j=0;j<n;j++) {
+            const ix=scroll+j, it=a.items[ix], rh=_crbUiRowH(it);
+            if(!it){ry+=rh;continue;}
+            if(it.separator) {
+                gr.FillSolidRect(x+8,ry+Math.floor(rh/2),w-16,1,THEME.border);
+                ry+=rh;
+                continue;
+            }
+            const isHot=(l===_crbUi.levels.length-1&&ix===a.hover&&!it.disabled);
+            if(isHot) {
+                gr.FillSolidRect(x+4,ry+1,w-8,rh-2,THEME.surfaceActive);
+                gr.DrawRect(x+4,ry+1,w-9,rh-3,1,THEME.border);
+                gr.FillSolidRect(x+4,ry+1,3,rh-2,THEME.accent);
+            } else {
+                const nextIt=(j+1<n)?a.items[ix+1]:null;
+                if(nextIt&&!nextIt.separator) {
+                    gr.FillSolidRect(x+10,ry+rh-1,w-20,1,rowRule);
+                }
+            }
+            const arrowW=it.submenu?20:0, hintW=it.hint?Math.min(190,Math.ceil(_crbUiTextEstimate(it.hint))+4):0;
+            const hintGap=hintW?8:0, labelW=Math.max(24,w-24-arrowW-hintW-hintGap);
+            gr.GdiDrawText(it.label,_crbUiFont,it.disabled?THEME.textMuted:(isHot?THEME.textPrimary:THEME.textSecondary),x+12,ry,labelW,rh,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+            if(it.hint)gr.GdiDrawText(it.hint,_crbUiFont,THEME.textMuted,x+w-12-arrowW-hintW,ry,hintW,rh,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+            if(it.submenu)gr.GdiDrawText('\u25B8',_crbUiBold,isHot?THEME.accent:THEME.amber,x+w-24,ry,16,rh,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+            ry+=rh;
+        }
+        if(a.items.length>_crbUiMax)gr.GdiDrawText('Scroll for more ('+(scroll+1)+'-'+(scroll+n)+'/'+a.items.length+')',_crbUiFont,THEME.textMuted,x+10,y+h-scalePx(16),w-20,scalePx(14),DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+    }
+}
+function _crbUiPaintStations(gr) { const page=_crbUi.page,start=page*100,end=Math.min(start+100,_crbUi.stations.length);const items=[];for(let i=start;i<end;i++){const s=_crbUi.stations[i],details=[s.bitrate?s.bitrate+' kbps':'',s.codec||'',s.clickcount!=null?s.clickcount+' clicks':''].filter(Boolean).join(' - ');items.push(_crbUiItem(s.name,'station',{station:s},null,details));}if(end<_crbUi.stations.length)items.push(_crbUiItem('Next 100 stations   >','page',{page:page+1}));if(page>0)items.push(_crbUiItem('Previous 100 stations','page',{page:page-1}));items.push({separator:true},_crbUiItem('Back to Radio Browser menu','back'),_crbUiItem('Close','close'));_crbUiOpen(items,_crbUi.title+' - '+_crbUi.stations.length+' stations - '+(start+1)+'-'+end);_crbUi.stationMode=true;}
+function _crbUiClick(hit) { if(!hit||!hit.item)return;const it=hit.item;if(it.disabled||it.separator)return;if(it.submenu){_crbUiOpenSub(hit.level,hit.index);window.Repaint();return;}if(it.action==='close'){_crbUiClose();return;}if(it.action==='back'){_crbUiOpen(_crbUiMainItems(),'Radio Browser');return;}if(it.action==='page'){_crbUi.page=it.data.page;_crbUiPaintStationsFromState();return;}if(it.action==='station'){_crbUiSend('station',{station:it.data.station});_crbUiClose();return;}if(it.action){_crbUiSend(it.action,it.data);if(it.action==='server'){_crbUiOpen(_crbUiMainItems(),'Radio Browser');}else _crbUiClose();}}
+// Standard Windows version of the Radio Browser menu, used when overlay menus are turned off.
+let _crbAnchorX = 0;
+function _crbNativeOpen(items, title) {
+    const picks = [];
+    const build = (list) => {
+        const menu = FT_MENU.create();
+        let rows = 0;
+        list.forEach((it) => {
+            if (it.separator) { menu.AppendMenuSeparator(); return; }
+            let label = it.label.replace(/\s+>$/, '').replace(/&/g, '&&');
+            const checked = label.indexOf('[x] ') === 0;
+            label = label.replace(/^(\[x\] | {4})/, '');
+            if (it.submenu) { build(it.submenu.items).AppendTo(menu, 0, label); rows++; return; }
+            picks.push(it);
+            // Start a new column every 35 rows so long station lists stay on screen.
+            const column = rows && rows % 35 === 0 ? 0x20 : 0;
+            menu.AppendMenuItem((it.disabled ? 1 : 0) | (checked ? 8 : 0) | column, picks.length, label);
+            rows++;
+        });
+        return menu;
+    };
+    const menu = build(items);
+    _crbUiClose();
+    // Deferred so the modal menu does not run inside the notification handler.
+    setTimeout(() => {
+        menu.show(_crbAnchorX, 0, title || 'Radio Browser', (id) => { if (picks[id - 1]) _crbUiClick({ item: picks[id - 1] }); });
+    }, 10);
+}
+function _crbUiPaintStationsFromState(){const p=_crbUi.page,start=p*100,end=Math.min(start+100,_crbUi.stations.length),items=[];for(let i=start;i<end;i++){const s=_crbUi.stations[i],d=[s.bitrate?s.bitrate+' kbps':'',s.codec||'',s.clickcount!=null?s.clickcount+' clicks':''].filter(Boolean).join(' - ');items.push(_crbUiItem(s.name,'station',{station:s},null,d));}if(end<_crbUi.stations.length)items.push(_crbUiItem('Next 100 stations   >','page',{page:p+1}));if(p>0)items.push(_crbUiItem('Previous 100 stations','page',{page:p-1}));items.push({separator:true},_crbUiItem('Back to Radio Browser menu','back'),_crbUiItem('Close','close'));_crbUiOpen(items,_crbUi.title+' - '+_crbUi.stations.length+' stations - '+(start+1)+'-'+end);_crbUi.stationMode=true;}
+function _crbUiMouseMove(x,y){_crbInside=true;const h=_crbUiHit(x,y);if(!h){_crbUi.hover=-1;for(let i=0;i<_crbUi.levels.length;i++)_crbUi.levels[i].hover=-1;window.Repaint();return true;}for(let i=0;i<_crbUi.levels.length;i++)_crbUi.levels[i].hover=-1;const lev=_crbUi.levels[h.level];if(lev)lev.hover=h.index;_crbUi.hover=h.index;window.Repaint();return true;}
+function _crbUiMouseUp(x,y){const h=_crbUiHit(x,y);if(!h){_crbUiClose();return true;}if(h.index===-1&&h.level>0&&_crbUi.levels[h.level].overlay){_crbUi.levels.length=h.level;window.Repaint();return true;}if(h.index>=0)_crbUiClick(h);return true;}
+function _crbUiWheel(step){const a=_crbUi.levels[_crbUi.levels.length-1],max=Math.max(0,a.items.length-_crbUiMax);a.scroll=Math.max(0,Math.min(max,(a.scroll||0)-(step>0?3:-3)));_crbUi.hover=-1;window.Repaint();return true;}
+function _crbUiNotify(name,info){if(name==='footuner_crb_ui_open'){_crbInside=false;_crbAnchorX=Number(info)||0;_crbUiOpen(_crbUiMainItems(),'Radio Browser');return true;}if(name==='footuner_crb_ui_stations'){try{const d=JSON.parse(info);_crbUi.stations=d.stations||[];_crbUi.title=d.title||'Stations';_crbUi.page=0;_crbUiPaintStationsFromState();}catch(e){}return true;}if(name==='footuner_crb_ui_page'){_crbUi.page=Math.max(0,Number(info)||0);_crbUiPaintStationsFromState();return true;}if(name==='footuner_crb_ui_error'){_crbUiOpen([_crbUiItem(String(info),'',{},null,'',true),_crbUiItem('Close','close')],'Radio Browser error');return true;}return false;}
+
 function on_size(w, h) {
     ww = w || window.Width;
     wh = h || window.Height;
@@ -278,7 +468,7 @@ function on_size(w, h) {
     clampScroll();
 }
 
-function on_paint(gr) {
+function _ftStationsBasePaint(gr) {
     gr.FillSolidRect(0, 0, ww, wh, THEME.surface1);
     gr.FillSolidRect(ww - 1, 0, 1, wh, THEME.borderSoft);
     if (ww < 60 || wh < 60) return;
@@ -444,6 +634,15 @@ function on_paint(gr) {
     }
 }
 
+
+function on_paint(gr) { _ftStationsBasePaint(gr); _crbUiPaint(gr); }
+function on_mouse_move(x,y) { if(_crbUi.open){_crbUiMouseMove(x,y);return;} _ftStationsBaseMouseMove(x,y); }
+function on_mouse_leave() { if(_crbUi.open){_crbInside=false;return;} _ftStationsBaseMouseLeave(); }
+function on_mouse_lbtn_down(x,y) { if(_crbUi.open)return; _ftStationsBaseMouseDown(x,y); }
+function on_mouse_lbtn_up(x,y) { if(_crbUi.open){_crbUiMouseUp(x,y);return;} _ftStationsBaseMouseUp(x,y); }
+function on_mouse_wheel(step) { if(_crbUi.open){_crbUiWheel(step);return;} _ftStationsBaseMouseWheel(step); }
+function on_mouse_rbtn_up(x,y) { if(_crbUi.open){_crbUiClose();return true;} return _ftStationsBaseMouseRight(x,y); }
+
 function rowIndexAt(x, y) {
     if (y < HEADER_H || x < 4 || x > ww - 8) return -1;
     const contentY = y - HEADER_H + scrollY;
@@ -470,7 +669,7 @@ function inScanBtnRect(x, y) {
     return ww >= 210 && x >= scanBtnRect.x && x <= scanBtnRect.x + scanBtnRect.w && y >= scanBtnRect.y && y <= scanBtnRect.y + scanBtnRect.h;
 }
 
-function on_mouse_move(x, y) {
+function _ftStationsBaseMouseMove(x, y) {
     lastMouseX = x;
     lastMouseY = y;
     const inS = inSearchRect(x, y);
@@ -489,7 +688,7 @@ function on_mouse_move(x, y) {
     }
 }
 
-function on_mouse_leave() {
+function _ftStationsBaseMouseLeave() {
     downTarget = '';
     lastMouseX = -1;
     lastMouseY = -1;
@@ -504,7 +703,7 @@ function on_mouse_leave() {
     }
 }
 
-function on_mouse_lbtn_down(x, y) {
+function _ftStationsBaseMouseDown(x, y) {
     if (inClearRect(x, y)) { downTarget = 'clear'; return; }
     if (inSearchRect(x, y)) { downTarget = 'search'; return; }
     if (inScanBtnRect(x, y)) { downTarget = 'scan_dial'; return; }
@@ -513,7 +712,7 @@ function on_mouse_lbtn_down(x, y) {
     downTarget = idx >= 0 ? ('row:' + idx) : '';
 }
 
-function on_mouse_lbtn_up(x, y) {
+function _ftStationsBaseMouseUp(x, y) {
     const wasTarget = downTarget;
     downTarget = '';
     if (wasTarget === 'clear' && inClearRect(x, y)) {
@@ -549,7 +748,7 @@ function on_mouse_lbtn_up(x, y) {
     }
 }
 
-function on_mouse_wheel(step) {
+function _ftStationsBaseMouseWheel(step) {
     scrollY -= step * ROW_H;
     clampScroll();
     if (lastMouseX >= 0 && lastMouseY >= 0) {
@@ -558,19 +757,62 @@ function on_mouse_wheel(step) {
     window.Repaint();
 }
 
-function on_mouse_rbtn_up(x, y) {
+function collapseAllGroups() {
+    for (let i = 0; i < filteredStations.length; i++) {
+        collapsedGroups.add(normalizeGroupName(filteredStations[i] && filteredStations[i].genre));
+    }
+    rebuildDisplayRows();
+    clampScroll();
+    window.Repaint();
+}
+
+function expandAllGroups() {
+    collapsedGroups.clear();
+    rebuildDisplayRows();
+    clampScroll();
+    window.Repaint();
+}
+
+function removeStationFromCatalog(st) {
+    if (!st) return false;
+    const list = loadCatalog(true);
+    const next = list.filter((s) => {
+        if (!s) return false;
+        if (st.id && s.id && String(s.id) === String(st.id)) return false;
+        if (st.url && s.url && urlsMatch(s.url, st.url)) return false;
+        return true;
+    });
+    if (next.length === list.length) return false;
+    if (!saveCatalog(next)) return false;
+    try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
+    try { window.NotifyOthers('notify', 'Removed station: ' + st.name); } catch (e) {}
+    reloadStations(true);
+    return true;
+}
+
+function _ftStationsBaseMouseRight(x, y) {
     const idx = rowIndexAt(x, y);
     const row = idx >= 0 ? displayRows[idx] : null;
     const st = (row && row.kind === 'station') ? row.station : null;
-    const m = window.CreatePopupMenu();
+    const grpName = groupMode ? (row && row.kind === 'group' ? row.name : (st ? normalizeGroupName(st.genre) : '')) : '';
+    const m = FT_MENU.create();
     if (st) {
         m.AppendMenuItem(0, 1, 'Play "' + st.name + '"');
         m.AppendMenuItem(0, 2, 'Pin to QuickPresets');
         m.AppendMenuItem(0, 6, 'Copy Stream URL');
+        m.AppendMenuItem(0, 15, 'Remove "' + st.name + '" from Directory');
         m.AppendMenuItem(0x800, 0, '');
     }
     m.AppendMenuItem(0, 11, 'Scan Dial (What\'s On Air Now)');
     m.AppendMenuItem(groupMode ? 8 : 0, 7, 'Group Stations by Genre (Collapsible)');
+    if (groupMode) {
+        if (grpName) {
+            const isCol = collapsedGroups.has(grpName);
+            m.AppendMenuItem(0, 14, (isCol ? 'Expand "' : 'Collapse "') + grpName + '"');
+        }
+        m.AppendMenuItem(0, 12, 'Collapse All Groups');
+        m.AppendMenuItem(0, 13, 'Expand All Groups');
+    }
     m.AppendMenuItem(0, 8, 'Import Stations (.m3u8 / PyRadio .csv)...');
     m.AppendMenuItem(0, 9, 'Export Catalog to M3U8');
     m.AppendMenuItem(0, 10, 'Export Catalog to CSV (PyRadio format)');
@@ -579,7 +821,7 @@ function on_mouse_rbtn_up(x, y) {
     if (filterQuery) m.AppendMenuItem(0, 4, 'Clear Filter');
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 5, 'Configure Station Browser...');
-    const choice = m.TrackPopupMenu(x, y);
+    m.show(x, y, '', (choice) => {
     if (choice === 1 && st) playStation(st);
     else if (choice === 2 && st) window.NotifyOthers('footuner_pin_preset', JSON.stringify(st));
     else if (choice === 6 && st) {
@@ -587,9 +829,18 @@ function on_mouse_rbtn_up(x, y) {
             utils.SetClipboardText(st.url);
             window.NotifyOthers('notify', 'Copied URL: ' + st.name);
         } catch (e) {}
-    } else if (choice === 11) scanLiveDial();
+    } else if (choice === 15 && st) removeStationFromCatalog(st);
+    else if (choice === 11) scanLiveDial();
     else if (choice === 7) toggleGroupMode();
-    else if (choice === 8) {
+    else if (choice === 12) collapseAllGroups();
+    else if (choice === 13) expandAllGroups();
+    else if (choice === 14 && grpName) {
+        if (collapsedGroups.has(grpName)) collapsedGroups.delete(grpName);
+        else collapsedGroups.add(grpName);
+        rebuildDisplayRows();
+        clampScroll();
+        window.Repaint();
+    } else if (choice === 8) {
         try {
             const fp = utils.InputBox(window.ID, 'Path to .m3u / .m3u8 or PyRadio .csv (Name,URL):', 'Import Stations', STATIONS_DIR + 'stations.csv', true);
             if (fp && fp.trim()) {
@@ -607,6 +858,7 @@ function on_mouse_rbtn_up(x, y) {
     } else if (choice === 3) reloadStations(true);
     else if (choice === 4) { filterQuery = ''; applyFilter(); }
     else if (choice === 5) window.ShowConfigure();
+    });
     return true;
 }
 
@@ -680,6 +932,7 @@ function on_http_request_done(taskId, success, responseText, status) {
     cb(st, responseText || '');
 }
 function on_notify_data(name, info) {
+    if (_crbUiNotify(name, info)) return;
     if (name === 'footuner_reload_stations') reloadStations(true);
     else if (name === 'footuner_theme_changed') { applyThemePreset(info, false); window.Repaint(); }
 }
@@ -696,3 +949,6 @@ function on_script_unload() {
 applyStationPackRequest();   // setup asked for the recommended stations
 reloadStations(true);
 syncActiveUrl();
+
+// Overlay popup menus (see footuner_pro_menu.js)
+FT_OVL.install({ name: 'stations', host: true });

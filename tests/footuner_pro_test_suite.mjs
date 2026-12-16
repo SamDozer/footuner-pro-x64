@@ -381,7 +381,11 @@ function createProSandbox(overrides = {}) {
   const included = new Set();
   const ctx = vm.createContext(sandbox);
   sandbox.include = (fp) => {
-    const norm = path.resolve(fp.replace(/\\/g, '/'));
+    let resolved = fp;
+    if (overrides.profilePath && String(fp).toLowerCase().startsWith(String(overrides.profilePath).toLowerCase()) && !fs.existsSync(fp)) {
+      resolved = PROFILE + String(fp).slice(String(overrides.profilePath).length);
+    }
+    const norm = path.resolve(resolved.replace(/\\/g, '/'));
     if (included.has(norm)) return;
     included.add(norm);
     metrics.includedFiles.push(path.basename(norm));
@@ -430,6 +434,9 @@ test('2. Official Columns UI v3.7.1 FCL theme exists with valid FCL header and D
   assert.ok(fcl.toString('utf8').includes('footuner_pro_hero.js'));
   assert.ok(fcl.toString('utf8').includes('footuner_pro_stations.js'));
   assert.ok(fcl.toString('utf8').includes('footuner_pro_presets.js'));
+  assert.ok(fcl.toString('utf8').includes('footuner_pro_console.js'), 'CONSOLE tab must be the FooTuner console panel');
+  // The stock Console panel {3C85D0A9-19D5-4144-BCC2-949AB764233A} is no longer part of the layout
+  assert.equal(fcl.includes(Buffer.from('a9d0853c' + 'd519' + '4441' + 'bcc2949ab764233a', 'hex')), false, 'native foo_uie_console must not be referenced');
 });
 
 test('3. Station migration: stations_catalog.json & Internet Radio.m3u8 are deduplicated and playable natively on x64', (t) => {
@@ -1110,8 +1117,7 @@ test('26. Header startup lazy-loads legacy directory libs, + Stream passes all 5
   assert.ok(String(batCall).includes('ffprobe.exe') && String(batCall).includes('jq.exe'), `+ Stream must pass ffprobe_exe and jq_exe args to url2mtag.bat, got: ${batCall}`);
 });
 
-test('27. CRB URL-encodes country/tag queries, fixes Next-100 off-by-one pagination, and opens popup under clicked button', () => {
-  let trackCount = 0;
+test('27. CRB URL-encodes country/tag queries, emits station paging payload, and aligns overlay under clicked button', () => {
   const env = createProSandbox({
     width: 1480,
     height: 54,
@@ -1120,12 +1126,6 @@ test('27. CRB URL-encodes country/tag queries, fixes Next-100 off-by-one paginat
       if (String(p).endsWith('crb_tags.json')) return JSON.stringify([{ name: 'rock & roll', stationcount: 42 }]);
       if (String(p).endsWith('crb_stats.json')) return JSON.stringify({ stations: 100 });
       return undefined;
-    },
-    popupTrackHandler: ({ items }) => {
-      trackCount++;
-      // First TrackPopupMenu: select country "United States" (id 1000)
-      if (trackCount === 1) return 1000;
-      return 0;
     },
     httpHandler: () => ({
       status: 200,
@@ -1146,19 +1146,20 @@ test('27. CRB URL-encodes country/tag queries, fixes Next-100 off-by-one paginat
   env.sandbox.on_mouse_lbtn_down(crbBtn.x + 5, crbBtn.y + 5);
   env.sandbox.on_mouse_lbtn_up(crbBtn.x + 5, crbBtn.y + 5);
 
+  const openNote = env.metrics.notifyCalls.find((n) => n.name === 'footuner_crb_ui_open');
+  assert.ok(openNote, 'Clicking RadioBrowser must dispatch footuner_crb_ui_open');
+  assert.ok(Number(openNote.info) >= crbBtn.x && Number(openNote.info) <= crbBtn.x + crbBtn.w,
+    `CRB menu must align under clicked button (x=${crbBtn.x}..${crbBtn.x + crbBtn.w}), got ${openNote.info}`);
+
+  // Simulate Stations overlay selecting country "United States" -> Header URL-encodes query and publishes stations
+  env.sandbox.on_notify_data('footuner_crb_ui_action', JSON.stringify({ action: 'search', kind: 'country', value: 'United States' }));
   const countryReq = env.metrics.httpXhrCalls.find((u) => String(u).includes('country='));
   assert.ok(countryReq, 'CRB must request country search');
   assert.ok(String(countryReq).includes('country=United%20States'), `CRB must URL-encode country names, got: ${countryReq}`);
-  assert.equal(env.metrics.popupTrackCalls[0].x, crbBtn.x, `CRB popup must open under clicked button (x=${crbBtn.x}), got x=${env.metrics.popupTrackCalls[0].x}`);
-
-  // Verify crb_process_menu_next_prev off-by-one: 200 items on page 1 (counter=1 -> indices 100..199) must NOT offer "Next 100 stations"
-  env.sandbox.crb_stations_results = Array.from({ length: 200 }, (_, i) => ({
-    name: `S${i}`, url: `https://e/${i}`, stationuuid: `u${i}`, clickcount: 1, bitrate: 128, codec: 'MP3',
-  }));
-  env.metrics.popupTrackCalls.length = 0;
-  env.sandbox.crb_process_menu_next_prev(1, 'Test');
-  const nextItem = env.metrics.popupTrackCalls[0].items.find((it) => it.id === 10000);
-  assert.equal(nextItem, undefined, 'crb_process_menu_next_prev must NOT offer Next 100 stations when exactly on the last item (off-by-one bug)');
+  const stNote = env.metrics.notifyCalls.find((n) => n.name === 'footuner_crb_ui_stations');
+  assert.ok(stNote, 'CRB must publish footuner_crb_ui_stations payload to overlay');
+  const parsedSt = JSON.parse(stNote.info);
+  assert.equal(parsedSt.stations.length, 100, 'CRB station payload must preserve all 100 stations');
 });
 
 test('28. Stations/History stray mouseup guards & History filters live ICY stream station bumpers with empty artist', () => {
@@ -2411,8 +2412,13 @@ test('60. Clicking "Lyrics saved" (or the menu item) opens the saved lyrics file
   env.sandbox.on_mouse_lbtn_up(r.x + 2, r.y + 2);
   assert.equal(run.length, 1);
   assert.ok(run[0].endsWith('Wings - Maybe Im Amazed.txt'), `Opens the saved file, got ${run[0]}`);
+  // The right-click menu is an overlay drawn by the panel: pick "Open Saved Lyrics" (7th enabled row) by keyboard.
+  env.sandbox.window.Height = 900;
   env.sandbox.on_mouse_rbtn_up(10, 10);
+  for (let i = 0; i < 7; i++) env.sandbox.on_key_down(40);
+  env.sandbox.on_key_down(13);
   assert.equal(run.length, 2, 'Right-click item opens it too');
+  env.sandbox.window.Height = 204;
   vm.runInContext("lyricsStatus = ''; invalidateStaticCard()", env.ctx);
   env.runPaint();
   assert.equal(vm.runInContext('lyricsRect', env.ctx), null, 'No click area without saved lyrics');
@@ -2666,7 +2672,7 @@ test('70. Optional ESLyric: off by default, skipped under Smart App Control, own
   assert.match(setup, /\$eslBox = New-Control CheckBox/);
   assert.doesNotMatch(setup, /\$eslBox\.Checked = \$true/, 'ESLyric is never picked for the user');
   assert.match(setup, /VerifiedAndReputablePolicyState[\s\S]*if \(\$sacState -eq 1\) \{\s*\n\s*\$eslBox\.Enabled = \$false/);
-  assert.match(setup, /Get-SetupArgs \$folder [^\n]*\$eslBox\.Checked\)/);
+  assert.match(setup, /Get-SetupArgs \$folder [^\n]*\$eslBox\.Checked[^\n]*\)/);
 
   // Installer: skipped when Smart App Control is on, script control switched on, ESLyric layout only after a good install
   const inst = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
@@ -3308,13 +3314,13 @@ test('82. v2.50 Broadcast Log Today-in-Numbers stats, Time-Jump filter, and TOP 
   assert.match(txt, /Black Sabbath/);
 });
 
-test('83. v2.50.2 release hygiene: version 2.50.2 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
+test('83. v3.0.0 release hygiene: version 3.0.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
   const themeJs = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'), 'utf8');
-  assert.match(themeJs, /APP_VERSION\s*=\s*'2\.50\.2'/);
+  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.0\.0'/);
   const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
-  assert.match(setupPs, /\$AppVersion\s*=\s*'2\.50\.2'/);
+  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.0\.0'/);
   const manifest = fs.readFileSync(path.join(ROOT, 'tools/setup_launcher.manifest'), 'utf8');
-  assert.match(manifest, /version="2\.50\.2\.0"/);
+  assert.match(manifest, /version="3\.0\.0\.0"/);
 
   // Every Pro JS panel must stay pure ASCII (using \uXXXX escapes) to prevent JSplitter CP1252 mojibake
   const proDir = path.join(ROOT, 'profile/themes/footuner/js/pro');
@@ -3362,8 +3368,12 @@ test('84. Issue #2: Spotify search button (app URI vs web fallback, identify-fir
   wide.runPaint();
   const wideIds = Array.from(vm.runInContext('actionRects.map((r) => r.id)', wide.ctx));
   assert.equal(wideIds.indexOf('spotify'), wideIds.indexOf('youtube') + 1, `SPOTIFY must sit right after YT SEARCH on wide windows, got: ${JSON.stringify(wideIds)}`);
+  wide.sandbox.window.Height = 900;
+  wide.sandbox.on_size(960, 900);
   wide.sandbox.on_mouse_rbtn_up(10, 10);
-  assert.ok(wide.metrics.popupTrackCalls.at(-1).items.some((it) => /Spotify/i.test(it.text)), 'Hero right-click menu must include Spotify search');
+  wide.drawnTexts.length = 0;
+  wide.runPaint();
+  assert.ok(wide.drawnTexts.some((t) => /Spotify/i.test(t)), 'Hero right-click overlay menu must include Spotify search');
   wide.sandbox.on_script_unload();
 
   const narrow = createProSandbox({ width: 600, height: 204, tfMap: { '[%artist%]': 'Pink Floyd', '[%title%]': 'Echoes' } });
@@ -3402,7 +3412,9 @@ test('84. Issue #2: Spotify search button (app URI vs web fallback, identify-fir
   assert.equal(vm.runInContext('lookupHistorySpotify(0)', hi.ctx), true);
   assert.equal(hi.metrics.utilsRunCalls.at(-1), 'https://open.spotify.com/search/Pink%20Floyd%20Time');
   hi.sandbox.on_mouse_rbtn_up(40, 90);
-  assert.ok(hi.metrics.popupTrackCalls.at(-1).items.some((it) => /Spotify/i.test(it.text)), 'History right-click menu must include Search on Spotify');
+  hi.drawnTexts.length = 0;
+  hi.runPaint();
+  assert.ok(hi.drawnTexts.some((t) => /Spotify/i.test(t)), 'History right-click overlay menu must include Search on Spotify');
 });
 
 test('85. Setup_FooTuner.ps1 guards empty paths, builds ProcessStartInfo safely, and renders readable dark disabled controls', () => {
@@ -3522,4 +3534,141 @@ test('88. Warm Tube theme ships colour-only Columns UI FCLs and applies them whe
   vm.runInContext('FT_PRO.applyThemePreset("warm_tube", true)', env.ctx);
   assert.ok(env.metrics.wshRunCalls.some((c) => String(c).includes('/columnsui:import-quiet') && String(c).includes('FooTuner_Colors_WarmTube.fcl')),
     `Switching to warm_tube must import FooTuner_Colors_WarmTube.fcl, got: ${JSON.stringify(env.metrics.wshRunCalls)}`);
+});
+
+test('89. FooTuner console panel: log feeds, command line, filters, scrolling, token-safe stream URLs', () => {
+  const env = createProSandbox({ width: 700, height: 420 });
+  env.sandbox.window.SetInterval = env.sandbox.setInterval;
+  env.sandbox.window.ClearInterval = env.sandbox.clearInterval;
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_console.js'));
+  env.sandbox.on_size(700, 420);
+  const run = (code) => vm.runInContext(code, env.ctx);
+  const typeLine = (s) => { for (const ch of s) env.sandbox.on_char(ch.charCodeAt(0)); env.sandbox.on_key_down(13); };
+  const log = () => run('FT_CONSOLE.entries().map((e) => e.level + "|" + e.src + "|" + e.msg + "|" + e.count)').join('\n');
+
+  env.runPaint();
+  assert.ok(env.drawnTexts.includes('CONSOLE'));
+  assert.equal(env.metrics.pushClipCount, env.metrics.popClipCount, 'clip push/pop must balance');
+
+  // Feeds from other panels + playback callbacks
+  for (let i = 0; i < 3; i++) env.sandbox.on_notify_data('notify', 'Copied: X');
+  env.sandbox.on_notify_data('footuner_console', JSON.stringify({ level: 'error', src: 'hero', msg: 'bad thing' }));
+  env.sandbox.on_notify_data('footuner_identified_track', JSON.stringify({ artist: 'Pink Floyd', title: 'Echoes', source: 'shazam' }));
+  env.sandbox.on_playback_stop(1);
+  assert.match(log(), /info\|notify\|Copied: X\|3/);
+  assert.match(log(), /error\|hero\|bad thing/);
+  assert.match(log(), /ok\|id\|Pink Floyd - Echoes/);
+  assert.match(log(), /warn\|play\|Stream ended/);
+
+  // Commands
+  typeLine('status'); typeLine('tune epic'); typeLine('vol 50'); typeLine('bogus');
+  assert.match(log(), /State    PLAYING/);
+  assert.match(log(), /info\|tune\|Tuning Epic Rock Radio/);
+  assert.ok(Math.abs(run('fb.Volume') + 6.0206) < 0.01);
+  assert.match(log(), /error\|\|Unknown command "bogus"/);
+
+  // Level filter hides info but never your own command output
+  typeLine('level warn'); env.drawnTexts.length = 0; env.runPaint();
+  assert.ok(env.drawnTexts.includes('bad thing'));
+  assert.ok(!env.drawnTexts.includes('Copied: X (x3)'));
+
+  // Stream auth tokens are never printed
+  const tok = createProSandbox({ width: 700, height: 420, tfMap: { '[%path%]': 'https://a.b/live?rj-tok=SECRET' } });
+  tok.sandbox.window.SetInterval = tok.sandbox.setInterval;
+  tok.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_console.js'));
+  vm.runInContext('FT_CONSOLE.run("status")', tok.ctx);
+  assert.doesNotMatch(vm.runInContext('JSON.stringify(FT_CONSOLE.entries())', tok.ctx), /SECRET/);
+
+  // Scrolling: wheel up stops following, LATEST resumes
+  typeLine('level all');
+  for (let i = 0; i < 300; i++) run(`FT_CONSOLE.info('t', 'line ${i}')`);
+  env.runPaint();
+  assert.equal(run('tail'), true);
+  env.sandbox.on_mouse_wheel(1);
+  assert.equal(run('tail'), false);
+  env.runPaint();
+  const r = run('rects.latest');
+  env.sandbox.on_mouse_lbtn_down(r.x + 3, r.y + 3);
+  env.sandbox.on_mouse_lbtn_up(r.x + 3, r.y + 3);
+  assert.equal(run('tail'), true);
+  assert.ok(run('entries.length') <= 1000);
+});
+
+test('90. Station Directory: Collapse/Expand All Groups menu & Remove Station from Directory', () => {
+  let savedCatalogText = JSON.stringify({
+    version: 2,
+    stations: [
+      { id: 'fip', name: 'FIP Groove', url: 'https://icecast.radiofrance.fr/fipgroove-hifi.aac', genre: 'Funk / Soul', format: 'aac', bitrate: '192', logo: '', online: true },
+      { id: 'bbc6', name: 'BBC Radio 6 Music', url: 'https://lsn.lv/bbcradio.m3u8?station=bbc_6music', genre: 'Alternative', format: 'hls', bitrate: '320', logo: '', online: true },
+      { id: 'nts1', name: 'NTS 1', url: 'https://stream-relay-geo.ntslive.net/stream', genre: 'Eclectic', format: 'mp3', bitrate: '128', logo: '', online: true },
+    ],
+  });
+  const env = createProSandbox({
+    width: 330, height: 600,
+    properties: { ft_stations_grouped: true },
+    readFileOverride: (p) => (/stations_catalog\.json$/i.test(String(p)) ? savedCatalogText : undefined),
+  });
+  const origWrite = env.sandbox.utils.WriteTextFile;
+  env.sandbox.utils.WriteTextFile = (p, txt, bom) => {
+    if (/stations_catalog\.json$/i.test(String(p))) savedCatalogText = String(txt);
+    return origWrite(p, txt, bom);
+  };
+  env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+  env.sandbox.on_size(330, 600);
+
+  // 1) Grouped mode starts expanded (3 group headers + 3 station rows = 6 displayRows)
+  assert.equal(vm.runInContext('displayRows.length', env.ctx), 6);
+
+  // Right-click a station row -> overlay menu must include Collapse/Expand All Groups + Remove Station
+  const rowY = vm.runInContext('HEADER_H + displayRows[1].y + 10', env.ctx);
+  env.sandbox.on_mouse_rbtn_up(40, rowY);
+  env.drawnTexts.length = 0;
+  env.runPaint();
+  assert.ok(env.drawnTexts.some((t) => t === 'Collapse All Groups'), `Menu must offer Collapse All Groups, got: ${JSON.stringify(env.drawnTexts)}`);
+  assert.ok(env.drawnTexts.some((t) => t === 'Expand All Groups'), 'Menu must offer Expand All Groups');
+  assert.ok(env.drawnTexts.some((t) => /Remove ".*" from Directory/.test(t)), 'Menu must offer Remove Station from Directory');
+
+  // 2) Collapse All -> only 3 group headers remain; Expand All -> back to 6 rows
+  vm.runInContext('collapseAllGroups()', env.ctx);
+  assert.equal(vm.runInContext('displayRows.length', env.ctx), 3, 'Collapse All Groups hides all station rows');
+  vm.runInContext('expandAllGroups()', env.ctx);
+  assert.equal(vm.runInContext('displayRows.length', env.ctx), 6, 'Expand All Groups restores all station rows');
+
+  // 3) Remove Station -> removes from catalog & reloads sidebar to 2 stations
+  assert.equal(vm.runInContext('removeStationFromCatalog(allStations[0])', env.ctx), true);
+  assert.equal(vm.runInContext('allStations.length', env.ctx), 2, 'Removed station must disappear from Station Directory');
+  assert.equal(JSON.parse(savedCatalogText).stations.length, 2, 'Catalog JSON must persist station removal');
+  env.sandbox.on_script_unload();
+});
+
+test('91. v3.0.0 Pano Scrobbler optional install, Link Helper & post-setup Shazam installer in Header menu', () => {
+  // 1) Setup_FooTuner.ps1 Get-SetupArgs passes -PanoScrobbler when opted in
+  const out = execFileSync('powershell.exe', [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+    `. '${path.join(ROOT, 'Setup_FooTuner.ps1').replace(/'/g, "''")}' -NoShow; ` +
+    `$a1 = Get-SetupArgs 'C:\\fb' $true $false $false '' $false $true; ` +
+    `$a2 = Get-SetupArgs 'C:\\fb' $true $false $false '' $false $false; ` +
+    `Write-Output "$($a1.Contains('-PanoScrobbler'))|$($a2.Contains('-PanoScrobbler'))"`,
+  ], { encoding: 'utf8' }).trim();
+  assert.equal(out.split(/\r?\n/).at(-1).trim(), 'True|False', `Get-SetupArgs must include -PanoScrobbler only when checked, got: ${out}`);
+
+  // 2) setup_extras.ps1 exists & supports shazam, pano_install, pano_link
+  const extrasPath = path.join(ROOT, 'profile/themes/footuner/tools/setup_extras.ps1');
+  assert.ok(fs.existsSync(extrasPath), 'setup_extras.ps1 must exist');
+  const extrasSrc = fs.readFileSync(extrasPath, 'utf8');
+  assert.match(extrasSrc, /pano-scrobbler-windows-x64\.exe/, 'Must download official Pano Scrobbler Windows x64 installer');
+  assert.match(extrasSrc, /FooTuner_SMTC/, 'Link helper must guide choosing FooTuner_SMTC');
+  assert.match(extrasSrc, /pip install.*shazamio/, 'Post-setup Shazam helper must install shazamio');
+
+  // 3) Header exposes runExtrasHelper for pano_link, pano_install, shazam and menu includes Scrobbling & Song ID
+  const hdr = createProSandbox({ width: 1480, height: 54 });
+  hdr.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+  hdr.sandbox.on_size(1480, 54);
+  assert.equal(vm.runInContext('FT_HEADER.runExtrasHelper("pano_link")', hdr.ctx), true);
+  assert.ok(hdr.metrics.wshRunCalls.at(-1).includes('-Action pano_link'), 'pano_link must launch setup_extras.ps1 -Action pano_link');
+  assert.equal(vm.runInContext('FT_HEADER.runExtrasHelper("shazam")', hdr.ctx), true);
+  assert.ok(hdr.metrics.wshRunCalls.at(-1).includes('-Action shazam'), 'shazam must launch setup_extras.ps1 -Action shazam');
+  assert.equal(vm.runInContext('FT_HEADER.runExtrasHelper("pano_install")', hdr.ctx), true);
+  assert.ok(hdr.metrics.wshRunCalls.at(-1).includes('-Action pano_install'), 'pano_install must launch setup_extras.ps1 -Action pano_install');
+  hdr.sandbox.on_script_unload();
 });

@@ -592,7 +592,7 @@ function on_mouse_wheel(step) {
 }
 
 function on_mouse_rbtn_up(x, y) {
-    const m = window.CreatePopupMenu();
+    const m = FT_MENU.create();
     const hasArtist = !!curArtistName;
     const watched = hasArtist ? matchWatchlist(curArtistName, '') : '';
     m.AppendMenuItem(bioData.wikiUrl ? 0 : 1, 1, 'Open on Wikipedia');
@@ -604,7 +604,7 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuItem(hasArtist ? 0 : 1, 5, 'Refresh Artist Info');
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(0, 6, 'Configure Artist Panel...');
-    const c = m.TrackPopupMenu(x, y);
+    m.show(x, y, '', (c) => {
     if (c === 1 && bioData.wikiUrl) openUrlExternal(bioData.wikiUrl);
     else if (c === 2 && hasArtist) openUrlExternal(youtubeSearchUrl(curArtistName, ''));
     else if (c === 7 && hasArtist) openSpotifySearch(curArtistName, '');
@@ -624,6 +624,7 @@ function on_mouse_rbtn_up(x, y) {
     } else if (c === 6) {
         window.ShowConfigure();
     }
+    });
     return true;
 }
 
@@ -688,3 +689,6 @@ setTimeout(() => {
     if (!curArtistName) syncFromNowPlaying();
     try { window.NotifyOthers('footuner_artist_ask', '1'); } catch (e) {}
 }, 80);
+
+// Overlay popup menus (see footuner_pro_menu.js)
+FT_OVL.install({ name: 'artist', host: true });

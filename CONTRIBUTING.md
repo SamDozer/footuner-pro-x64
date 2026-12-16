@@ -24,6 +24,7 @@ Contributions, bug reports, station workflow improvements, and UI polish are wel
 | `profile/themes/footuner/js/pro/footuner_pro_presets.js` | Bottom 100-slot mechanical numbered preset push-buttons (`01`–`13` per bank) |
 | `profile/themes/footuner/js/pro/footuner_pro_history.js` | Broadcast Log (`500` cap) with stats strip, `WATCH` alerts, repeat play counts (`×N`), Time-Jump (`HH:MM`), `TOP` 10 Airplay Charts, 1-click copy, `[YT]` lookup & `.txt`/`.csv` export |
 | `profile/themes/footuner/js/pro/footuner_pro_lyrics.js` | Top-aligned radio lyrics panel with persisted `A-`/`A+` font controls and vertical scrollbar |
+| `profile/themes/footuner/js/pro/footuner_pro_console.js` | Themed `CONSOLE` tab: live playback / stream / notification log, command line (`help`, `tune`, `vol`, `eval`, ...), level + text filters, token-safe stream URLs. Other panels log to it via `NotifyOthers('footuner_console', ...)` |
 | `profile/themes/footuner/js/pro/footuner_pro_artist.js` | Native dark `ARTIST` biography panel (Deezer portraits + artist-verified Wikipedia summaries + MusicBrainz origin/active/genres + 7-day local cache) |
 | `Setup_FooTuner.ps1` + `tools/setup_launcher.manifest` | Per-Monitor V2 DPI-aware dark WinForms setup window with DWM dark titlebar, 2-card mode selector, and collapsible `Options & Extras` |
 | `tools/build_footuner_pro_layout.mjs` | Generates both official portable Columns UI v3.7+ `.fcl` layouts (`LYRICS \| ARTIST \| HISTORY \| CONSOLE`) |

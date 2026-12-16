@@ -507,13 +507,14 @@ var FT_HEADER = (function () {
         return new ActiveXObject('WScript.Shell');
     }
 
-    function addStreamByUrl() {
-        let url = '';
-        try {
-            url = utils.InputBox(window.ID, 'Enter internet radio stream URL (http/https/m3u/pls):', 'FooTuner Pro - Add Radio Stream', '', true);
-        } catch (e) { return; }
-        if (!url || !String(url).trim()) return;
-        url = String(url).trim().replace(/"/g, '');
+    function addStreamByUrl(x) {
+        FT_PROMPT.ask({
+            title: 'Add Radio Stream', label: 'Stream URL (http / https / m3u / pls)', ok: 'Add', x: x,
+            pattern: '^https?://', error: 'URL must start with http:// or https://',
+        }, registerStream);
+    }
+
+    function registerStream(url) {
         if (!/^https?:\/\//i.test(url)) {
             setTempStatus('URL must start with http:// or https://');
             return;
@@ -614,9 +615,10 @@ var FT_HEADER = (function () {
         } catch (e) {}
     }
 
-    function runDirectoryMenu(name, fn, anchorX) {
+    function runDirectoryMenu(name, fn, anchorX, anchorY) {
         try {
-            bs = Math.max(32, wh || 54);
+            // Menus open with the mouse pointer as their top-left corner.
+            bs = Math.max(0, Math.floor(anchorY || 0));
             dirMenuX = Math.max(0, Math.floor(anchorX || 0));
             ensureDirModulesLoaded();
             if (ml_dirty) ml_get_ids();
@@ -836,10 +838,50 @@ var FT_HEADER = (function () {
         if (!ok) setTempStatus('foo_utag search unavailable');
     }
 
+    // foobar2000's own main menu. Its items can only be built into a standard Windows menu, so it is never an overlay.
+    function showFoobarMenu(x, y) {
+        const RANGE = 10000;
+        try {
+            const root = window.CreatePopupMenu();
+            const managers = ['File', 'Edit', 'View', 'Playback', 'Library', 'Help'].map((name, i) => {
+                const sub = window.CreatePopupMenu();
+                const mm = fb.CreateMainMenuManager();
+                mm.Init(name);
+                mm.BuildMenu(sub, 1 + i * RANGE, RANGE);
+                sub.AppendTo(root, 0, name);
+                return mm;
+            });
+            const id = root.TrackPopupMenu(x, y);
+            if (id > 0) managers[Math.floor((id - 1) / RANGE)].ExecuteByID((id - 1) % RANGE);
+        } catch (e) { console.log('FooTuner foobar2000 menu:', String(e)); }
+    }
+
+    function runExtrasHelper(action) {
+        const scriptPath = fb.ProfilePath + 'themes\\footuner\\tools\\setup_extras.ps1';
+        if (!utils.FileTest(scriptPath, 'e')) {
+            setTempStatus('Setup extras helper missing');
+            return false;
+        }
+        try {
+            const prof = String(fb.ProfilePath || '').replace(/\\+$/, '');
+            const udir = String(FT_PRO.USER_DATA_DIR || '').replace(/\\+$/, '');
+            const cmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + scriptPath + '" -Action ' + action + ' -ProfileDir "' + prof + '" -UserDataDir "' + udir + '"';
+            const WshShell = new ActiveXObject('WScript.Shell');
+            WshShell.Run(cmd, 1, false);
+            if (action === 'pano_link') setTempStatus('Pano Scrobbler helper opened (select FooTuner_SMTC)');
+            else if (action === 'pano_install') setTempStatus('Launching Pano Scrobbler installer...');
+            else if (action === 'shazam') setTempStatus('Opening Shazam (shazamio) installer...');
+            return true;
+        } catch (e) {
+            setTempStatus('Could not launch extras helper');
+            return false;
+        }
+    }
+
     function showAppMenu(x, y) {
         try {
-            const m = window.CreatePopupMenu();
-            const sleepSub = window.CreatePopupMenu();
+            const m = FT_MENU.create();
+            const sleepSub = FT_MENU.create();
             const rem = getSleepRemainingMin();
             sleepSub.AppendMenuItem(rem === 0 ? 8 : 0, 20, 'Off');
             sleepSub.AppendMenuItem(0, 21, '15 minutes');
@@ -862,16 +904,24 @@ var FT_HEADER = (function () {
             m.AppendMenuItem(packCount ? 0 : 1, 15, packCount ? ('Remove the ' + packCount + ' Recommended Stations') : 'Remove Recommended Stations');
             m.AppendMenuItem(0x800, 0, '');
             sleepSub.AppendTo(m, 0, rem > 0 ? ('Sleep Timer (' + rem + 'm left)') : 'Sleep Timer');
+            const extrasSub = FT_MENU.create();
+            extrasSub.AppendMenuItem(0, 27, 'Link & Test Pano Scrobbler (Choose FooTuner_SMTC)...');
+            extrasSub.AppendMenuItem(0, 28, 'Install Pano Scrobbler for Windows...');
+            extrasSub.AppendMenuItem(0x800, 0, '');
+            extrasSub.AppendMenuItem(0, 29, 'Install / Enable Shazam Song ID (shazamio)...');
+            extrasSub.AppendTo(m, 0, 'Scrobbling & Song ID');
             m.AppendMenuItem(getThemePreset() === 'warm_tube' ? 8 : 0, 18, 'Theme: Warm Tube (Vintage Night)');
+            m.AppendMenuItem(FT_MENU.overlayEnabled() ? 8 : 0, 19, 'Overlay Menus');
             m.AppendMenuItem(0x800, 0, '');
             m.AppendMenuItem(0, 16, updateInfo.available ? ('Download Update (' + updateInfo.latestTag + ')...') : ('Check for Updates (v' + APP_VERSION + ')...'));
             m.AppendMenuItem(isAutoUpdateEnabled() ? 8 : 0, 17, 'Auto-Check for Updates on Startup');
             m.AppendMenuItem(0x800, 0, '');
+            m.AppendMenuItem(0, 26, 'foobar2000 Menu...');
             m.AppendMenuItem(0, 3, 'Preferences...');
             m.AppendMenuItem(0, 4, 'View Console');
             m.AppendMenuItem(0x800, 0, '');
             m.AppendMenuItem(0, 5, 'Configure Header Panel...');
-            const idx = m.TrackPopupMenu(x, y);
+            FT_MENU.show(m, x, y, 'FooTuner', (idx) => {
             if (idx === 1) loadAllRadioPlaylist();
             else if (idx === 2) addStreamByUrl();
             else if (idx === 13) openUtagSearch();
@@ -908,10 +958,21 @@ var FT_HEADER = (function () {
                 setTempStatus(nextTheme === 'warm_tube' ? 'Theme: Warm Tube' : 'Theme: Classic Slate');
                 window.Repaint();
             }
+            else if (idx === 19) {
+                const on = !FT_MENU.overlayEnabled();
+                FT_MENU.setOverlayEnabled(on);
+                setTempStatus(on ? 'Overlay menus enabled' : 'Overlay menus disabled');
+            }
+            else if (idx === 27) runExtrasHelper('pano_link');
+            else if (idx === 28) runExtrasHelper('pano_install');
+            else if (idx === 29) runExtrasHelper('shazam');
+            // Deferred so the overlay has closed before the modal menu opens.
+            else if (idx === 26) setTimeout(() => showFoobarMenu(x, y), 10);
             else if (idx === 3) fb.ShowPreferences();
             else if (idx === 4) fb.ShowConsole();
             else if (idx === 5) window.ShowConfigure();
-        } catch (e) {}
+            });
+} catch (e) {}
     }
 
     refreshStreamBadge(false);
@@ -928,6 +989,7 @@ var FT_HEADER = (function () {
         refreshStreamBadge,
         setSleepTimer,
         getSleepRemainingMin,
+        runExtrasHelper,
         checkForUpdates,
         getUpdateInfo() { return { ...updateInfo }; },
         on_http_request_done(taskId, success, responseText, status) {
@@ -1107,24 +1169,24 @@ var FT_HEADER = (function () {
                     case 'tr_next': fb.Next(); break;
                     case 'tr_rec': toggleRecording(); break;
                     case 'act_mute': fb.VolumeMute(); break;
-                    case 'dir_url': addStreamByUrl(); break;
+                    case 'dir_url': addStreamByUrl(x); break;
                     case 'dir_crb':
-                        runDirectoryMenu('RadioBrowser', () => crb_main_menu(), z.x);
+                        runDirectoryMenu('RadioBrowser', () => crb_main_menu(), x, y);
                         break;
                     case 'dir_tunein':
-                        runDirectoryMenu('TuneIn', () => tunein_main_menu(), z.x);
+                        runDirectoryMenu('TuneIn', () => tunein_main_menu(), x, y);
                         break;
                     case 'dir_live365':
-                        runDirectoryMenu('Live365', () => live365_main_menu(), z.x);
+                        runDirectoryMenu('Live365', () => live365_main_menu(), x, y);
                         break;
                     case 'dir_icecast':
-                        runDirectoryMenu('Icecast', () => icecast_main_menu(), z.x);
+                        runDirectoryMenu('Icecast', () => icecast_main_menu(), x, y);
                         break;
                     case 'act_update':
                         openUpdateRelease();
                         break;
                     case 'act_menu':
-                        showAppMenu(z.x, z.y + z.h);
+                        showAppMenu(x, y);
                         break;
                 }
             } catch (err) {
@@ -1160,8 +1222,61 @@ function on_library_items_added() { ml_dirty = true; window.NotifyOthers('footun
 function on_library_items_removed() { ml_dirty = true; window.NotifyOthers('footuner_reload_stations', '1'); }
 function on_locations_added(taskId, handles) { FT_PRO.handleLocationsAdded(taskId, handles); }
 function on_http_request_done(taskId, success, responseText, status) { FT_HEADER.on_http_request_done(taskId, success, responseText, status); }
+
+function _ftHandleCrbUiAction(info) {
+    // The custom Stations-panel menu can be opened before the legacy directory
+    // modules are loaded. Load crb.js before handling actions that use its globals.
+    try { ensureDirModulesLoaded(); } catch (e) { console.log('FooTuner CRB module load:', String(e)); }
+    let a;
+    try { a = JSON.parse(String(info || '{}')); } catch (e) { return; }
+    if (!a || !a.action) return;
+    try {
+        if (a.action === 'search_name' || a.action === 'search_country_input' || a.action === 'search_tag_input') {
+            const isName = a.action === 'search_name';
+            const isCountry = a.action === 'search_country_input';
+            const prompt = isName ? 'ENTER Station name' : (isCountry ? 'ENTER Country' : 'ENTER Tag');
+            const caption = isName ? 'Search for Stations' : (isCountry ? 'Search for Country' : 'Search for Tag');
+            const value = utils.InputBox(window.ID, prompt, caption, '', true);
+            if (!value) return;
+            const key = isName ? 'name' : (isCountry ? 'country' : 'tag');
+            crb_selection = crb_servers[crb_server] + 'json/stations/search?' + key + '=' + encodeURIComponent(value) + '&order=name';
+            crb_back = crb_selection;
+            crb_process_menu(crb_selection, value);
+        } else if (a.action === 'list') {
+            const paths = {
+                changed: ['json/stations/lastchange/500', 'Recently changed / added'],
+                clicks: ['json/stations/topclick/500', 'Most clicked stations'],
+                votes: ['json/stations/topvote/500', 'Most voted stations'],
+                recent: ['json/stations/lastclick/500', 'Recently clicked stations']
+            };
+            const p = paths[a.kind];
+            if (!p) return;
+            crb_selection = crb_servers[crb_server] + p[0]; crb_back = crb_selection;
+            crb_process_menu(crb_selection, p[1]);
+        } else if (a.action === 'search') {
+            const key = a.kind === 'country' ? 'country' : 'tag';
+            crb_selection = crb_servers[crb_server] + 'json/stations/search?' + key + '=' + encodeURIComponent(a.value || '') + '&order=name';
+            crb_back = crb_selection;
+            crb_process_menu(crb_selection, a.value || 'Radio Browser');
+        } else if (a.action === 'server') {
+            const i = Math.max(0, Math.min(crb_servers.length - 1, Number(a.index) || 0));
+            crb_server = i; window.SetProperty('crb_server', i);
+            try { utils.WriteINI(FT_PRO.USER_DATA_DIR + 'settings.ini', 'crb', 'server', String(i)); } catch (e) {}
+            statustext = 'Server set to ' + crb_servers[i]; window.NotifyOthers('tunein', statustext);
+        } else if (a.action === 'station') {
+            const st = a.station;
+            if (st && st.url) { crb_count(st.stationuuid); crb2mtag(st); }
+        }
+    } catch (e) {
+        console.log('FooTuner CRB menu action:', String(e));
+        window.NotifyOthers('tunein', 'Radio Browser action failed: ' + String(e));
+    }
+}
+
 function on_notify_data(name, info) {
-    if ((name === 'notify' || name === 'tunein') && info) FT_HEADER.setTempStatus(String(info));
+    if (FT_MENU.onNotify(name, info)) return;
+    if (name === 'footuner_crb_ui_action') _ftHandleCrbUiAction(info);
+    else if ((name === 'notify' || name === 'tunein') && info) FT_HEADER.setTempStatus(String(info));
     else if (name === 'footuner_theme_changed') { FT_PRO.applyThemePreset(info, false); window.Repaint(); }
 }
 function _headerScriptUnload() {
@@ -1171,3 +1286,6 @@ function _headerScriptUnload() {
 }
 // Assign after any helpers.js include so helpers.js's function declaration cannot overwrite our cleanup
 var on_script_unload = _headerScriptUnload;
+
+// Overlay popup menus (see footuner_pro_menu.js)
+FT_OVL.install({ name: 'header' });

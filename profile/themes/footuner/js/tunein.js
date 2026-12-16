@@ -45,7 +45,7 @@ let urls2add = [];
 function tunein_main_menu() {
     statustext = "Tunein Main Menu....  ";
     window.NotifyOthers("tunein", statustext);
-    let _menu = window.CreatePopupMenu();
+    let _menu = FT_MENU.create();
     let menu_items = ["Local", "Music", "Sports", "Talk", "Location", "Language", "Best", "Popular", "My Presets : " + tunein_username, "Genres", "Search Station", "Search Artist", "Search Song", "Recommended Stations", "Station's Recommendations"];
     _menu.AppendMenuItem(MF_GRAYED, 0, "Tunein Main Menu");
     _menu.AppendMenuSeparator();
@@ -62,7 +62,7 @@ function tunein_main_menu() {
     _menu.AppendMenuSeparator();
     _menu.AppendMenuItem(MF_STRING, 0, "<< Close Menu >>");
 
-    let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
+    FT_MENU.show(_menu, (typeof dirMenuX === 'number' ? dirMenuX : 0), bs, 'TuneIn', (idx) => {
 
     switch (idx) {
     case 0:
@@ -222,6 +222,7 @@ function tunein_main_menu() {
     default:
         break;
     }
+    });
 }
 
 let _tuneinGenresFetching = false;
@@ -268,14 +269,14 @@ function tunein_process_genres() {
         tuneinname.push(namevalue);
         tuneinguideid.push(guidevalue);
     }
-    let _menu = window.CreatePopupMenu();
+    let _menu = FT_MENU.create();
     let index = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
     let results_idx = [];
     let idz = 0;
 
     for (let i = 0; i < index.length; i++) {
         let submenuname = "_subletter" + i;
-        submenuname = window.CreatePopupMenu();
+        submenuname = FT_MENU.create();
         submenuname.AppendTo(_menu, MF_STRING, index[i]);
         let letter = index[i].toString();
         submenuname.AppendMenuItem(MF_GRAYED | MF_MENUBARBREAK, i + 10000, letter);
@@ -303,7 +304,7 @@ function tunein_process_genres() {
 
     window.SetCursor(32649);
 
-    let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
+    FT_MENU.show(_menu, (typeof dirMenuX === 'number' ? dirMenuX : 0), bs, 'TuneIn', (idx) => {
 
     switch (idx) {
 
@@ -318,6 +319,7 @@ function tunein_process_genres() {
         }
         break;
     }
+    });
 }
 
 function tunein_process_menu(selection) {
@@ -388,7 +390,7 @@ function tunein_process_menu(selection) {
                     window.NotifyOthers("tunein", statustext);
                 }
 
-                let _menu = window.CreatePopupMenu();
+                let _menu = FT_MENU.create();
                 let m = 0;
                 _menu.AppendMenuItem(MF_GRAYED, 0, (ti_title ? ti_title : "") + " (Total : " + tuneinresults.length + ")");
                 _menu.AppendMenuSeparator();
@@ -422,7 +424,7 @@ function tunein_process_menu(selection) {
 
                 window.SetCursor(32649);
 
-                let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
+                FT_MENU.show(_menu, (typeof dirMenuX === 'number' ? dirMenuX : 0), bs, 'TuneIn', (idx) => {
 
                 switch (idx) {
                 case 0:
@@ -468,7 +470,8 @@ function tunein_process_menu(selection) {
                 }
 
                 }
-            }
+                });
+}
         }
     }
     xmlhttp.send("");

@@ -95,7 +95,7 @@ function icecast_main_menu() {
     let ic_stations_j = json_data[0];
     let items = ic_stations_j.length;
 
-    let _menu = window.CreatePopupMenu();
+    let _menu = FT_MENU.create();
 
     _menu.AppendMenuItem(MF_GRAYED, 0, "Icecast Main Menu");
     _menu.AppendMenuSeparator();
@@ -112,7 +112,7 @@ function icecast_main_menu() {
 
     window.SetCursor(32649);
 
-    let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
+    FT_MENU.show(_menu, (typeof dirMenuX === 'number' ? dirMenuX : 0), bs, 'Icecast', (idx) => {
 
     switch (true) {
     case idx == 0:
@@ -154,6 +154,7 @@ function icecast_main_menu() {
     default:
         break;
     }
+    });
 }
 
 function ic_process_menu(selection, title, method) {
@@ -195,7 +196,7 @@ function ic_process_menu(selection, title, method) {
         }
     }
 
-    let _menu = window.CreatePopupMenu();
+    let _menu = FT_MENU.create();
 
     _menu.AppendMenuItem(MF_GRAYED, 0, (title ? title : "") + " (Total : " + ic_stations_results.length + ")" + " 0+");
     _menu.AppendMenuSeparator();
@@ -221,7 +222,7 @@ function ic_process_menu(selection, title, method) {
 
     window.SetCursor(32649);
 
-    let idx = _menu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
+    FT_MENU.show(_menu, (typeof dirMenuX === 'number' ? dirMenuX : 0), bs, 'Icecast', (idx) => {
 
     switch (idx) {
 
@@ -241,10 +242,11 @@ function ic_process_menu(selection, title, method) {
         }
         break;
     }
+    });
 }
 
 function ic_process_menu_next_prev(counter, title) {
-    let _pmenu = window.CreatePopupMenu();
+    let _pmenu = FT_MENU.create();
     _pmenu.AppendMenuItem(MF_GRAYED, 0, (title ? title : "") + " (Total : " + ic_stations_results.length + ") " + (counter * 100) + '+');
     _pmenu.AppendMenuSeparator();
 
@@ -277,7 +279,7 @@ function ic_process_menu_next_prev(counter, title) {
 
     window.SetCursor(32649);
 
-    let idx = _pmenu.TrackPopupMenu((typeof dirMenuX === 'number' ? dirMenuX : 0), bs);
+    FT_MENU.show(_pmenu, (typeof dirMenuX === 'number' ? dirMenuX : 0), bs, 'Icecast', (idx) => {
 
     switch (idx) {
 
@@ -302,6 +304,7 @@ function ic_process_menu_next_prev(counter, title) {
         }
         break;
     }
+    });
 }
 
 function ic2mtag(urlOrStation) {
