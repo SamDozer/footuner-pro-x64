@@ -184,7 +184,7 @@ function crb2mtag(station) {
             genre: station.tags || station.country || 'Internet Radio',
             format: station.codec || '',
             bitrate: station.bitrate ? String(station.bitrate) : '',
-            logo: '',
+            logo: '', logoSource: station.logo || '',
         }, true, added => {
             statustext = added ? "Added: " + added.name : "Failed to add station";
             window.NotifyOthers("tunein", statustext);

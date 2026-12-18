@@ -986,12 +986,15 @@ function on_playback_pause(state) {
 }
 
 function on_playback_stop(reason) {
+    if (reason === 0 || reason === 3) FT_PRO.supersedePlayback();
     if (reason === 2) return;                  // starting another track
     lastTrackKey = '';
     lastIcy = '';
     if (reason === 1) clog('warn', 'play', 'Stream ended (end of stream or connection dropped)');
     else clog('info', 'play', 'Stopped');
 }
+
+function on_locations_added(taskId, handles) { FT_PRO.handleLocationsAdded(taskId, handles); }
 
 function on_volume_change(val) {
     clog('info', 'vol', 'Volume ' + volPercent(val) + '% (' + (Math.round(Number(val) * 10) / 10) + ' dB)', 'vol');
@@ -1006,6 +1009,7 @@ function parseJson(data) {
 }
 
 function on_notify_data(name, data) {
+    if (name === 'footuner_play_intent') { FT_PRO.supersedePlayback(); return; }
     if (name === 'footuner_theme_changed') {
         applyThemePreset(data, false);
         rowsDirty = true;

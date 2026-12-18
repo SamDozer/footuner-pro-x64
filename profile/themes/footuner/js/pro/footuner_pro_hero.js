@@ -1282,6 +1282,7 @@ function refreshNowPlaying(force) {
 
     lastTrackKey = newTrackKey;
     curStation = nextStation;
+    liveRadioTrack = !!nextStation && !(Number(fb.PlaybackLength) > 0);
     const stationChanged = (stKey !== lastStationUrl);
     lastStationUrl = stKey;
 
@@ -1588,7 +1589,7 @@ function drawStaticHero(gr) {
         const veryTight = infoW < scalePx(280);
         const starW = veryTight ? scalePx(17) : (tightRow ? scalePx(18) : scalePx(22));
         let sx = infoX;
-        for (let s = 1; s <= 5 && infoW >= 5 * starW; s++) {
+        for (let s = 1; s <= 5 && infoW >= scalePx(370); s++) {
             const r = { idx: s, x: sx, y: rowY, w: starW, h: rowH };
             starRects.push(r);
             const filled = (hotStar > 0 ? s <= hotStar : s <= curRating);
@@ -1596,15 +1597,13 @@ function drawStaticHero(gr) {
             sx += starW;
         }
 
-        sx += tightRow ? scalePx(6) : scalePx(10);
+        if (starRects.length) sx += tightRow ? scalePx(6) : scalePx(10);
         const buttons = [
             { id: 'swap', label: tightRow ? 'SWAP' : (curReverse ? 'A/T SWAPPED' : 'SWAP A/T'), active: !!curReverse, activeCol: THEME.amber },
             { id: 'copy', label: 'COPY', active: false, activeCol: THEME.accent },
             { id: 'youtube', label: tightRow ? 'YT' : 'YT SEARCH', active: false, activeCol: THEME.danger },
         ];
-        if (!tightRow) {
-            buttons.push({ id: 'spotify', label: 'SPOTIFY', active: false, activeCol: THEME.accent });
-        }
+        buttons.push({ id: 'spotify', label: 'SPOTIFY', active: false, activeCol: THEME.accent });
         buttons.push(
             { id: 'identify', label: idBusy ? 'ID...' : (tightRow ? 'ID' : 'ID SONG'), active: !!idBusy, activeCol: THEME.accent },
             { id: 'autoid', label: tightRow ? 'AUTO' : (autoIdEnabled ? 'AUTO:ON' : 'AUTO:OFF'), active: !!autoIdEnabled, activeCol: THEME.amber },
@@ -1612,6 +1611,20 @@ function drawStaticHero(gr) {
         );
         const btnPad = tightRow ? scalePx(10) : scalePx(14);
         const btnGap = tightRow ? scalePx(4) : scalePx(7);
+        const widthOf = btn => Math.ceil(gr.CalcTextWidth(btn.label, fBtn)) + btnPad;
+        const available = infoX + infoW - sx;
+        if (buttons.reduce((w, btn) => w + widthOf(btn) + btnGap, -btnGap) > available) {
+            const more = { id: 'more', label: '...', active: false, activeCol: THEME.accent };
+            const spotify = buttons[3];
+            if (widthOf(spotify) + btnGap + widthOf(more) > available) spotify.label = 'SP';
+            let space = available - widthOf(more) - widthOf(spotify) - btnGap;
+            const keep = new Set(['spotify']);
+            for (const i of [2, 1, 0, 4, 5, 6]) {
+                const needed = widthOf(buttons[i]) + btnGap;
+                if (space >= needed) { keep.add(buttons[i].id); space -= needed; }
+            }
+            buttons.splice(0, buttons.length, ...buttons.filter(btn => keep.has(btn.id)), more);
+        }
         for (let b = 0; b < buttons.length; b++) {
             const btn = buttons[b];
             const bw = Math.ceil(gr.CalcTextWidth(btn.label, fBtn)) + btnPad;
@@ -1938,7 +1951,8 @@ function on_mouse_lbtn_up(x, y) {
     }
     const curBtn = actionAt(x, y);
     if (wasBtn && curBtn === wasBtn) {
-        if (curBtn === 'swap') {
+        if (curBtn === 'more') on_mouse_rbtn_up(x, y);
+        else if (curBtn === 'swap') {
             curReverse = curReverse ? 0 : 1;
             refreshNowPlaying(true);
         } else if (curBtn === 'copy') {
@@ -1993,9 +2007,14 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuItem(0, 14, 'Search Playing Track on Spotify');
     m.AppendMenuItem(curReverse ? 8 : 0, 2, 'Swap Stream Artist / Title');
     m.AppendMenuItem(0x800, 0, '');
+    m.AppendMenuItem(autoReconnect ? 8 : 0, 15, 'Reconnect interrupted live radio');
     m.AppendMenuItem(0, 3, 'Configure Tuner Faceplate...');
     m.show(x, y, '', (idx) => {
-    if (idx === 12) openSavedLyrics();
+    if (idx === 15) {
+            autoReconnect = !autoReconnect;
+            window.SetProperty('ft_auto_reconnect', autoReconnect);
+            if (!autoReconnect) cancelReconnect();
+        } else if (idx === 12) openSavedLyrics();
     else if (idx === 13 && curTrackArtist) {
         if (curWatchMatch) {
             removeWatchEntry(curWatchMatch);
@@ -2025,6 +2044,28 @@ function on_mouse_rbtn_up(x, y) {
     return true;
 }
 
+let autoReconnect = window.GetProperty('ft_auto_reconnect', true);
+let reconnectTimer = null, reconnectAttempts = 0, connectedAt = 0, reconnectKey = '', liveRadioTrack = false;
+
+function cancelReconnect() {
+    if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+}
+
+// Only retry a live catalog stream at EOF. Respect user stops and playlist changes.
+function scheduleReconnect(station) {
+    if (!autoReconnect || !station || !/^https?:\/\//i.test(station.url) || tune || reconnectTimer !== null) return;
+    if (station.url !== reconnectKey || Date.now() - connectedAt > 60000) reconnectAttempts = 0;
+    reconnectKey = station.url;
+    if (reconnectAttempts >= 3) return;
+    const delay = 2000 * (1 << reconnectAttempts++);
+    reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (!autoReconnect || tune || fb.IsPlaying || fb.IsPaused) return;
+        playStation(station, true);
+    }, delay);
+}
+
 let tune = null, tuneTimer = null, retryRect = null, retryDown = null;
 
 function clearTuneStatus() {
@@ -2037,6 +2078,7 @@ function clearTuneStatus() {
 function receiveTuneStatus(data, station) {
     if (!data || !data.id) return;
     if (data.state === 'connecting') {
+        cancelReconnect();
         clearTuneStatus();
         tune = { id: data.id, name: data.name, key: data.key, station, state: 'Connecting' };
         tuneTimer = setTimeout(() => {
@@ -2085,12 +2127,15 @@ function retryTune() {
 }
 
 function on_playback_starting() {
+    cancelReconnect();
     if (!tune || tune.retry) return;
     tune.state = 'Buffering';
     window.Repaint();
 }
 
 function on_playback_new_track() {
+    cancelReconnect();
+    connectedAt = Date.now();
     if (tune) clearTuneStatus();
     curReverse = 0;
     refreshNowPlaying(false);
@@ -2125,7 +2170,13 @@ function on_playback_pause() {
 }
 
 function on_playback_stop(reason) {
-    if (tune && reason === 0) clearTuneStatus();
+    if (reason === 0 || reason === 3) FT_PRO.supersedePlayback();
+    cancelReconnect();
+    if (reason === 0 || reason === 3) {
+        reconnectAttempts = 0;
+        if (tune) clearTuneStatus();
+    }
+    if (reason === 1 && liveRadioTrack) scheduleReconnect(curStation);
     if (reason === 2) return; // starting another track -> avoid STANDBY flash
     refreshNowPlaying(false);
 }
@@ -2149,6 +2200,7 @@ function on_locations_added(taskId, handles) {
 }
 
 function on_notify_data(name, info) {
+    if (name === 'footuner_play_intent') { FT_PRO.supersedePlayback(); cancelReconnect(); if (tune) clearTuneStatus(); return; }
     if (name === 'footuner_tuning') {
         try { receiveTuneStatus(JSON.parse(info)); } catch (e) {}
         return;
@@ -2182,6 +2234,7 @@ function on_notify_data(name, info) {
 }
 
 function on_script_unload() {
+    cancelReconnect();
     if (tuneTimer !== null) clearTimeout(tuneTimer);
     if (initRetryTimer) { clearTimeout(initRetryTimer); initRetryTimer = null; }
     if (lfmAuthTimer) { clearInterval(lfmAuthTimer); lfmAuthTimer = null; }

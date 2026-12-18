@@ -1232,6 +1232,7 @@ function on_playback_starting() { FT_HEADER.refreshStreamBadge(false); window.Re
 function on_playback_new_track() { FT_HEADER.refreshStreamBadge(false); window.Repaint(); }
 function on_playback_pause() { FT_HEADER.refreshStreamBadge(false); window.Repaint(); }
 function on_playback_stop(reason) {
+    if (reason === 0 || reason === 3) FT_PRO.supersedePlayback();
     if (reason === 2) return; // starting another track -> avoid Idle flash
     FT_HEADER.refreshStreamBadge(false);
     window.Repaint();
@@ -1294,6 +1295,7 @@ function _ftHandleCrbUiAction(info) {
 }
 
 function on_notify_data(name, info) {
+    if (name === 'footuner_play_intent') { FT_PRO.supersedePlayback(); return; }
     if (FT_MENU.onNotify(name, info)) return;
     if (name === 'footuner_crb_ui_action') _ftHandleCrbUiAction(info);
     else if ((name === 'notify' || name === 'tunein') && info) FT_HEADER.setTempStatus(String(info));

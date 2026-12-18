@@ -523,6 +523,7 @@ const FT_PRO = (function () {
         if (_lastPlayedStation && _lastPlayedStation.station && (Date.now() - _lastPlayedStation.ts) < 15000) {
             const playedUrl = String(_lastPlayedStation.station.url || '');
             if (/\.(pls|m3u|asx|xspf)(\?.*)?$/i.test(playedUrl.split('#')[0]) || hasVolatileAuthToken(rawPath)) {
+                if (_sessionUrlToStation.size >= 128) _sessionUrlToStation.delete(_sessionUrlToStation.keys().next().value);
                 _sessionUrlToStation.set(nPath, _lastPlayedStation.station);
                 return _lastPlayedStation.station;
             }
@@ -532,6 +533,21 @@ const FT_PRO = (function () {
 
     // Native in-process station switching (zero foobar2000.exe child process spawns) + click debounce
     const _pendingAdds = new Map();
+    let playGeneration = 0;
+    function supersedePlayback() {
+        playGeneration++;
+        _lastPlayKey = '';
+        _lastPlayedStation = null;
+        for (const [id, req] of _pendingAdds) {
+            if (req.playOnAdd) _pendingAdds.delete(id);
+        }
+    }
+
+    function beginPlayback() {
+        supersedePlayback();
+        try { window.NotifyOthers('footuner_play_intent', '1'); } catch (e) {}
+        return playGeneration;
+    }
     let _activeAddReq = null;
     let _lastPlayKey = '';
     let _lastPlayStamp = 0;
@@ -550,6 +566,7 @@ const FT_PRO = (function () {
     }
 
     function applyAddedHandles(req, handles) {
+        if (req && req.playOnAdd && req.generation !== playGeneration) return false;
         if (!req || !handles || !handles.Count) {
             if (req) tuningEvent('failed', req.ticket);
             return false;
@@ -579,6 +596,7 @@ const FT_PRO = (function () {
     }
 
     function dispatchAddLocations(paths, req) {
+        if (req.playOnAdd) req.generation = playGeneration;
         if (typeof fb.AddLocationsAsync !== 'function' || typeof plman.InsertPlaylistItems !== 'function') {
             return false;
         }
@@ -619,13 +637,15 @@ const FT_PRO = (function () {
         const preferredUrl = (station.playlistUrl && hasVolatileAuthToken(station.url)) ? station.playlistUrl : station.url;
         const target = (station.m3u8 && !hasVolatileAuthToken(station.url) && utils.FileTest(station.m3u8, 'e')) ? station.m3u8 : preferredUrl;
         if (!target) return;
-        _lastPlayedStation = { station: station, ts: Date.now() };
+
 
         const playKey = normUrl(station.url || target);
         const now = Date.now();
         if (retry !== true && playKey && playKey === _lastPlayKey && (now - _lastPlayStamp) < 350) {
             return;
         }
+        beginPlayback();
+        _lastPlayedStation = { station, ts: now };
         _lastPlayKey = playKey;
         _lastPlayStamp = now;
         const ticket = { id: now + ':' + (++tuneSerial) + ':' + window.ID, station,
@@ -669,6 +689,7 @@ const FT_PRO = (function () {
 
     function addPlaylistFileNative(filePath, playFirst) {
         if (!filePath || !utils.FileTest(filePath, 'e')) return false;
+        if (playFirst) beginPlayback();
         const plIdx = resolveRadioPlaylist();
         try {
             if (plIdx >= 0 && dispatchAddLocations([filePath], { plIdx: plIdx, playOnAdd: !!playFirst, replace: true })) {
@@ -680,6 +701,7 @@ const FT_PRO = (function () {
 
     function openAddedStation(filePath, playlistName) {
         if (!filePath) return false;
+        beginPlayback();
         let target = String(filePath);
         let parsedStation = null;
 
@@ -772,7 +794,7 @@ const FT_PRO = (function () {
     }
 
     function handleLocationsAdded(taskId, handles) {
-        if (_activeAddReq) {
+        if (_activeAddReq && !_pendingAdds.has(taskId)) {
             return _activeAddReq.consume(handles);
         }
         const req = _pendingAdds.get(taskId);
@@ -1009,11 +1031,20 @@ const FT_PRO = (function () {
             if (onAdded) onAdded(null);
             return null;
         }
+        const generation = playNow ? beginPlayback() : null;
         resolvePlaylistUrl(url, 0, resolved => {
-            added = saveDirectStation(info, playNow, resolved);
+            added = saveDirectStation(info, playNow && generation === playGeneration, resolved);
             if (onAdded) onAdded(added);
         });
         return added;
+    }
+
+    // Never persist signed URLs or credentials as artwork sources.
+    function artworkSource(url) {
+        const s = String(url || '').trim();
+        if (!/^https:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,63}\/[^\s\\]*$/i.test(s) ||
+            /^https:\/\/[^/]+\.(?:local|internal|localhost|lan)\//i.test(s) || hasVolatileAuthToken(s)) return '';
+        return s.split('#')[0];
     }
 
     function saveDirectStation(info, playNow, url) {
@@ -1043,6 +1074,7 @@ const FT_PRO = (function () {
             folder: directDir.replace(/\\+$/, ''),
             m3u8: m3uPath,
             logo: String(info.logo || '').trim(),
+            logoSource: artworkSource(info.logoSource),
         };
 
         const list = loadCatalog(true).slice();
@@ -1052,7 +1084,8 @@ const FT_PRO = (function () {
         if (idx >= 0) {
             // Keep the existing station name when re-added without an explicit name
             const keepName = !String(info.name || '').trim() && list[idx].name;
-            list[idx] = { ...list[idx], ...station, logo: station.logo || list[idx].logo || '' };
+            list[idx] = { ...list[idx], ...station, logo: station.logo || list[idx].logo || '',
+                logoSource: station.logoSource || list[idx].logoSource || '' };
             if (keepName) list[idx].name = keepName;
         }
         else list.unshift(station);
@@ -1802,7 +1835,7 @@ const FT_PRO = (function () {
     }
 
     return {
-        createScrollbar,
+        createScrollbar, supersedePlayback, artworkSource,
         DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_WORDBREAK, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
         IDC_ARROW, IDC_HAND, MF_STRING, MF_CHECKED, MF_SEPARATOR,
         RGB, RGBA, blendCol, withAlpha, THEME, getThemePreset, applyThemePreset, DPI_SCALE, scalePx,

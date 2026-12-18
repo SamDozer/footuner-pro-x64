@@ -333,6 +333,7 @@ function syncPresetLogos(force) {
 }
 
 function on_notify_data(name, info) {
+    if (name === 'footuner_play_intent') { FT_PRO.supersedePlayback(); return; }
     if (name === 'footuner_reload_stations') {
         syncPresetLogos(true);
         logoCache.clear();
@@ -358,6 +359,7 @@ function on_notify_data(name, info) {
 
 function on_playback_new_track() { syncActive(); window.Repaint(); }
 function on_playback_stop(reason) {
+    if (reason === 0 || reason === 3) FT_PRO.supersedePlayback();
     if (reason === 2) return;
     syncActive();
     window.Repaint();
