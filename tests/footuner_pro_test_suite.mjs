@@ -3314,13 +3314,13 @@ test('82. v2.50 Broadcast Log Today-in-Numbers stats, Time-Jump filter, and TOP 
   assert.match(txt, /Black Sabbath/);
 });
 
-test('83. v3.0.0 release hygiene: version 3.0.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
+test('83. v3.1.0 release hygiene: version 3.1.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
   const themeJs = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'), 'utf8');
-  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.0\.0'/);
+  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.1\.0'/);
   const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
-  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.0\.0'/);
+  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.1\.0'/);
   const manifest = fs.readFileSync(path.join(ROOT, 'tools/setup_launcher.manifest'), 'utf8');
-  assert.match(manifest, /version="3\.0\.0\.0"/);
+  assert.match(manifest, /version="3\.1\.0\.0"/);
 
   // Every Pro JS panel must stay pure ASCII (using \uXXXX escapes) to prevent JSplitter CP1252 mojibake
   const proDir = path.join(ROOT, 'profile/themes/footuner/js/pro');
@@ -4043,4 +4043,33 @@ test('Slow playlist resolution can save the station but cannot steal newer playb
     xhr.onreadystatechange();
     assert.equal(env.metrics.addLocationsAsyncCalls.length,1);
     assert.equal(env.metrics.addLocationsAsyncCalls[0].paths[0],'https://fast.example/live');
+});
+
+test('A failed automatic retry schedules the next backoff step and the budget ends after three', () => {
+    const env = createProSandbox({isPlaying:false,nowPlaying:null});
+    const p = env.sandbox;
+    p.include(path.join(ROOT,'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+    const run = code => vm.runInContext(code, env.ctx);
+    run("liveRadioTrack=true; curStation={name:'Test',url:'https://radio.example/live'}; connectedAt=Date.now()-120000");
+    const delays = [];
+    for (let i = 0; i < 4; i++) {
+        p.on_playback_stop(1);
+        if (run('reconnectTimer') === null) break;
+        const timer = env.metrics.activeTimeouts.get(run('reconnectTimer'));
+        delays.push(timer.ms);
+        timer.fn();                       // retry fires: playStation sets the connecting status
+        assert.ok(run('tune'), 'a retry shows the connecting status');
+    }
+    assert.deepEqual(delays, [2000, 4000, 8000], 'each failed retry schedules the next step, then stops');
+    p.on_playback_new_track();
+    assert.equal(run('reconnecting'), false);
+    p.on_script_unload();
+});
+
+test('TuneIn, Live365 and Icecast adds use the async addDirectStation callback', () => {
+    for (const f of ['tunein', 'live365', 'icecast']) {
+        const src = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js', f + '.js'), 'utf8');
+        assert.ok(!/=\s*FT_PRO\.addDirectStation\(/.test(src), f + '.js must not use a synchronous return value');
+        assert.ok(/FT_PRO\.addDirectStation\([\s\S]*?,\s*(?:true|i === 0),\s*added\s*=>/.test(src), f + '.js must pass a completion callback');
+    }
 });

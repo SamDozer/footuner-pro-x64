@@ -295,18 +295,17 @@ function live3652mtag(station) {
     if (!station || !station.url) return;
     // Zero-binary pure-JS fallback for clean GitHub clones without optional ffprobe.exe / jq.exe
     if ((!utils.FileTest(ffprobe_exe, 'e') || !utils.FileTest(jq_exe, 'e')) && typeof FT_PRO !== 'undefined' && typeof FT_PRO.addDirectStation === 'function') {
-        const added = FT_PRO.addDirectStation({
+        FT_PRO.addDirectStation({
             id: station.mount_id || '',
             name: station.name || 'Radio Station',
             url: station.url,
             genre: station.genres || 'Live365',
             logo: '',
-        }, true);
-        if (added) {
-            statustext = "Added: " + added.name;
+        }, true, added => {
+            statustext = added ? "Added: " + added.name : "Failed to add station";
             window.NotifyOthers("tunein", statustext);
-            return;
-        }
+        });
+        return;
     }
     statustext = "Processing... " + station.url + "\n";
     window.NotifyOthers("tunein", statustext);

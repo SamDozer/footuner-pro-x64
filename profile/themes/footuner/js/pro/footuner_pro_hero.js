@@ -1921,7 +1921,7 @@ function on_mouse_lbtn_up(x, y) {
         window.Repaint();
         if (pick && pick.station) {
             playStation(pick.station);
-
+            try { window.NotifyOthers('notify', 'Tuned ' + pick.label + ' MHz: ' + pick.station.name); } catch (e) {}
         }
         return;
     }
@@ -2046,6 +2046,8 @@ function on_mouse_rbtn_up(x, y) {
 
 let autoReconnect = window.GetProperty('ft_auto_reconnect', true);
 let reconnectTimer = null, reconnectAttempts = 0, connectedAt = 0, reconnectKey = '', liveRadioTrack = false;
+// True while an automatic retry is the tune in progress, so a failed retry can schedule the next one.
+let reconnecting = false, reconnectStarting = false, reconnectStation = null;
 
 function cancelReconnect() {
     if (reconnectTimer !== null) clearTimeout(reconnectTimer);
@@ -2054,15 +2056,18 @@ function cancelReconnect() {
 
 // Only retry a live catalog stream at EOF. Respect user stops and playlist changes.
 function scheduleReconnect(station) {
-    if (!autoReconnect || !station || !/^https?:\/\//i.test(station.url) || tune || reconnectTimer !== null) return;
-    if (station.url !== reconnectKey || Date.now() - connectedAt > 60000) reconnectAttempts = 0;
+    if (!station && reconnecting) station = reconnectStation; // a failed retry leaves no station in the panel
+    if (!autoReconnect || !station || !/^https?:\/\//i.test(station.url) || (tune && !reconnecting) || reconnectTimer !== null) return;
+    if (!reconnecting && (station.url !== reconnectKey || Date.now() - connectedAt > 60000)) reconnectAttempts = 0;
     reconnectKey = station.url;
-    if (reconnectAttempts >= 3) return;
+    reconnectStation = station;
+    if (reconnectAttempts >= 3) { reconnecting = false; return; }
     const delay = 2000 * (1 << reconnectAttempts++);
     reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
-        if (!autoReconnect || tune || fb.IsPlaying || fb.IsPaused) return;
-        playStation(station, true);
+        if (!autoReconnect || (tune && !reconnecting) || fb.IsPlaying || fb.IsPaused) return;
+        reconnectStarting = true;
+        try { playStation(station, true); } finally { reconnectStarting = false; }
     }, delay);
 }
 
@@ -2079,6 +2084,7 @@ function receiveTuneStatus(data, station) {
     if (!data || !data.id) return;
     if (data.state === 'connecting') {
         cancelReconnect();
+        reconnecting = reconnectStarting;
         clearTuneStatus();
         tune = { id: data.id, name: data.name, key: data.key, station, state: 'Connecting' };
         tuneTimer = setTimeout(() => {
@@ -2135,6 +2141,7 @@ function on_playback_starting() {
 
 function on_playback_new_track() {
     cancelReconnect();
+    reconnecting = false;
     connectedAt = Date.now();
     if (tune) clearTuneStatus();
     curReverse = 0;
@@ -2174,6 +2181,7 @@ function on_playback_stop(reason) {
     cancelReconnect();
     if (reason === 0 || reason === 3) {
         reconnectAttempts = 0;
+        reconnecting = false;
         if (tune) clearTuneStatus();
     }
     if (reason === 1 && liveRadioTrack) scheduleReconnect(curStation);
@@ -2200,7 +2208,7 @@ function on_locations_added(taskId, handles) {
 }
 
 function on_notify_data(name, info) {
-    if (name === 'footuner_play_intent') { FT_PRO.supersedePlayback(); cancelReconnect(); if (tune) clearTuneStatus(); return; }
+    if (name === 'footuner_play_intent') { FT_PRO.supersedePlayback(); cancelReconnect(); reconnecting = false; if (tune) clearTuneStatus(); return; }
     if (name === 'footuner_tuning') {
         try { receiveTuneStatus(JSON.parse(info)); } catch (e) {}
         return;

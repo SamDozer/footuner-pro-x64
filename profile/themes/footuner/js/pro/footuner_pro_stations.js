@@ -158,6 +158,7 @@ function scanHttpGet(url, cb) {
     try {
         if (!xhr) xhr = new ActiveXObject('Microsoft.XMLHTTP');
         xhr.open('GET', url, true);
+        try { xhr.setRequestHeader('User-Agent', 'FooTunerPro/' + FT_PRO.APP_VERSION); } catch (e) {}
         xhr.onreadystatechange = function () {
             if (done || xhr.readyState !== 4) return;
             let status = 0, body = '';
@@ -907,7 +908,6 @@ function _ftStationsBaseMouseUp(x, y) {
     }
     const idx = rowIndexAt(x, y);
     if (idx >= 0 && wasTarget === ('row:' + idx)) {
-        keyRow = idx;
         activateDirectoryRow(displayRows[idx]);
     }
 }
@@ -1154,7 +1154,7 @@ function on_char(code) {
 function on_key_down(vkey) {
     const ctrl = (typeof utils.IsKeyPressed === 'function') ? !!utils.IsKeyPressed(0x11) : false;
     if (_crbUi.open) return;
-    if (vkey === 27 && scanActive) { stopScan(false); return; }
+    if (vkey === 27 && scanActive && !searchFocused) { stopScan(false); return; }
     if (!searchFocused) {
         if (vkey === 116) { scanLiveDial(ctrl); return; } // F5 / Ctrl+F5
         if (!ctrl && [38, 40, 36, 35, 33, 34].includes(vkey) && displayRows.length) {

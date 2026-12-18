@@ -2,6 +2,34 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v3.1.0] - 2026-12-18
+
+Stability release. Station switching, reconnects, scans, station logos and small laptop windows are fixed, and FooTuner has a new logo.
+
+### New logo
+- A new vector FooTuner logo replaces the old badge. It appears in the header, on the Hero standby screen, in the Setup window and on the Desktop and Start Menu shortcuts. The source files are `docs/logo.svg` and `docs/logo-small.svg`.
+
+### Fixed
+- **The last station you pick is the one that plays.** A slow add, a playlist link or a preset click that finishes late can no longer start a station you already moved on from. This holds across the directory, QuickPresets, the receiver, the console and the header. Stop now cancels anything still waiting to start.
+- **Adding a `.pls` / `.m3u` link no longer freezes the panel.** The link is read in the background. TuneIn, Live365, Icecast, Radio Browser and `+ Stream` all use the same path.
+- **Live streams reconnect after an unexpected end.** FooTuner retries up to three times, after 2, 4 and 8 seconds. Stop, picking another station or a playlist advance cancels the retry. Turn it off with `Reconnect interrupted live radio` in the receiver right-click menu.
+- **SCAN can be stopped, and it no longer piles up requests.** STOP keeps the results already found and aborts the pending requests where Windows allows it. Stations that share one metadata address share one request. Song labels expire after two minutes.
+- **Spotify stays reachable on laptops.** It now has a place in the receiver's action row at narrow widths (`SP` when space is very tight), and a `...` button opens the actions that no longer fit.
+- **Dial stations that share a frequency can all be chosen.** Right-click the dial to pick one. The readout shows which one you are on, for example `2/3`.
+- **Scrollbars can be dragged** in the directory, Radio Browser, History and Charts, Lyrics, Artist, Console and the overlay menus. Clicking the track pages up and down, and neither action starts a station.
+- **Small windows no longer clip the directory header or the receiver.** The directory header, search box and list shrink cleanly, and the Radio Browser list fits short panels.
+
+### Added
+- **Connecting, buffering and retry feedback.** The receiver shows each state and a `RETRY` button if the station is slow or fails.
+- **Scan choices.** SCAN covers the next 24 eligible stations. Right-click the directory for a full scan or Light scan (12 stations, two requests at a time). In the directory, `F5` runs a quick scan, `Ctrl+F5` a full scan and `Esc` stops it. A progress bar and `done/total` count show how far a scan has got.
+- **Keyboard control in the directory.** Arrows, Home, End, Page Up/Down and Enter.
+- **Station logos you control.** Right-click a station to set, change or remove its logo, or to fetch its icon from the Radio Browser favicon or the station website. Missing icons are also fetched on first play over HTTPS. Turn that off with `Fetch missing icons on playback`. Your own logo is never replaced, and matching QuickPresets follow.
+- **Radio Browser ranking option.** List lossless formats first, then higher bitrates. Only the result order changes.
+- **Performance tools.** `tools/measure_footuner.ps1` samples a running FooTuner for CPU, memory and handles. A Node soak test runs thousands of simulated scan and cancel cycles.
+
+### Changed
+- The station catalog is no longer re-read when its file has not changed.
+
 ## [v3.0.0] - 2026-12-16
 
 **Major community collaboration release!** A massive thank you to **zeremy (`smoralis`)** — creator of the original FooTuner — who built and contributed the themed overlay menu engine, the new themed `CONSOLE` tab, the themed `+ Stream` popup, the `foobar2000 Menu...` integration, and 22 automated overlay tests, plus the UX review that shaped `v3.0.0`.
@@ -78,7 +106,7 @@ Special thanks to **zeremy (`smoralis`)** — creator of the original FooTuner �
 - **Optional ESLyric lyrics panel.** A new setup checkbox, off by default, puts [ESLyric](https://github.com/ESLyric/release) 1.0.7.0 in the LYRICS tab instead of FooTuner's panel. FooTuner passes it each song it knows or identifies (live APIs or Shazam), so ESLyric shows lyrics for radio streams too. ESLyric is not code-signed: when Windows Smart App Control is on, setup greys out the checkbox and skips it. Suggested by smoralis.
 
 ### Fixed
-- **Setup no longer stops another FooTuner's media-key helper.** Installing into one foobar2000 used to close `FooTuner_SMTC.exe` for every FooTuner on the PC; it now closes only the copy it installs into.
+- **Setup no longer stops another FooTuner's Windows media-controls helper.** Installing into one foobar2000 used to close `FooTuner_SMTC.exe` for every FooTuner on the PC; it now closes only the copy it installs into.
 
 ## [v2.11.0] - 2026-12-11
 

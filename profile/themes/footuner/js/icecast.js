@@ -314,19 +314,18 @@ function ic2mtag(urlOrStation) {
     // Zero-binary pure-JS fallback for clean GitHub clones without optional ffprobe.exe / jq.exe
     if ((!utils.FileTest(ffprobe_exe, 'e') || !utils.FileTest(jq_exe, 'e')) && typeof FT_PRO !== 'undefined' && typeof FT_PRO.addDirectStation === 'function') {
         const rawType = stationObj && stationObj.type ? String(stationObj.type).split('/').pop() : '';
-        const added = FT_PRO.addDirectStation({
+        FT_PRO.addDirectStation({
             name: stationObj && stationObj.name ? stationObj.name : '',
             url: url,
             genre: (stationObj && stationObj.genre) ? stationObj.genre : 'Icecast',
             format: rawType,
             bitrate: (stationObj && stationObj.bitrate) ? String(stationObj.bitrate) : '',
             logo: '',
-        }, true);
-        if (added) {
-            statustext = "Added: " + added.name;
+        }, true, added => {
+            statustext = added ? "Added: " + added.name : "Failed to add station";
             window.NotifyOthers("tunein", statustext);
-            return;
-        }
+        });
+        return;
     }
     statustext = "Processing... " + url + "\n";
     window.NotifyOthers("tunein", statustext);
