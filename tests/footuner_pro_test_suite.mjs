@@ -3314,13 +3314,13 @@ test('82. v2.50 Broadcast Log Today-in-Numbers stats, Time-Jump filter, and TOP 
   assert.match(txt, /Black Sabbath/);
 });
 
-test('83. v3.1.0 release hygiene: version 3.1.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
+test('83. v3.1.1 release hygiene: version 3.1.1 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
   const themeJs = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'), 'utf8');
-  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.1\.0'/);
+  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.1\.1'/);
   const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
-  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.1\.0'/);
+  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.1\.1'/);
   const manifest = fs.readFileSync(path.join(ROOT, 'tools/setup_launcher.manifest'), 'utf8');
-  assert.match(manifest, /version="3\.1\.0\.0"/);
+  assert.match(manifest, /version="3\.1\.1\.0"/);
 
   // Every Pro JS panel must stay pure ASCII (using \uXXXX escapes) to prevent JSplitter CP1252 mojibake
   const proDir = path.join(ROOT, 'profile/themes/footuner/js/pro');
@@ -3950,6 +3950,9 @@ test('Website icons load lazily and never replace a manual logo', () => {
     let job;
     p.utils.DownloadFileAsync = (url,path) => { job = {url,path}; };
     run("allStations[0].homepage='https://radio.example/about'; allStations[0].logo=''; FT_PRO.saveCatalog(allStations); fetchStationLogo(allStations[0],false)");
+    assert.equal(job,undefined,'Icon fetching on playback is off by default');
+    assert.equal(run("window.GetProperty('ft_fetch_icons', false)"),false);
+    run('autoLogos = true; fetchStationLogo(allStations[0],false)');
     assert.equal(job.url,'https://radio.example/favicon.ico');
     env.writtenFiles.set(job.path,'image');
     p.on_download_file_done(job.path,true);

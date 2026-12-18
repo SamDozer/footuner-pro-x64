@@ -2,6 +2,11 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v3.1.1] - 2026-12-18
+
+### Changed
+- **Station icons are no longer fetched on first play unless you turn it on.** v3.1.0 fetched a missing icon from the Radio Browser favicon URL or the station website the first time you played a station, which contacts those sites without being asked. The setting is now off. Turn it on with `Fetch missing icons on playback` in the directory right-click menu. `Fetch directory or website icon` still fetches one icon on request, and the setting resets to off for everyone who ran v3.1.0.
+
 ## [v3.1.0] - 2026-12-18
 
 Stability release. Station switching, reconnects, scans, station logos and small laptop windows are fixed, and FooTuner has a new logo.

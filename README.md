@@ -13,7 +13,7 @@
 [![Tests: 113 Passing](https://img.shields.io/badge/Tests-113%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
 
-> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v3.1.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics, optional `foo_utag` and optional **Pano Scrobbler**), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
+> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v3.1.1.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics, optional `foo_utag` and optional **Pano Scrobbler**), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
 
 > **Built Together With zeremy (`smoralis`):** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** by **[smoralis / zeremy](https://github.com/smoralis/footuner)** — and **v3.0.0** directly incorporates zeremy's own contributed **themed overlay menu engine**, **themed `CONSOLE` tab**, **themed `+ Stream` popup**, and **`foobar2000 Menu...`** integration, alongside his ongoing testing, bug reports, and UX feedback. Huge thank you, zeremy!
 
@@ -43,7 +43,7 @@
   - **`EXPORT`** button to save detected ICY & identified track history to human-readable **`.txt`** or **`.csv`**.
 - **Station scans.** Click SCAN for the next 24 eligible stations. STOP keeps completed results. Right-click the directory to scan the entire eligible catalog or use Light scan (12 stations per batch, two concurrent requests instead of four). A full scan may take minutes. Song results expire after two minutes. Up to 128 recent labels are kept in panel properties with timestamps and hashed station keys.
 - **Directory shortcuts.** With focus in the directory, use F5 for a quick scan, Ctrl+F5 for a full scan and Esc to stop. Use Ctrl+F to filter by station, genre or song. Outside the search box, navigate with arrows, Home, End and Page Up/Down. Enter plays a station or expands a group.
-- **Station icons.** Playback can fetch a missing icon from the Radio Browser favicon URL or the station website over HTTPS. Disable this in the directory context menu to avoid those requests. Right-click to fetch an icon, set a local file or remove it. Keep manual files in place. Changes propagate to matching QuickPresets.
+- **Station icons.** When you turn on Fetch missing icons on playback in the directory context menu (off by default), playback fetches a missing icon from the Radio Browser favicon URL or the station website over HTTPS. Right-click to fetch an icon, set a local file or remove it. Keep manual files in place. Changes propagate to matching QuickPresets.
 - **Receiver.** Spotify stays in the compact action row (SP at very small widths). The ellipsis opens additional actions. Right-click a shared dial frequency to choose a station. The receiver menu toggles automatic reconnection after a live stream ends. Short repeated drops use delays of 2, 4 and 8 seconds. Explicit stops, other selections and playlist advances cancel recovery. RETRY is available for a failed or slow tune.
 - **Radio Browser.** The optional directory setting lists advertised lossless formats first, then higher bitrates. This changes result ordering only. Identical names do not guarantee identical programs or quality.
 - **PyRadio CSV & M3U8 Import / Export (Zero External Binaries Needed):**
@@ -93,7 +93,7 @@
 
 You do **not** need foobar2000 already, PowerShell commands, or manual plugin hunting:
 
-1. Download and unzip **[FooTuner-Pro-x64-v3.1.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere.
+1. Download and unzip **[FooTuner-Pro-x64-v3.1.1.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere.
 2. **Double-click `Setup_FooTuner.exe`** (or `Setup_FooTuner.bat`) and press **Install**.
 
 The exe is not code-signed, so Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or use the `.bat`. The Per-Monitor V2 DPI-aware dark setup window gives you two clean options:

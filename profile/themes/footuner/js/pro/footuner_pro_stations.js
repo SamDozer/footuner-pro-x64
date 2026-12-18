@@ -967,7 +967,7 @@ function removeStationFromCatalog(st) {
 }
 
 // Fetch only selected stations, never the entire catalog at startup.
-let autoLogos = window.GetProperty('ft_auto_logos', true);
+let autoLogos = window.GetProperty('ft_fetch_icons', false);
 const logoJobs = new Map(), missedLogos = new Set();
 function fetchStationLogo(st, manual) {
     if (!st || st.logo || (!manual && (!autoLogos || st.logoDisabled)) || logoJobs.size >= 3) return;
@@ -1108,7 +1108,7 @@ function _ftStationsBaseMouseRight(x, y) {
     else if (choice === 19 && st) fetchStationLogo(st, true);
     else if (choice === 20) {
         autoLogos = !autoLogos;
-        window.SetProperty('ft_auto_logos', autoLogos);
+        window.SetProperty('ft_fetch_icons', autoLogos);
     }
     else if (choice === 11) scanLiveDial();
     else if (choice === 18 && !scanActive) scanLiveDial(true);
