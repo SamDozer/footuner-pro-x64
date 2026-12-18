@@ -319,7 +319,26 @@ function on_mouse_rbtn_up(x, y) {
     return true;
 }
 
+function syncPresetLogos(force) {
+    const catalog = loadCatalog(force);
+    let changed = false;
+    for (const preset of presets) {
+        if (!preset || !preset.url) continue;
+        const station = catalog.find(s => s && urlsMatch(s.url, preset.url));
+        if (!station || (!force && !station.logo) || (station.logo || '') === (preset.logo || '')) continue;
+        preset.logo = station.logo || '';
+        changed = true;
+    }
+    if (changed) savePresets();
+}
+
 function on_notify_data(name, info) {
+    if (name === 'footuner_reload_stations') {
+        syncPresetLogos(true);
+        logoCache.clear();
+        window.Repaint();
+        return;
+    }
     if (name === 'footuner_theme_changed') {
         applyThemePreset(info, false);
         window.Repaint();
@@ -347,6 +366,7 @@ function on_locations_added(taskId, handles) { handleLocationsAdded(taskId, hand
 function on_script_unload() { logoCache.clear(); }
 
 loadPresets();
+syncPresetLogos(false);
 syncActive();
 
 // Overlay popup menus (see footuner_pro_menu.js)

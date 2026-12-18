@@ -35,6 +35,7 @@ let lastMouseY = -1;
 let activeUrl = '';
 let scanActive = false;
 let scanPending = 0;
+let scanTotal = 0, scanCompleted = 0;
 let scanSeq = 0;
 const liveNowPlaying = new Map();
 const pendingScanHttp = new Map();
@@ -163,6 +164,8 @@ function scanLiveDial() {
     const requests = Array.from(groups.entries());
     const mySeq = ++scanSeq;
     liveNowPlaying.clear();
+    scanTotal = queue.length;
+    scanCompleted = 0;
     scanPending = requests.length;
     scanActive = scanPending > 0;
     flushScanRows();
@@ -174,6 +177,7 @@ function scanLiveDial() {
             scanHttpGet(url, (status, body) => {
                 if (mySeq !== scanSeq) return;
                 running--;
+                scanCompleted += jobs.length;
                 if (status >= 200 && status < 300 && body) {
                     for (const { plan, station, key } of jobs) {
                         try {
@@ -315,7 +319,8 @@ function syncActiveUrl() {
 // Header owns network / station-processing actions; this panel owns the graphics.
 // -----------------------------------------------------------------------------
 const _crbUi = { open:false, levels:[], hover:-1, stations:[], title:'Radio Browser', page:0, scroll:0, stationMode:false, error:'' };
-const _crbUiMinW = scalePx(236), _crbUiMaxW = scalePx(560), _crbUiRow = scalePx(26), _crbUiSep = scalePx(9), _crbUiHead = scalePx(32), _crbUiPad = scalePx(4), _crbUiMax = 16;
+const _crbUiMinW = scalePx(236), _crbUiMaxW = scalePx(560), _crbUiRow = scalePx(26), _crbUiSep = scalePx(9), _crbUiHead = scalePx(32), _crbUiPad = scalePx(4);
+let _crbUiMax = 16;
 const _crbUiFont = makeFont(11, false);
 const _crbUiBold = makeFont(11, true);
 function _crbUiRowH(it) { return (it && it.separator) ? _crbUiSep : _crbUiRow; }
@@ -420,7 +425,13 @@ function _crbUiHit(x,y) {
     }
     return null;
 }
+const browserScroll = FT_PRO.createScrollbar(value => {
+    const level = _crbUi.levels[_crbUi.levels.length - 1];
+    if (level) { level.scroll = value; level.hover = -1; }
+});
+
 function _crbUiPaint(gr) {
+    browserScroll.reset();
     if(!_crbUi.open)return;
     const root=_crbUiViewRoot();
     const rowRule=withAlpha(THEME.borderSoft,120);
@@ -459,6 +470,10 @@ function _crbUiPaint(gr) {
             if(it.hint)gr.GdiDrawText(it.hint,_crbUiFont,THEME.textMuted,x+w-12-arrowW-hintW,ry,hintW,rh,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
             if(it.submenu)gr.GdiDrawText('\u25B8',_crbUiBold,isHot?THEME.accent:THEME.amber,x+w-24,ry,16,rh,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
             ry+=rh;
+        }
+        if (l === _crbUi.levels.length - 1 && a.items.length > _crbUiMax) {
+            const top = y + _crbUiHead + _crbUiPad;
+            browserScroll.draw(gr, x + w, top, ry - top, _crbUiMax, a.items.length, scroll);
         }
         if(a.items.length>_crbUiMax)gr.GdiDrawText('Scroll for more ('+(scroll+1)+'-'+(scroll+n)+'/'+a.items.length+')',_crbUiFont,THEME.textMuted,x+10,y+h-scalePx(16),w-20,scalePx(14),DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
     }
@@ -502,27 +517,49 @@ function _crbUiNotify(name,info){if(name==='footuner_crb_ui_open'){_crbInside=fa
 function on_size(w, h) {
     ww = w || window.Width;
     wh = h || window.Height;
-    searchRect = { x: 10, y: scalePx(34), w: Math.max(40, ww - 20), h: scalePx(32) };
+    _crbUiMax = Math.max(1, Math.min(16, Math.floor((wh - _crbUiHead - 2 * _crbUiPad - scalePx(16) - 16) / _crbUiRow)));
+    for (const level of _crbUi.levels) {
+        level.scroll = Math.min(level.scroll || 0, Math.max(0, level.items.length - _crbUiMax));
+    }
+    const inset = scalePx(10);
+    searchRect = { x: inset, y: scalePx(34), w: Math.max(1, ww - 2 * inset), h: scalePx(32) };
     clearRect = { x: searchRect.x + searchRect.w - scalePx(28), y: searchRect.y + 3, w: scalePx(24), h: Math.max(16, searchRect.h - 6) };
-    groupBtnRect = { x: Math.max(10, ww - scalePx(52)), y: scalePx(7), w: scalePx(42), h: scalePx(21) };
-    scanBtnRect = { x: Math.max(10, groupBtnRect.x - scalePx(48)), y: scalePx(7), w: scalePx(44), h: scalePx(21) };
+    const showGroup = ww >= scalePx(172);
+    groupBtnRect = { x: ww - inset - (showGroup ? scalePx(42) : 0), y: scalePx(7), w: showGroup ? scalePx(42) : 0, h: scalePx(21) };
+    scanBtnRect = { x: groupBtnRect.x - scalePx(showGroup ? 50 : 46), y: scalePx(7), w: scalePx(46), h: scalePx(21) };
     clampScroll();
 }
 
+const panelScroll = FT_PRO.createScrollbar(value => {
+    scrollY = value;
+});
+
 function _ftStationsBasePaint(gr) {
+    panelScroll.reset();
     gr.FillSolidRect(0, 0, ww, wh, THEME.surface1);
     gr.FillSolidRect(ww - 1, 0, 1, wh, THEME.borderSoft);
     if (ww < 60 || wh < 60) return;
 
     // 1. Header section title + count + SCAN + collapsible-groups toggle + recessed search bay
     gr.SetSmoothingMode(0);
-    const showScan = ww >= 210;
-    const countRight = (showScan ? scanBtnRect.x : groupBtnRect.x) - 6;
-    const countW = ww >= 255 ? 54 : 0;
-    const titleW = Math.max(20, countRight - countW - 14);
-    gr.GdiDrawText('STATION DIRECTORY', fSection, THEME.textSecondary, 12, 8, titleW, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    if (countW > 0) {
-        gr.GdiDrawText(filteredStations.length + '/' + allStations.length, fSection, THEME.amber, countRight - countW, 8, countW, 20, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    const showScan = scanBtnRect.x >= scalePx(8);
+    const left = searchRect.x;
+    const right = showScan ? scanBtnRect.x - scalePx(6) : ww - left;
+    const count = scanActive ? scanCompleted + '/' + scanTotal : filteredStations.length + '/' + allStations.length;
+    const countW = Math.ceil(gr.CalcTextWidth(count, fSection)) + scalePx(4);
+    const showCount = right - left >= countW + (scanActive ? 0 : scalePx(70));
+    const titleW = right - left - (showCount ? countW + scalePx(6) : 0);
+    const title = titleW >= gr.CalcTextWidth('STATION DIRECTORY', fSection) ? 'STATION DIRECTORY' : 'STATIONS';
+    if (titleW >= gr.CalcTextWidth(title, fSection)) {
+        gr.GdiDrawText(title, fSection, THEME.textSecondary, left, scanBtnRect.y, titleW, scanBtnRect.h, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    }
+    if (showCount) {
+        gr.GdiDrawText(count, fSection, THEME.amber, right - countW, scanBtnRect.y, countW, scanBtnRect.h, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    }
+    if (scanActive && scanTotal) {
+        const y = searchRect.y - scalePx(4);
+        gr.FillSolidRect(left, y, searchRect.w, scalePx(2), THEME.border);
+        gr.FillSolidRect(left, y, Math.floor(searchRect.w * scanCompleted / scanTotal), scalePx(2), THEME.amber);
     }
     if (showScan) {
         const hasLive = liveNowPlaying.size > 0;
@@ -536,7 +573,7 @@ function _ftStationsBasePaint(gr) {
         );
         gr.GdiDrawText(scanActive ? 'STOP' : 'SCAN', fGroupBtn, scanActive ? THEME.amber : (hasLive || hotScanBtn ? THEME.textPrimary : THEME.textSecondary), scanBtnRect.x, scanBtnRect.y, scanBtnRect.w, scanBtnRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
-    if (ww >= 150) {
+    if (groupBtnRect.w > 0) {
         drawBevelButton(
             gr,
             groupBtnRect.x, groupBtnRect.y, groupBtnRect.w, groupBtnRect.h,
@@ -552,7 +589,7 @@ function _ftStationsBasePaint(gr) {
     gr.DrawRect(searchRect.x, searchRect.y, searchRect.w - 1, searchRect.h - 1, 1,
         (searchFocused || filterQuery) ? THEME.accent : (hotSearch ? THEME.textSecondary : THEME.border));
     const searchTextW = Math.max(10, searchRect.w - (filterQuery ? 34 : 18));
-    const searchTxt = filterQuery ? filterQuery : (searchFocused ? '' : 'Filter stations or genres...');
+    const searchTxt = filterQuery ? filterQuery : (searchFocused ? '' : (ww < scalePx(240) ? 'Filter...' : 'Station, genre or song...'));
     if (searchTxt) {
         gr.GdiDrawText(searchTxt, fSearch, filterQuery ? THEME.textPrimary : THEME.textMuted,
             searchRect.x + 10, searchRect.y, searchTextW, searchRect.h,
@@ -630,12 +667,13 @@ function _ftStationsBasePaint(gr) {
             // Large crisp pre-scaled station logo frame (60x60)
             const thumbX = cx + 10;
             const thumbY = cy + Math.floor((ch - THUMB_SZ) / 2);
-            const logoEntry = getCachedLogo(logoCache, s.logo, thumbInner, thumbInner);
+            const showLogo = cw >= scalePx(180);
+            const logoEntry = showLogo && getCachedLogo(logoCache, s.logo, thumbInner, thumbInner);
             if (logoEntry) {
                 gr.FillSolidRect(thumbX - 1, thumbY - 1, THUMB_SZ + 2, THUMB_SZ + 2, THEME.canvas);
                 gr.DrawRect(thumbX - 1, thumbY - 1, THUMB_SZ + 1, THUMB_SZ + 1, 1, isActive ? THEME.accent : THEME.border);
                 drawBitmapFit(gr, logoEntry, thumbX + 2, thumbY + 2, thumbInner, thumbInner);
-            } else {
+            } else if (showLogo) {
                 const c = colorFromString(s.name);
                 gr.FillSolidRect(thumbX, thumbY, THUMB_SZ, THUMB_SZ, THEME.canvas);
                 gr.DrawRect(thumbX, thumbY, THUMB_SZ - 1, THUMB_SZ - 1, 1, withAlpha(c, 150));
@@ -643,7 +681,7 @@ function _ftStationsBasePaint(gr) {
             }
 
             // Name + Genre/Bitrate/Format subtitle (high-visibility typography)
-            const tx = thumbX + THUMB_SZ + 12;
+            const tx = showLogo ? thumbX + THUMB_SZ + scalePx(12) : thumbX;
             const tw = Math.max(20, cx + cw - tx - 10);
             const subParts = [];
             if (s.online === false) subParts.push('Offline');
@@ -669,18 +707,16 @@ function _ftStationsBasePaint(gr) {
 
     // 3. Sleek dark scrollbar thumb
     if (hasScroll) {
-        const thumbH = Math.max(24, Math.min(viewH, Math.round((viewH / totalListH) * viewH)));
-        const thumbY = viewY + Math.round((scrollY / Math.max(1, totalListH - viewH)) * Math.max(0, viewH - thumbH));
-        gr.FillSolidRect(ww - 7, thumbY, 4, thumbH, THEME.textMuted);
+        panelScroll.draw(gr, ww, viewY, viewH, viewH, totalListH, scrollY);
     }
 }
 
 
 function on_paint(gr) { _ftStationsBasePaint(gr); _crbUiPaint(gr); }
-function on_mouse_move(x,y) { if(_crbUi.open){_crbUiMouseMove(x,y);return;} _ftStationsBaseMouseMove(x,y); }
-function on_mouse_leave() { if(_crbUi.open){_crbInside=false;return;} _ftStationsBaseMouseLeave(); }
-function on_mouse_lbtn_down(x,y) { if(_crbUi.open)return; _ftStationsBaseMouseDown(x,y); }
-function on_mouse_lbtn_up(x,y) { if(_crbUi.open){_crbUiMouseUp(x,y);return;} _ftStationsBaseMouseUp(x,y); }
+function on_mouse_move(x,y) { if(_crbUi.open){if (!browserScroll.move(x,y)) _crbUiMouseMove(x,y);return;} _ftStationsBaseMouseMove(x,y); }
+function on_mouse_leave() { if(_crbUi.open){browserScroll.up();_crbInside=false;return;} _ftStationsBaseMouseLeave(); }
+function on_mouse_lbtn_down(x,y) { if(_crbUi.open){browserScroll.down(x,y);return;} _ftStationsBaseMouseDown(x,y); }
+function on_mouse_lbtn_up(x,y) { if(_crbUi.open){if (!browserScroll.up()) _crbUiMouseUp(x,y);return;} _ftStationsBaseMouseUp(x,y); }
 function on_mouse_wheel(step) { if(_crbUi.open){_crbUiWheel(step);return;} _ftStationsBaseMouseWheel(step); }
 function on_mouse_rbtn_up(x,y) { if(_crbUi.open){_crbUiClose();return true;} return _ftStationsBaseMouseRight(x,y); }
 
@@ -711,14 +747,15 @@ function inClearRect(x, y) {
 }
 
 function inGroupBtnRect(x, y) {
-    return ww >= 150 && x >= groupBtnRect.x && x <= groupBtnRect.x + groupBtnRect.w && y >= groupBtnRect.y && y <= groupBtnRect.y + groupBtnRect.h;
+    return groupBtnRect.w > 0 && x >= groupBtnRect.x && x <= groupBtnRect.x + groupBtnRect.w && y >= groupBtnRect.y && y <= groupBtnRect.y + groupBtnRect.h;
 }
 
 function inScanBtnRect(x, y) {
-    return ww >= 210 && x >= scanBtnRect.x && x <= scanBtnRect.x + scanBtnRect.w && y >= scanBtnRect.y && y <= scanBtnRect.y + scanBtnRect.h;
+    return scanBtnRect.x >= scalePx(8) && x >= scanBtnRect.x && x <= scanBtnRect.x + scanBtnRect.w && y >= scanBtnRect.y && y <= scanBtnRect.y + scanBtnRect.h;
 }
 
 function _ftStationsBaseMouseMove(x, y) {
+    if (panelScroll.move(x, y)) return;
     lastMouseX = x;
     lastMouseY = y;
     const inS = inSearchRect(x, y);
@@ -738,6 +775,7 @@ function _ftStationsBaseMouseMove(x, y) {
 }
 
 function _ftStationsBaseMouseLeave() {
+    panelScroll.up();
     downTarget = '';
     lastMouseX = -1;
     lastMouseY = -1;
@@ -753,6 +791,7 @@ function _ftStationsBaseMouseLeave() {
 }
 
 function _ftStationsBaseMouseDown(x, y) {
+    if (panelScroll.down(x, y)) return;
     if (inClearRect(x, y)) { downTarget = 'clear'; return; }
     if (inSearchRect(x, y)) { downTarget = 'search'; return; }
     if (inScanBtnRect(x, y)) { downTarget = scanActive ? 'stop_dial' : 'scan_dial'; return; }
@@ -762,6 +801,7 @@ function _ftStationsBaseMouseDown(x, y) {
 }
 
 function _ftStationsBaseMouseUp(x, y) {
+    if (panelScroll.up()) return;
     const wasTarget = downTarget;
     downTarget = '';
     if (wasTarget === 'clear' && inClearRect(x, y)) {
@@ -840,6 +880,38 @@ function removeStationFromCatalog(st) {
     return true;
 }
 
+function editStationLogo(st, remove) {
+    let path = '';
+    if (!remove) {
+        try {
+            path = String(utils.InputBox(window.ID, 'Paste the full path of a local PNG or JPG. Keep the file in this location.',
+                'Station logo - ' + st.name, st.logo || '', true) || '').trim().replace(/^"|"$/g, '');
+        } catch (e) { return; }
+        if (!path) return;
+        let image;
+        try {
+            if (/^[a-z]:[\\/].+\.(png|jpe?g|bmp|webp)$/i.test(path) && utils.FileTest(path, 'e')) image = gdi.Image(path);
+        } catch (e) {}
+        if (!image || !image.Width || !image.Height) {
+            window.NotifyOthers('notify', 'Cannot open that image. Choose a local PNG or JPG.');
+            return;
+        }
+    }
+    const list = loadCatalog(true).slice();
+    const index = list.findIndex(s => s && urlsMatch(s.url, st.url));
+    if (index < 0) return;
+    list[index] = { ...list[index], logo: path };
+    if (!saveCatalog(list)) {
+        window.NotifyOthers('notify', 'Could not save the station logo.');
+        return;
+    }
+    logoCache.delete(st.logo);
+    logoCache.delete(path);
+    reloadStations(false);
+    window.NotifyOthers('footuner_reload_stations', '1');
+    window.NotifyOthers('notify', (remove ? 'Logo removed: ' : 'Logo updated: ') + st.name);
+}
+
 function _ftStationsBaseMouseRight(x, y) {
     const idx = rowIndexAt(x, y);
     const row = idx >= 0 ? displayRows[idx] : null;
@@ -850,6 +922,8 @@ function _ftStationsBaseMouseRight(x, y) {
         m.AppendMenuItem(0, 1, 'Play "' + st.name + '"');
         m.AppendMenuItem(0, 2, 'Pin to QuickPresets');
         m.AppendMenuItem(0, 6, 'Copy Stream URL');
+        m.AppendMenuItem(0, 16, st.logo ? 'Change station logo...' : 'Set station logo...');
+        if (st.logo) m.AppendMenuItem(0, 17, 'Remove station logo');
         m.AppendMenuItem(0, 15, 'Remove "' + st.name + '" from Directory');
         m.AppendMenuItem(0x800, 0, '');
     }
@@ -880,6 +954,7 @@ function _ftStationsBaseMouseRight(x, y) {
             window.NotifyOthers('notify', 'Copied URL: ' + st.name);
         } catch (e) {}
     } else if (choice === 15 && st) removeStationFromCatalog(st);
+    else if ((choice === 16 || choice === 17) && st) editStationLogo(st, choice === 17);
     else if (choice === 11) scanLiveDial();
     else if (choice === 7) toggleGroupMode();
     else if (choice === 12) collapseAllGroups();

@@ -66,7 +66,8 @@ let lastWatchAlertKey = '';
 let lastScrobbledKey = '';
 let trackSeenAtMs = 0;
 let trackSeenLabel = '';
-let dialRect = null;
+let dialRect = null, tuneArea = null;
+let dialGroups = new Map();
 let dialScaleX = 0;
 let dialScaleW = 0;
 let dialStations = [];
@@ -96,19 +97,28 @@ function refreshDialStations() {
     }
     out.sort((a, b) => a.norm - b.norm);
     dialStations = out;
-    dialMarkers = [...new Set(out.map(entry => entry.norm))];
+    dialGroups = new Map();
+    for (const entry of out) {
+        if (!dialGroups.has(entry.norm)) dialGroups.set(entry.norm, []);
+        const group = dialGroups.get(entry.norm);
+        entry.position = group.length + 1;
+        group.push(entry);
+    }
+    dialMarkers = Array.from(dialGroups.keys());
+    dialHoverEntry = null;
 }
 
 function nearestDialStationAtX(x) {
     if (!dialStations.length) refreshDialStations();
     if (!dialStations.length || dialScaleW <= 0) return null;
     const norm = Math.max(0, Math.min(1, (x - dialScaleX) / dialScaleW));
-    let best = dialStations[0];
-    let bestDist = Math.abs(best.norm - norm);
-    for (let i = 1; i < dialStations.length; i++) {
-        const d = Math.abs(dialStations[i].norm - norm);
-        if (d < bestDist) { best = dialStations[i]; bestDist = d; }
+    let nearest = dialMarkers[0];
+    for (const marker of dialMarkers) {
+        if (Math.abs(marker - norm) < Math.abs(nearest - norm)) nearest = marker;
     }
+    const group = dialGroups.get(nearest);
+    const best = dialHoverEntry && dialHoverEntry.norm === nearest ? dialHoverEntry :
+        group.find(entry => curStation && entry.station.url === curStation.url) || group[0];
     return best;
 }
 
@@ -1343,6 +1353,7 @@ function refreshNowPlaying(force) {
 function on_size(w, h) {
     ww = w || window.Width;
     wh = h || window.Height;
+    dialRect = tuneArea = retryRect = null;
     invalidateStaticCard();
 }
 
@@ -1423,7 +1434,9 @@ function drawFmTunerDial(gr, x, y, w, h, isLive, hover) {
         const rx = x + w - rightReadoutW - 8;
         gr.FillSolidRect(rx - 5, y + 4, 1, h - 8, THEME.borderSoft);
         if (hover) {
-            const pTxt = hover.label + ' \u00B7 ' + hover.station.name;
+            const count = dialGroups.get(hover.norm).length;
+            const prefix = count > 1 ? hover.position + '/' + count + ' ' : '';
+            const pTxt = prefix + (rightReadoutW >= 150 ? hover.label + ' \u00B7 ' : '') + hover.station.name;
             gr.GdiDrawText(pTxt, fDialBold, THEME.amber, rx, y, rightReadoutW, h, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         } else if (isLive && freq) {
             const txt = rightReadoutW >= 150 ? (freq.label + ' MHz \u00B7 STEREO') : (freq.label + ' FM');
@@ -1439,7 +1452,7 @@ function drawStaticHero(gr) {
     gr.FillSolidRect(0, 0, ww, wh, THEME.canvas);
     if (ww < 120 || wh < 60) return;
 
-    const pad = 8;
+    const pad = scalePx(8);
     const cardX = pad, cardY = pad - 2;
     const cardW = ww - pad * 2, cardH = wh - pad * 2 + 2;
     if (cardW <= 4 || cardH <= 4) return;
@@ -1451,43 +1464,46 @@ function drawStaticHero(gr) {
     gr.DrawRect(cardX, cardY, cardW - 1, cardH - 1, 1, THEME.border);
 
     // 2. Recessed album / station sleeve bay on left (responsive width cap + aspect-ratio safe 1:1 blit)
+    const showArt = cardW >= scalePx(260) && cardH >= scalePx(64);
     const maxArtByW = cardW < scalePx(560) ? Math.floor(cardW * 0.28) : scalePx(162);
     const artSize = Math.max(scalePx(40), Math.min(cardH - scalePx(16), scalePx(162), maxArtByW));
     const artX = cardX + scalePx(12);
     const artY = cardY + Math.floor((cardH - artSize) / 2);
-    const activeRaw = coverImg || logoImg;
-    const innerArt = Math.max(8, artSize - 6);
-    ensureScaledArt(innerArt);
-    const activeEntry = coverScaled || logoScaled || activeRaw;
+    if (showArt) {
+        const activeRaw = coverImg || logoImg;
+        const innerArt = Math.max(8, artSize - 6);
+        ensureScaledArt(innerArt);
+        const activeEntry = coverScaled || logoScaled || activeRaw;
 
-    gr.FillSolidRect(artX, artY, artSize, artSize, THEME.canvas);
-    gr.DrawRect(artX, artY, artSize - 1, artSize - 1, 1, activeRaw ? THEME.border : THEME.borderSoft);
-    if (activeEntry) {
-        drawBitmapFit(gr, activeEntry, artX + 3, artY + 3, innerArt, innerArt);
-    } else if (!curStation) {
-        const standbyLogo = getCachedLogo(standbyLogoCache, STANDBY_LOGO_PATH, innerArt, innerArt);
-        if (standbyLogo) {
-            drawBitmapFit(gr, standbyLogo, artX + 3, artY + 3, innerArt, innerArt);
+        gr.FillSolidRect(artX, artY, artSize, artSize, THEME.canvas);
+        gr.DrawRect(artX, artY, artSize - 1, artSize - 1, 1, activeRaw ? THEME.border : THEME.borderSoft);
+        if (activeEntry) {
+            drawBitmapFit(gr, activeEntry, artX + 3, artY + 3, innerArt, innerArt);
+        } else if (!curStation) {
+            const standbyLogo = getCachedLogo(standbyLogoCache, STANDBY_LOGO_PATH, innerArt, innerArt);
+            if (standbyLogo) {
+                drawBitmapFit(gr, standbyLogo, artX + 3, artY + 3, innerArt, innerArt);
+            } else {
+                gr.GdiDrawText('FM', fInitial, THEME.textMuted, artX, artY, artSize, artSize, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            }
         } else {
-            gr.GdiDrawText('FM', fInitial, THEME.textMuted, artX, artY, artSize, artSize, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            const initTxt = initialsFromName(curStation ? curStation.name : 'FM');
+            gr.GdiDrawText(initTxt, fInitial, THEME.textMuted, artX, artY, artSize, artSize, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
-    } else {
-        const initTxt = initialsFromName(curStation ? curStation.name : 'FM');
-        gr.GdiDrawText(initTxt, fInitial, THEME.textMuted, artX, artY, artSize, artSize, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    }
 
-    if (coverImg && logoImg && artSize >= scalePx(100)) {
-        const bSz = scalePx(36);
-        const bx = artX + artSize - bSz - 5;
-        const by = artY + artSize - bSz - 5;
-        gr.FillSolidRect(bx - 1, by - 1, bSz + 2, bSz + 2, THEME.canvas);
-        gr.DrawRect(bx - 1, by - 1, bSz + 1, bSz + 1, 1, THEME.border);
-        drawBitmapFit(gr, logoBadgeScaled || logoImg, bx + 1, by + 1, bSz - 2, bSz - 2);
+        if (coverImg && logoImg && artSize >= scalePx(100)) {
+            const bSz = scalePx(36);
+            const bx = artX + artSize - bSz - 5;
+            const by = artY + artSize - bSz - 5;
+            gr.FillSolidRect(bx - 1, by - 1, bSz + 2, bSz + 2, THEME.canvas);
+            gr.DrawRect(bx - 1, by - 1, bSz + 1, bSz + 1, 1, THEME.border);
+            drawBitmapFit(gr, logoBadgeScaled || logoImg, bx + 1, by + 1, bSz - 2, bSz - 2);
+        }
     }
 
     // 3. Right receiver bay: FM Tuning Dial strip + high-contrast broadcast typography + tactile controls
-    const infoX = artX + artSize + scalePx(16);
-    const infoW = Math.max(60, cardX + cardW - scalePx(14) - infoX);
+    const infoX = showArt ? artX + artSize + scalePx(16) : cardX + scalePx(8);
+    const infoW = Math.max(1, cardX + cardW - scalePx(14) - infoX);
     const isLive = fb.IsPlaying && !fb.IsPaused;
     let cy = cardY + scalePx(10);
 
@@ -1504,7 +1520,8 @@ function drawStaticHero(gr) {
 
     // Track Title (20px bold #f8fafc, 32px descender-safe line height)
     const titleStr = curTitle || (fb.IsPlaying ? (curStation ? curStation.name : 'Live Broadcast') : 'TUNER STANDBY');
-    const titleH = scalePx(32);
+    const titleH = Math.min(scalePx(32), Math.max(1, rowY - cy));
+    tuneArea = { x: infoX, y: cy, w: infoW, h: titleH };
     gr.GdiDrawText(titleStr, fTitle, THEME.textPrimary, infoX, cy, infoW, titleH, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     cy += (roomy ? scalePx(32) : scalePx(27));
 
@@ -1571,7 +1588,7 @@ function drawStaticHero(gr) {
         const veryTight = infoW < scalePx(280);
         const starW = veryTight ? scalePx(17) : (tightRow ? scalePx(18) : scalePx(22));
         let sx = infoX;
-        for (let s = 1; s <= 5; s++) {
+        for (let s = 1; s <= 5 && infoW >= 5 * starW; s++) {
             const r = { idx: s, x: sx, y: rowY, w: starW, h: rowH };
             starRects.push(r);
             const filled = (hotStar > 0 ? s <= hotStar : s <= curRating);
@@ -1667,6 +1684,7 @@ function on_paint(gr) {
         drawStaticHero(gr);
     }
     // Draw the interactive dial independently of the cached faceplate.
+    drawTuneStatus(gr);
     if (dialRect && dialHoverEntry) drawFmTunerDial(gr, dialRect.x, dialRect.y, dialRect.w, dialRect.h, isLiveNow, dialHoverEntry);
 }
 
@@ -1837,7 +1855,7 @@ function on_mouse_move(x, y) {
     const hadDial = !!dialHoverEntry;
     dialHoverEntry = null;
     const nextStar = starAt(x, y);
-    const nextBtn = nextStar ? '' : actionAt(x, y);
+    const nextBtn = inRetry(x, y) ? 'retry' : (nextStar ? '' : actionAt(x, y));
     if (hadDial || nextStar !== hotStar || nextBtn !== hotBtn) {
         if (nextStar !== hotStar || nextBtn !== hotBtn) invalidateStaticCard();
         hotStar = nextStar;
@@ -1863,6 +1881,8 @@ function on_mouse_leave() {
 }
 
 function on_mouse_lbtn_down(x, y) {
+    retryDown = null;
+    if (inRetry(x, y)) { retryDown = tune; return; }
     if (inDialRect(x, y)) {
         dialDragging = true;
         dialHoverEntry = nearestDialStationAtX(x);
@@ -1875,6 +1895,12 @@ function on_mouse_lbtn_down(x, y) {
 }
 
 function on_mouse_lbtn_up(x, y) {
+    if (retryDown) {
+        const retry = retryDown === tune && inRetry(x, y);
+        retryDown = null;
+        if (retry) retryTune();
+        return;
+    }
     if (dialDragging) {
         dialDragging = false;
         const pick = nearestDialStationAtX(x) || dialHoverEntry;
@@ -1882,7 +1908,7 @@ function on_mouse_lbtn_up(x, y) {
         window.Repaint();
         if (pick && pick.station) {
             playStation(pick.station);
-            try { window.NotifyOthers('notify', 'Tuned ' + pick.label + ' MHz: ' + pick.station.name); } catch (e) {}
+
         }
         return;
     }
@@ -1932,6 +1958,18 @@ function on_mouse_lbtn_up(x, y) {
 }
 
 function on_mouse_rbtn_up(x, y) {
+    if (inDialRect(x, y)) {
+        const entry = nearestDialStationAtX(x);
+        const group = entry && dialGroups.get(entry.norm);
+        if (group && group.length > 1) {
+            const choices = FT_MENU.create();
+            group.forEach((item, i) => choices.AppendMenuItem(item === entry ? 8 : 0, i + 1, item.station.name));
+            choices.show(x, y, entry.label + ' MHz', id => {
+                if (group[id - 1]) playStation(group[id - 1].station);
+            });
+            return true;
+        }
+    }
     const m = FT_MENU.create();
     const lfmCfg = getLastFmConfig(false);
     const lfmConnected = !!(lfmCfg.apiKey && lfmCfg.secret && lfmCfg.sessionKey);
@@ -1987,7 +2025,73 @@ function on_mouse_rbtn_up(x, y) {
     return true;
 }
 
+let tune = null, tuneTimer = null, retryRect = null, retryDown = null;
+
+function clearTuneStatus() {
+    if (tuneTimer !== null) clearTimeout(tuneTimer);
+    tuneTimer = null;
+    tune = retryRect = retryDown = null;
+    window.Repaint();
+}
+
+function receiveTuneStatus(data, station) {
+    if (!data || !data.id) return;
+    if (data.state === 'connecting') {
+        clearTuneStatus();
+        tune = { id: data.id, name: data.name, key: data.key, station, state: 'Connecting' };
+        tuneTimer = setTimeout(() => {
+            if (tune && tune.id === data.id) receiveTuneStatus({ id: data.id, state: 'timeout' });
+        }, 15000);
+    } else if (tune && tune.id === data.id) {
+        if (tuneTimer !== null) clearTimeout(tuneTimer);
+        tuneTimer = null;
+        tune.state = data.state === 'timeout' ? 'Still waiting' : 'Connection failed';
+        tune.retry = true;
+    }
+    window.Repaint();
+}
+
+function drawTuneStatus(gr) {
+    retryRect = null;
+    if (!tune || !tuneArea) return;
+    const { x, y, w, h } = tuneArea;
+    const col = tune.retry ? THEME.danger : THEME.amber;
+    gr.FillSolidRect(x, y, w, h, THEME.surface1);
+    const actionW = tune.retry ? Math.min(w, scalePx(58)) : 0;
+    if (w > actionW + scalePx(12)) {
+        gr.GdiDrawText(tune.state + '  \u00B7  ' + tune.name, fMetaBold, col, x, y, w - actionW - scalePx(6), h,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
+    if (actionW) {
+        const rx = x + w - actionW;
+        retryRect = { x: rx, y, w: actionW, h };
+        drawBevelButton(gr, rx, y, actionW, h, THEME.surface2, col, false, null);
+        gr.GdiDrawText('RETRY', fMetaBold, THEME.textPrimary, rx, y, actionW, h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+}
+
+function inRetry(x, y) {
+    const r = retryRect;
+    return r && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+function retryTune() {
+    const station = tune.station || loadCatalog(true).find(s => s && FT_PRO.shortUrlHash(s.url) === tune.key && s.name === tune.name);
+    if (station) playStation(station, true);
+    else {
+        clearTuneStatus();
+        window.NotifyOthers('notify', 'Station unavailable. Select it again from the directory.');
+    }
+}
+
+function on_playback_starting() {
+    if (!tune || tune.retry) return;
+    tune.state = 'Buffering';
+    window.Repaint();
+}
+
 function on_playback_new_track() {
+    if (tune) clearTuneStatus();
     curReverse = 0;
     refreshNowPlaying(false);
 }
@@ -2021,6 +2125,7 @@ function on_playback_pause() {
 }
 
 function on_playback_stop(reason) {
+    if (tune && reason === 0) clearTuneStatus();
     if (reason === 2) return; // starting another track -> avoid STANDBY flash
     refreshNowPlaying(false);
 }
@@ -2044,6 +2149,10 @@ function on_locations_added(taskId, handles) {
 }
 
 function on_notify_data(name, info) {
+    if (name === 'footuner_tuning') {
+        try { receiveTuneStatus(JSON.parse(info)); } catch (e) {}
+        return;
+    }
     if (name === 'footuner_lyrics_request') {
         publishLyrics(lyricsState.state, lyricsState.artist, lyricsState.title, lyricsState.path);
     } else if (name === 'footuner_artist_ask' && curTrackArtist) {
@@ -2061,6 +2170,7 @@ function on_notify_data(name, info) {
         invalidateStaticCard();
         window.Repaint();
     } else if (name === 'footuner_reload_stations') {
+        loadCatalog(true);
         refreshDialStations();
         invalidateStaticCard();
         window.Repaint();
@@ -2072,6 +2182,7 @@ function on_notify_data(name, info) {
 }
 
 function on_script_unload() {
+    if (tuneTimer !== null) clearTimeout(tuneTimer);
     if (initRetryTimer) { clearTimeout(initRetryTimer); initRetryTimer = null; }
     if (lfmAuthTimer) { clearInterval(lfmAuthTimer); lfmAuthTimer = null; }
     clearIdentifyTimers();

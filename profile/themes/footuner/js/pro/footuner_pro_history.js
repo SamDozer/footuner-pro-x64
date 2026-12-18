@@ -329,7 +329,12 @@ function getRowMetrics(i, visCount) {
     return { ry, cx, cy, cw, ch, showYt, ytW, ytRect };
 }
 
+const panelScroll = FT_PRO.createScrollbar(value => {
+    scrollY = value;
+});
+
 function on_paint(gr) {
+    panelScroll.reset();
     gr.FillSolidRect(0, 0, ww, wh, THEME.surface1);
     if (ww < 60 || wh < 60) return;
 
@@ -424,9 +429,7 @@ function on_paint(gr) {
             safePopClip(gr, clippedC);
         }
         if (hasCScroll) {
-            const thumbH = Math.max(24, Math.min(viewH, Math.round((viewH / totalCH) * viewH)));
-            const thumbY = LIST_TOP + Math.round((scrollY / Math.max(1, totalCH - viewH)) * Math.max(0, viewH - thumbH));
-            gr.FillSolidRect(ww - 7, thumbY, 4, thumbH, THEME.textMuted);
+            panelScroll.draw(gr, ww, LIST_TOP, viewH, viewH, totalCH, scrollY);
         }
         return;
     }
@@ -489,9 +492,7 @@ function on_paint(gr) {
 
     if (hasScroll) {
         const totalH = vis.length * ROW_H;
-        const thumbH = Math.max(24, Math.min(viewH, Math.round((viewH / totalH) * viewH)));
-        const thumbY = LIST_TOP + Math.round((scrollY / Math.max(1, totalH - viewH)) * Math.max(0, viewH - thumbH));
-        gr.FillSolidRect(ww - 7, thumbY, 4, thumbH, THEME.textMuted);
+        panelScroll.draw(gr, ww, LIST_TOP, viewH, viewH, totalH, scrollY);
     }
 }
 
@@ -575,6 +576,7 @@ function lookupHistorySpotify(idx) {
 }
 
 function on_mouse_move(x, y) {
+    if (panelScroll.move(x, y)) return;
     lastMouseX = x;
     lastMouseY = y;
     const inExp = inExportRect(x, y);
@@ -594,6 +596,7 @@ function on_mouse_move(x, y) {
 }
 
 function on_mouse_leave() {
+    panelScroll.up();
     lastMouseX = -1;
     lastMouseY = -1;
     downTarget = '';
@@ -609,6 +612,7 @@ function on_mouse_leave() {
 }
 
 function on_mouse_lbtn_down(x, y) {
+    if (panelScroll.down(x, y)) return;
     if (inChartsRect(x, y)) { downTarget = 'charts'; return; }
     if (inWatchRect(x, y)) { downTarget = 'watch'; return; }
     if (inExportRect(x, y)) { downTarget = 'export'; return; }
@@ -619,6 +623,7 @@ function on_mouse_lbtn_down(x, y) {
 }
 
 function on_mouse_lbtn_up(x, y) {
+    if (panelScroll.up()) return;
     const wasTarget = downTarget;
     downTarget = '';
     if (!wasTarget) return;

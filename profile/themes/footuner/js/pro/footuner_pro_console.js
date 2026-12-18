@@ -755,10 +755,7 @@ function drawLog(gr) {
     // Scrollbar thumb
     if (rows.length > vis) {
         const trackH = logH - scalePx(8);
-        const thumbH = Math.max(24, Math.min(trackH, Math.round((vis / rows.length) * trackH)));
-        const max = Math.max(1, rows.length - vis);
-        const thumbY = logTop + scalePx(4) + Math.round((scrollTop / max) * Math.max(0, trackH - thumbH));
-        gr.FillSolidRect(ww - 7, thumbY, 4, thumbH, THEME.textMuted);
+        panelScroll.draw(gr, ww, logTop + scalePx(4), trackH, vis, rows.length, scrollTop);
     }
 
     // Jump-to-newest button while scrolled up
@@ -798,7 +795,13 @@ function on_size(w, h) {
     rowsDirty = true;
 }
 
+const panelScroll = FT_PRO.createScrollbar(value => {
+    scrollTop = value;
+    tail = scrollTop >= maxScrollTop();
+});
+
 function on_paint(gr) {
+    panelScroll.reset();
     gr.FillSolidRect(0, 0, ww, wh, THEME.surface1);
     if (ww < 60 || wh < HEADER_H + INPUT_H + 10) return;
     layoutRects();
@@ -821,6 +824,7 @@ function hitButton(x, y) {
 }
 
 function on_mouse_move(x, y) {
+    if (panelScroll.move(x, y)) return;
     const hb = hitButton(x, y);
     if (hb !== hotBtn) {
         hotBtn = hb;
@@ -830,6 +834,7 @@ function on_mouse_move(x, y) {
 }
 
 function on_mouse_leave() {
+    panelScroll.up();
     downBtn = '';
     if (hotBtn) {
         hotBtn = '';
@@ -839,12 +844,14 @@ function on_mouse_leave() {
 }
 
 function on_mouse_lbtn_down(x, y) {
+    if (panelScroll.down(x, y)) return;
     setFocused(true);
     downBtn = hitButton(x, y);
     if (downBtn) window.Repaint();
 }
 
 function on_mouse_lbtn_up(x, y) {
+    if (panelScroll.up()) return;
     const was = downBtn;
     downBtn = '';
     if (!was) return;

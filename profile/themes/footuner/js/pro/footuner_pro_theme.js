@@ -550,7 +550,10 @@ const FT_PRO = (function () {
     }
 
     function applyAddedHandles(req, handles) {
-        if (!req || !handles || !handles.Count) return false;
+        if (!req || !handles || !handles.Count) {
+            if (req) tuningEvent('failed', req.ticket);
+            return false;
+        }
         try {
             const plIdx = req.plIdx;
             if (req.replace && typeof plman.ClearPlaylist === 'function') {
@@ -570,6 +573,7 @@ const FT_PRO = (function () {
             }
             return true;
         } catch (e) {
+            tuningEvent('failed', req.ticket);
             return false;
         }
     }
@@ -600,7 +604,17 @@ const FT_PRO = (function () {
         return false;
     }
 
-    function playStation(station) {
+    // NotifyOthers skips the sender, so dial clicks also need the local hero callback.
+    // Only pass a display name and catalog key between panels, never a stream URL.
+    let tuneSerial = 0;
+    function tuningEvent(state, ticket) {
+        if (!ticket) return;
+        const data = { state, id: ticket.id, key: ticket.key, name: ticket.name };
+        if (typeof receiveTuneStatus === 'function') receiveTuneStatus(data, ticket.station);
+        try { window.NotifyOthers('footuner_tuning', JSON.stringify(data)); } catch (e) {}
+    }
+
+    function playStation(station, retry) {
         if (!station) return;
         const preferredUrl = (station.playlistUrl && hasVolatileAuthToken(station.url)) ? station.playlistUrl : station.url;
         const target = (station.m3u8 && !hasVolatileAuthToken(station.url) && utils.FileTest(station.m3u8, 'e')) ? station.m3u8 : preferredUrl;
@@ -609,11 +623,14 @@ const FT_PRO = (function () {
 
         const playKey = normUrl(station.url || target);
         const now = Date.now();
-        if (playKey && playKey === _lastPlayKey && (now - _lastPlayStamp) < 350) {
+        if (retry !== true && playKey && playKey === _lastPlayKey && (now - _lastPlayStamp) < 350) {
             return;
         }
         _lastPlayKey = playKey;
         _lastPlayStamp = now;
+        const ticket = { id: now + ':' + (++tuneSerial) + ':' + window.ID, station,
+            name: station.name || 'Radio', key: shortUrlHash(station.url) };
+        tuningEvent('connecting', ticket);
 
         const plIdx = resolveRadioPlaylist();
         try {
@@ -638,7 +655,7 @@ const FT_PRO = (function () {
 
         // Native async in-process add + play (no OS process spawn, no focus steal, no stutter)
         try {
-            if (plIdx >= 0 && dispatchAddLocations([target], { plIdx: plIdx, playOnAdd: true, replace: false })) {
+            if (plIdx >= 0 && dispatchAddLocations([target], { plIdx: plIdx, playOnAdd: true, replace: false, ticket })) {
                 return;
             }
         } catch (e) {}
@@ -647,7 +664,7 @@ const FT_PRO = (function () {
         try {
             const WshShell = new ActiveXObject('WScript.Shell');
             WshShell.Run('"' + fb.FoobarPath + 'foobar2000.exe" /immediate "' + target + '"', 0, false);
-        } catch (e) {}
+        } catch (e) { tuningEvent('failed', ticket); }
     }
 
     function addPlaylistFileNative(filePath, playFirst) {
@@ -1733,7 +1750,59 @@ const FT_PRO = (function () {
         gr.DrawImage(bmp, dx, dy, dw, dh, 0, 0, bmp.Width, bmp.Height);
     }
 
+    // Share geometry between painting and hit testing. The 12px gutter is easier to grab
+    // than the visible thumb, and the value can be in pixels or console rows.
+    function createScrollbar(setValue) {
+        let track = null, grab = null, pressed = false;
+        function draw(gr, right, top, height, page, total, value) {
+            if (height < 4 || total <= page || page <= 0) return;
+            const size = Math.min(Math.floor(height * 0.9),
+                Math.max(scalePx(22), Math.round(height * page / total)));
+            const range = total - page;
+            const travel = height - size;
+            const y = top + Math.round(travel * Math.max(0, Math.min(1, value / range)));
+            track = { right, top, height, page, value, range, travel, y, size };
+            const width = scalePx(grab === null ? 5 : 7);
+            gr.FillSolidRect(right - width - scalePx(3), top, width, height, THEME.borderSoft);
+            gr.FillSolidRect(right - width - scalePx(3), y, width, size, grab === null ? THEME.textMuted : THEME.accent);
+        }
+        function set(next) {
+            const value = Math.max(0, Math.min(track.range, Math.round(next)));
+            if (value !== track.value) {
+                track.value = value;
+                setValue(value);
+                window.Repaint();
+            }
+        }
+        function down(x, y) {
+            pressed = false;
+            grab = null;
+            if (!track || x < track.right - scalePx(12) || x >= track.right ||
+                y < track.top || y >= track.top + track.height) return false;
+            pressed = true;
+            if (y < track.y || y >= track.y + track.size) {
+                set(track.value + (y < track.y ? -track.page : track.page));
+            } else {
+                grab = y - track.y;
+                window.Repaint();
+            }
+            return true;
+        }
+        function move(x, y) {
+            if (track && grab !== null) set((y - track.top - grab) * track.range / track.travel);
+            return pressed;
+        }
+        function up() {
+            const consumed = pressed;
+            pressed = false;
+            if (grab !== null) { grab = null; window.Repaint(); }
+            return consumed;
+        }
+        return { draw, down, move, up, reset() { track = null; } };
+    }
+
     return {
+        createScrollbar,
         DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_WORDBREAK, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
         IDC_ARROW, IDC_HAND, MF_STRING, MF_CHECKED, MF_SEPARATOR,
         RGB, RGBA, blendCol, withAlpha, THEME, getThemePreset, applyThemePreset, DPI_SCALE, scalePx,
@@ -1742,7 +1811,7 @@ const FT_PRO = (function () {
         evalTF, APP_VERSION, GITHUB_REPO, compareSemver,
         USER_DATA_DIR, STATIONS_DIR, CATALOG_PATH, WISHLIST_PATH, ARTIST_CACHE_DIR, MASTER_M3U_PATH, LYRICS_DIR,
         loadWatchlist, saveWatchlist, addWatchEntry, removeWatchEntry, matchWatchlist,
-        loadCatalog, saveCatalog, findStation, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
+        loadCatalog, saveCatalog, findStation, shortUrlHash, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, spotifySearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
         addDirectStation, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,

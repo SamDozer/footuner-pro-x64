@@ -3766,3 +3766,98 @@ test('Large directories preserve scan priority and skip offscreen rows', () => {
         assert.equal(run('firstVisibleRow(displayRows[0].y + displayRows[0].h)'), 1);
     }
 });
+
+test('Narrow scan header reports station progress rather than endpoint count', () => {
+    const { env, run, click, reply } = scanFixture(['https://radio.example/a', 'https://radio.example/b', 'https://other.example/live']);
+    click();
+    reply(0, []);
+    env.sandbox.on_size(145, 300);
+    env.runPaint();
+    assert.ok(env.drawnTexts.includes('2/3'));
+    assert.ok(env.drawnTexts.includes('STOP'));
+    assert.equal(run('groupBtnRect.w'), 0);
+    env.sandbox.on_script_unload();
+});
+
+test('Station scrollbar drag and page clicks never play a station', () => {
+    const { env, run } = scanFixture(Array.from({length: 50}, (_, i) => 'https://s.example/' + i));
+    const p = env.sandbox;
+    env.runPaint();
+    const y = run('HEADER_H') + 3;
+    p.on_mouse_lbtn_down(325, y);
+    p.on_mouse_move(260, 519);
+    p.on_mouse_lbtn_up(260, 519);
+    assert.equal(run('scrollY'), run('totalListH - (wh - HEADER_H)'));
+    env.runPaint();
+    p.on_mouse_lbtn_down(325, y);
+    p.on_mouse_lbtn_up(325, y);
+    assert.equal(run('scrollY'), run('totalListH - 2 * (wh - HEADER_H)'));
+    assert.equal(env.metrics.addLocationsAsyncCalls.length, 0);
+    assert.equal(env.metrics.execDefaultActionCalls.length, 0);
+});
+
+test('Station logo assignment, propagation to a pinned preset and removal', () => {
+    const file = 'C:\\Radio\\logo.png';
+    const env = createProSandbox({ inputBoxHandler: () => '"' + file + '"', fileTestOverride: p => p === file ? true : undefined });
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+    const run = s => vm.runInContext(s, env.ctx);
+    run('editStationLogo(allStations[0], false)');
+    assert.equal(run('allStations[0].logo'), file);
+    const bank = createProSandbox();
+    bank.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_presets.js'));
+    const sync = () => {
+        const catalog = run('FT_PRO.CATALOG_PATH');
+        bank.writtenFiles.set(catalog, env.writtenFiles.get(catalog));
+        bank.sandbox.on_notify_data('footuner_reload_stations', '1');
+        return vm.runInContext('presets[0].logo', bank.ctx);
+    };
+    assert.equal(sync(), file);
+    run('editStationLogo(allStations[0], true)');
+    assert.equal(sync(), '');
+});
+
+test('Receiver preserves dial collisions and offers retry until playback starts', () => {
+    const env = createProSandbox({ deferAsyncCallbacks: true });
+    const p = env.sandbox;
+    p.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+    const run = s => vm.runInContext(s, env.ctx);
+    p.on_size(900, 200);
+    env.runPaint();
+    run(`FT_PRO.saveCatalog(Array.from({length:101}, (_,i) => ({name:'R'+i, url:'https://r.example/'+i})));
+        refreshDialStations();
+        dialHoverEntry = Array.from(dialGroups.values()).find(g => g.length > 1)[1];`);
+    assert.equal(run('nearestDialStationAtX(dialScaleX + dialScaleW * dialHoverEntry.norm) === dialHoverEntry'), true);
+    run('playStation(dialHoverEntry.station)');
+    p.on_playback_starting();
+    env.runPaint();
+    assert.ok(env.drawnTexts.some(t => t.startsWith('Buffering')));
+    run("receiveTuneStatus({state:'failed', id:'old'})");
+    assert.equal(run('tune.state'), 'Buffering');
+    [...env.metrics.activeTimeouts.values()].find(t => t.ms === 15000).fn();
+    env.runPaint();
+    assert.ok(env.drawnTexts.includes('RETRY'));
+    const before = run('tune.id');
+    const {x,y} = run('retryRect');
+    p.on_mouse_lbtn_down(x + 3, y + 3);
+    p.on_mouse_lbtn_up(x + 3, y + 3);
+    assert.notEqual(run('tune.id'), before);
+    p.on_playback_new_track();
+    assert.equal(run('tune'), null);
+    p.on_script_unload();
+});
+
+test('Radio Browser overlay can be dragged in a short panel without choosing a station', () => {
+    const { env, run } = scanFixture([]);
+    const p = env.sandbox;
+    p.on_size(330, 260);
+    run(`_crbUiOpen(Array.from({length:30}, (_,i) => _crbUiItem('Item ' + i, 'close')), 'Radio Browser')`);
+    env.runPaint();
+    const {x,y,w} = run('_crbUi.levels[0]');
+    assert.ok(run('_crbUiMax') < 16);
+    p.on_mouse_lbtn_down(x + w - 5, y + run('_crbUiHead + _crbUiPad') + 2);
+    p.on_mouse_move(x + w - 6, 249);
+    p.on_mouse_lbtn_up(x + w - 6, 240);
+    assert.equal(run('_crbUi.levels[0].scroll'), run('30 - _crbUiMax'));
+    assert.equal(run('_crbUi.open'), true);
+    run('_crbUiClose()');
+});
