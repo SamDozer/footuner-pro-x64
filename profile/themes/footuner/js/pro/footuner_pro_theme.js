@@ -390,6 +390,15 @@ const FT_PRO = (function () {
 
     let _catalogCache = null;
     let _catalogStamp = 0;
+    let catalogRevision = '';
+    function readCatalogRevision() {
+        try {
+            const file = new ActiveXObject('Scripting.FileSystemObject').GetFile(CATALOG_PATH);
+            const changed = new Date(file.DateLastModified).getTime();
+            if (isFinite(changed)) return changed + ':' + file.Size;
+        } catch (e) {}
+        return '';
+    }
     let _byUrl = new Map();
     let _byM3u8 = new Map();
     let _byStripped = new Map();
@@ -439,10 +448,16 @@ const FT_PRO = (function () {
         }
         try {
             if (utils.FileTest(CATALOG_PATH, 'e')) {
+                const revision = readCatalogRevision();
+                if (!force && revision && revision === catalogRevision && _catalogCache) {
+                    _catalogStamp = now;
+                    return _catalogCache;
+                }
                 const raw = String(utils.ReadTextFile(CATALOG_PATH) || '').replace(/^\uFEFF/, '');
                 const parsed = JSON.parse(raw);
                 if (parsed && Array.isArray(parsed.stations)) {
                     _catalogCache = parsed.stations;
+                    catalogRevision = revision;
                     _catalogStamp = now;
                     rebuildCatalogIndex(_catalogCache);
                     return _catalogCache;
@@ -475,6 +490,7 @@ const FT_PRO = (function () {
                 stations: stations,
             }, null, 2), false);
             _catalogCache = stations;
+            catalogRevision = readCatalogRevision();
             _catalogStamp = Date.now();
             rebuildCatalogIndex(_catalogCache);
             return true;
@@ -931,35 +947,59 @@ const FT_PRO = (function () {
         return /[?&](?:rj-tok|rj-ttl|token|access_token|auth|auth_token|sig|signature|expires|exp|hdnts|hdnea|wmsauthsign|session|sessionid|sid|jwt|x-amz-signature|x-amz-security-token)=/i.test(s);
     }
 
-    // A link to a .pls/.m3u/.asx/.xspf playlist is not the stream itself: read it once and keep the first stream inside.
-    // Only these extensions are fetched (a real stream never ends, so it is never downloaded). HLS .m3u8 is a stream.
-    // Never cache a resolved URL that carries a rotating auth token — keep the original playlist URL so each session gets a fresh token.
-    function resolvePlaylistUrl(url, depth) {
-        const u = String(url || '').trim();
-        if (!/\.(pls|m3u|asx|xspf)(\?.*)?$/i.test(u.split('#')[0])) return u;
-        let body = '';
-        try {
-            const xhr = new ActiveXObject('MSXML2.ServerXMLHTTP.6.0');
-            try { xhr.setTimeouts(3000, 3000, 4000, 4000); } catch (e) {}
-            xhr.open('GET', u, false);
-            xhr.send();
-            if (xhr.status !== 200) return u;
-            body = String(xhr.responseText || '');
-        } catch (e) {
-            return u;
-        }
-        const found = body.match(/(?:^|[\s="'>])(https?:\/\/[^\s"'<>]+)/im);
-        if (!found) return u;
-        const inner = found[1].trim();
-        if (hasVolatileAuthToken(inner)) return u;
-        const resolved = (depth || 0) < 1 ? resolvePlaylistUrl(inner, 1) : inner;
-        return hasVolatileAuthToken(resolved) ? u : resolved;
+    // Direct streams complete immediately. Playlist requests finish through the callback.
+    const pendingPlaylists = new Set();
+    function cancelPlaylists() {
+        for (const cancel of pendingPlaylists) cancel();
     }
 
-    function addDirectStation(info, playNow) {
-        if (!info || !info.url) return null;
-        const url = resolvePlaylistUrl(String(info.url).trim(), 0);
-        if (!/^https?:\/\//i.test(url)) return null;
+    function resolvePlaylistUrl(u, depth, complete) {
+        if (!/\.(pls|m3u|asx|xspf)(\?.*)?$/i.test(u.split('#')[0])) return complete(u);
+        let xhr, done = false;
+        const cancel = () => finish('', true);
+        const timer = setTimeout(() => finish(''), 10000);
+        pendingPlaylists.add(cancel);
+        function finish(body, cancelled) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            pendingPlaylists.delete(cancel);
+            if (!body && xhr) { try { xhr.abort(); } catch (e) {} }
+            if (cancelled) return;
+            const found = body.match(/(?:^|[\s="'>])(https?:\/\/[^\s"'<>]+)/im);
+            if (!found || hasVolatileAuthToken(found[1])) return complete(u);
+            const inner = found[1].trim();
+            if (depth || inner === u) return complete(inner);
+            resolvePlaylistUrl(inner, 1, complete);
+        }
+        try {
+            xhr = new ActiveXObject('MSXML2.ServerXMLHTTP.6.0');
+            xhr.open('GET', u, true);
+            xhr.onreadystatechange = function () {
+                if (done || xhr.readyState !== 4) return;
+                let body = '';
+                try { if (xhr.status === 200) body = String(xhr.responseText || ''); } catch (e) {}
+                finish(body);
+            };
+            xhr.send();
+        } catch (e) { finish(''); }
+    }
+
+    function addDirectStation(info, playNow, onAdded) {
+        let added = null;
+        const url = String((info && info.url) || '').trim();
+        if (!/^https?:\/\//i.test(url)) {
+            if (onAdded) onAdded(null);
+            return null;
+        }
+        resolvePlaylistUrl(url, 0, resolved => {
+            added = saveDirectStation(info, playNow, resolved);
+            if (onAdded) onAdded(added);
+        });
+        return added;
+    }
+
+    function saveDirectStation(info, playNow, url) {
         const nu = normUrl(url);
         const hash = shortUrlHash(nu);
         const fallbackName = deriveStationNameFromUrl(url);
@@ -1705,7 +1745,7 @@ const FT_PRO = (function () {
         loadCatalog, saveCatalog, findStation, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, spotifySearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
-        addDirectStation, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
+        addDirectStation, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
         readStationPack, countPackStations, countMissingPackStations, addStationPack, removeStationPack, applyStationPackRequest,
         classifyRadioMeta, isMissingTrackMeta, isStationNameArtist, resolveLiveMetaAdapter, parseLiveMetaPayload,
         buildStationProbePlan, parseIcecastStatusText,

@@ -525,8 +525,10 @@ var FT_HEADER = (function () {
         // Zero-binary direct stream registration for clean installs without ffprobe.exe / jq.exe
         const hasProber = utils.FileTest(ffprobe_exe, 'e') && utils.FileTest(jq_exe, 'e');
         if (!hasProber) {
-            const added = addDirectStation({ url: url }, true);
-            setTempStatus(added ? ('Added & tuning: ' + added.name) : 'Failed to add stream');
+            setTempStatus('Adding station...');
+            addDirectStation({ url: url }, true, added => {
+                setTempStatus(added ? ('Added & tuning: ' + added.name) : 'Failed to add stream');
+            });
             return;
         }
         setTempStatus('Probing stream...');
@@ -1298,6 +1300,7 @@ function on_notify_data(name, info) {
     else if (name === 'footuner_theme_changed') { FT_PRO.applyThemePreset(info, false); window.Repaint(); }
 }
 function _headerScriptUnload() {
+    FT_PRO.cancelPlaylists();
     FT_HEADER.unload();
     try { if (typeof _tt === 'function') _tt(''); } catch (e) {}
     try { if (typeof _bmp !== 'undefined' && _bmp && typeof _gr !== 'undefined' && _gr) _bmp.ReleaseGraphics(_gr); } catch (e) {}

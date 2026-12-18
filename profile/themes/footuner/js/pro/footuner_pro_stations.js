@@ -70,92 +70,132 @@ function getLiveTrackFor(station) {
     return liveNowPlaying.get(liveKeyFor(station.url)) || '';
 }
 
+const scanRequests = new Set();
+let scanFlushTimer = null;
+
 function scanHttpGet(url, cb) {
-    const hdrStr = JSON.stringify({ 'User-Agent': 'FooTunerPro/2.50' });
-    try {
-        if (typeof utils.HTTPRequestAsync === 'function') {
-            let handledSync = false;
-            const prev = activeSyncScanCb;
-            activeSyncScanCb = (st, body) => { handledSync = true; cb(st, body); };
-            let taskId = -1;
-            try { taskId = utils.HTTPRequestAsync(0, url, hdrStr); } finally { activeSyncScanCb = prev; }
-            if (handledSync) return;
-            if (typeof taskId === 'number' && taskId >= 0) {
-                pendingScanHttp.set(taskId, cb);
-                return;
-            }
+    let xhr = null, taskId = -1, done = false;
+    const cancel = () => finish(0, '', true);
+    const timer = setTimeout(() => finish(0, ''), 10000);
+    function finish(status, body, cancelled) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        scanRequests.delete(cancel);
+        if (pendingScanHttp.get(taskId) === finish) pendingScanHttp.delete(taskId);
+        if (xhr && !status) { try { xhr.abort(); } catch (e) {} }
+        if (!cancelled) cb(status, body);
+    }
+    scanRequests.add(cancel);
+    if (typeof utils.HTTPRequestAsync === 'function') {
+        const prev = activeSyncScanCb;
+        activeSyncScanCb = finish;
+        try {
+            taskId = utils.HTTPRequestAsync(0, url, JSON.stringify({ 'User-Agent': 'FooTunerPro/' + FT_PRO.APP_VERSION }));
+        } catch (e) {} finally { activeSyncScanCb = prev; }
+        if (done) return;
+        if (typeof taskId === 'number' && taskId >= 0) {
+            pendingScanHttp.set(taskId, finish);
+            return;
         }
-    } catch (e) {}
+    }
     try {
-        let xhr;
-        try { xhr = new ActiveXObject('MSXML2.ServerXMLHTTP.6.0'); } catch (err) { xhr = new ActiveXObject('Microsoft.XMLHTTP'); }
+        try { xhr = new ActiveXObject('MSXML2.ServerXMLHTTP.6.0'); } catch (e) { xhr = new ActiveXObject('Microsoft.XMLHTTP'); }
         xhr.open('GET', url, true);
-        let done = false;
         xhr.onreadystatechange = function () {
-            if (xhr.readyState === 4 && !done) {
-                done = true;
-                let st = 0, txt = '';
-                try { st = xhr.status; txt = xhr.responseText || ''; } catch (e) {}
-                cb(st, txt);
-            }
+            if (done || xhr.readyState !== 4) return;
+            let status = 0, body = '';
+            try { status = xhr.status; body = xhr.responseText || ''; } catch (e) {}
+            finish(status, body);
         };
         xhr.send();
-    } catch (e) {
-        cb(0, '');
+    } catch (e) { finish(0, ''); }
+}
+
+// Keep adapter priority and catalog order, evaluating each candidate at most once.
+function buildScanQueue(stations) {
+    const queue = [], fallback = [], seen = new Set();
+    function add(job) {
+        if (seen.has(job.key)) return;
+        seen.add(job.key);
+        queue.push(job);
     }
+    for (const station of stations) {
+        const plan = buildStationProbePlan(station);
+        if (!plan || !plan.url) continue;
+        const job = { station, plan, key: liveKeyFor(station.url) };
+        if (plan.kind === 'adapter') add(job);
+        else fallback.push(job);
+        if (queue.length === 24) break;
+    }
+    for (const job of fallback) {
+        if (queue.length === 24) break;
+        add(job);
+    }
+    return queue;
+}
+
+function flushScanRows() {
+    if (scanFlushTimer !== null) clearTimeout(scanFlushTimer);
+    scanFlushTimer = null;
+    applyFilter();
+}
+
+function stopScan(unloading) {
+    scanSeq++;
+    scanActive = false;
+    scanPending = 0;
+    // JSplitter owns native HTTP tasks. Detach their callbacks and abort fallback XHRs.
+    for (const cancel of scanRequests) cancel();
+    if (scanFlushTimer !== null) clearTimeout(scanFlushTimer);
+    scanFlushTimer = null;
+    if (!unloading) flushScanRows();
 }
 
 function scanLiveDial() {
-    scanSeq++;
-    const mySeq = scanSeq;
-    const queue = [];
-    const seenPlans = new Set();
-    const sorted = allStations.slice().sort((a, b) => {
-        const pa = buildStationProbePlan(a);
-        const pb = buildStationProbePlan(b);
-        return (pa && pa.kind === 'adapter' ? 0 : 1) - (pb && pb.kind === 'adapter' ? 0 : 1);
-    });
-    for (let i = 0; i < sorted.length && queue.length < 24; i++) {
-        const st = sorted[i];
-        const plan = buildStationProbePlan(st);
-        if (!plan || !plan.url) continue;
-        const k = liveKeyFor(st.url);
-        if (seenPlans.has(k)) continue;
-        seenPlans.add(k);
-        queue.push({ station: st, plan: plan, key: k });
+    if (scanActive) { stopScan(false); return 0; }
+    const queue = buildScanQueue(allStations);
+    const groups = new Map();
+    for (const job of queue) {
+        if (!groups.has(job.plan.url)) groups.set(job.plan.url, []);
+        groups.get(job.plan.url).push(job);
     }
-    if (!queue.length) return 0;
-    scanActive = true;
-    scanPending = queue.length;
-    window.Repaint();
-
-    let cursor = 0;
-    const pump = () => {
-        while (cursor < queue.length && (cursor - (queue.length - scanPending)) < 4) {
-            const job = queue[cursor++];
-            scanHttpGet(job.plan.url, (stCode, body) => {
+    const requests = Array.from(groups.entries());
+    const mySeq = ++scanSeq;
+    liveNowPlaying.clear();
+    scanPending = requests.length;
+    scanActive = scanPending > 0;
+    flushScanRows();
+    let cursor = 0, running = 0;
+    function pump() {
+        while (mySeq === scanSeq && cursor < requests.length && running < 4) {
+            const [url, jobs] = requests[cursor++];
+            running++;
+            scanHttpGet(url, (status, body) => {
                 if (mySeq !== scanSeq) return;
-                let rec = null;
-                if (stCode >= 200 && stCode < 300 && body) {
-                    if (job.plan.kind === 'adapter') rec = parseLiveMetaPayload(job.plan.adapter, body);
-                    else rec = parseIcecastStatusText(body, job.plan.mount, job.station.name);
+                running--;
+                if (status >= 200 && status < 300 && body) {
+                    for (const { plan, station, key } of jobs) {
+                        try {
+                            const rec = plan.kind === 'adapter' ? parseLiveMetaPayload(plan.adapter, body)
+                                : parseIcecastStatusText(body, plan.mount, station.name);
+                            if (rec && (rec.artist || rec.title)) {
+                                liveNowPlaying.set(key, [rec.artist, rec.title].filter(Boolean).join(' - '));
+                            }
+                        } catch (e) { /* A malformed station must not stall the queue. */ }
+                    }
                 }
-                if (rec && (rec.artist || rec.title)) {
-                    const label = (rec.artist && rec.title) ? (rec.artist + ' - ' + rec.title) : (rec.title || rec.artist);
-                    liveNowPlaying.set(job.key, label);
-                    rebuildDisplayRows();
-                    clampScroll();
-                }
-                scanPending = Math.max(0, scanPending - 1);
-                if (scanPending === 0) {
+                if (--scanPending === 0) {
                     scanActive = false;
+                    flushScanRows();
                     try { window.NotifyOthers('notify', 'Dial scan found ' + liveNowPlaying.size + ' live tracks'); } catch (e) {}
+                } else {
+                    if (scanFlushTimer === null) scanFlushTimer = setTimeout(flushScanRows, 100);
+                    pump();
                 }
-                window.Repaint();
-                if (cursor < queue.length) pump();
             });
         }
-    };
+    }
     pump();
     return queue.length;
 }
@@ -227,6 +267,7 @@ function setSearchFocus(focused) {
 }
 
 function reloadStations(force) {
+    if (scanActive) stopScan(true);
     allStations = loadCatalog(!!force);
     applyFilter();
 }
@@ -493,7 +534,7 @@ function _ftStationsBasePaint(gr) {
             scanActive,
             scanActive ? THEME.amber : (hasLive ? THEME.accent : null)
         );
-        gr.GdiDrawText(scanActive ? '...' : 'SCAN', fGroupBtn, scanActive ? THEME.amber : (hasLive || hotScanBtn ? THEME.textPrimary : THEME.textSecondary), scanBtnRect.x, scanBtnRect.y, scanBtnRect.w, scanBtnRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        gr.GdiDrawText(scanActive ? 'STOP' : 'SCAN', fGroupBtn, scanActive ? THEME.amber : (hasLive || hotScanBtn ? THEME.textPrimary : THEME.textSecondary), scanBtnRect.x, scanBtnRect.y, scanBtnRect.w, scanBtnRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
     if (ww >= 150) {
         drawBevelButton(
@@ -548,7 +589,7 @@ function _ftStationsBasePaint(gr) {
 
     const clipped = safePushClip(gr, 0, viewY, Math.max(1, ww - 1), viewH);
     try {
-        for (let i = 0; i < displayRows.length; i++) {
+        for (let i = firstVisibleRow(scrollY); i < displayRows.length; i++) {
             const row = displayRows[i];
             const ry = viewY + row.y - scrollY;
             if (ry + row.h < viewY) continue;
@@ -643,14 +684,22 @@ function on_mouse_lbtn_up(x,y) { if(_crbUi.open){_crbUiMouseUp(x,y);return;} _ft
 function on_mouse_wheel(step) { if(_crbUi.open){_crbUiWheel(step);return;} _ftStationsBaseMouseWheel(step); }
 function on_mouse_rbtn_up(x,y) { if(_crbUi.open){_crbUiClose();return true;} return _ftStationsBaseMouseRight(x,y); }
 
+function firstVisibleRow(y) {
+    let lo = 0, hi = displayRows.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const row = displayRows[mid];
+        if (row.y + row.h <= y) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
 function rowIndexAt(x, y) {
     if (y < HEADER_H || x < 4 || x > ww - 8) return -1;
     const contentY = y - HEADER_H + scrollY;
-    for (let i = 0; i < displayRows.length; i++) {
-        const r = displayRows[i];
-        if (contentY >= r.y && contentY < r.y + r.h) return i;
-    }
-    return -1;
+    const i = firstVisibleRow(contentY);
+    return i < displayRows.length && displayRows[i].y <= contentY ? i : -1;
 }
 
 function inSearchRect(x, y) {
@@ -706,7 +755,7 @@ function _ftStationsBaseMouseLeave() {
 function _ftStationsBaseMouseDown(x, y) {
     if (inClearRect(x, y)) { downTarget = 'clear'; return; }
     if (inSearchRect(x, y)) { downTarget = 'search'; return; }
-    if (inScanBtnRect(x, y)) { downTarget = 'scan_dial'; return; }
+    if (inScanBtnRect(x, y)) { downTarget = scanActive ? 'stop_dial' : 'scan_dial'; return; }
     if (inGroupBtnRect(x, y)) { downTarget = 'group_toggle'; return; }
     const idx = rowIndexAt(x, y);
     downTarget = idx >= 0 ? ('row:' + idx) : '';
@@ -725,8 +774,9 @@ function _ftStationsBaseMouseUp(x, y) {
         return;
     }
     if (searchFocused) setSearchFocus(false);
-    if (wasTarget === 'scan_dial' && inScanBtnRect(x, y)) {
-        scanLiveDial();
+    if ((wasTarget === 'scan_dial' || wasTarget === 'stop_dial') && inScanBtnRect(x, y)) {
+        if (wasTarget === 'stop_dial') { if (scanActive) stopScan(false); }
+        else if (!scanActive) scanLiveDial();
         return;
     }
     if (wasTarget === 'group_toggle' && inGroupBtnRect(x, y)) {
@@ -803,7 +853,7 @@ function _ftStationsBaseMouseRight(x, y) {
         m.AppendMenuItem(0, 15, 'Remove "' + st.name + '" from Directory');
         m.AppendMenuItem(0x800, 0, '');
     }
-    m.AppendMenuItem(0, 11, 'Scan Dial (What\'s On Air Now)');
+    m.AppendMenuItem(0, 11, scanActive ? 'Stop scan' : 'Scan Dial (What\'s On Air Now)');
     m.AppendMenuItem(groupMode ? 8 : 0, 7, 'Group Stations by Genre (Collapsible)');
     if (groupMode) {
         if (grpName) {
@@ -941,8 +991,7 @@ function on_script_unload() {
         try { window.ClearInterval(caretTimer); } catch (e) {}
         caretTimer = null;
     }
-    scanSeq++;
-    pendingScanHttp.clear();
+    stopScan(true);
     logoCache.clear();
 }
 

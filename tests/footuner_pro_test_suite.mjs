@@ -3672,3 +3672,97 @@ test('91. v3.0.0 Pano Scrobbler optional install, Link Helper & post-setup Shaza
   assert.ok(hdr.metrics.wshRunCalls.at(-1).includes('-Action pano_install'), 'pano_install must launch setup_extras.ps1 -Action pano_install');
   hdr.sandbox.on_script_unload();
 });
+
+function scanFixture(urls) {
+    const env = createProSandbox({ deferAsyncCallbacks: true });
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+    env.sandbox.on_size(330, 520);
+    const run = code => vm.runInContext(code, env.ctx);
+    env.sandbox.fixtureStations = urls.map((url, i) => ({ name: 'Radio ' + i, url }));
+    run('allStations = fixtureStations; applyFilter()');
+    const { x, y } = run('scanBtnRect');
+    function click() {
+        env.sandbox.on_mouse_lbtn_down(x + 5, y + 5);
+        env.sandbox.on_mouse_lbtn_up(x + 5, y + 5);
+    }
+    const reply = (i, source) => env.sandbox.on_http_request_done(
+        env.metrics.httpAsyncCalls[i].taskId, true, JSON.stringify({ icestats: { source } }), 200);
+    return { env, run, click, reply };
+}
+
+test('SCAN toggles STOP, preserves partial results and rejects late callbacks after restart', () => {
+    const { env, run, click, reply } = scanFixture(Array.from({ length: 9 }, (_, i) => 'https://radio' + i + '.example/live'));
+    click();
+    env.runPaint();
+    assert.ok(env.drawnTexts.includes('STOP'));
+    assert.equal(env.metrics.httpAsyncCalls.length, 4);
+    reply(0, { artist: 'Tool', title: 'Schism' });
+    assert.equal(env.metrics.httpAsyncCalls.length, 5);
+    click();
+    assert.equal(run('scanActive'), false);
+    assert.equal(run('liveNowPlaying.size'), 1);
+    assert.equal(run('pendingScanHttp.size + scanRequests.size'), 0);
+    assert.equal(env.metrics.activeTimeouts.size, 0);
+    click();
+    reply(1, { artist: 'Late', title: 'Ignored' });
+    assert.equal(run('liveNowPlaying.size'), 0);
+    assert.equal(env.metrics.httpAsyncCalls.length, 9);
+    env.sandbox.on_script_unload();
+    assert.equal(env.metrics.activeTimeouts.size, 0);
+});
+
+test('One Icecast request serves two mounts and refreshes an active song filter', () => {
+    const { env, run, click, reply } = scanFixture(['https://radio.example/a', 'https://radio.example/b']);
+    run('filterQuery = "schism"; applyFilter()');
+    click();
+    assert.equal(env.metrics.httpAsyncCalls.length, 1);
+    reply(0, [
+        { listenurl: 'https://radio.example/a', artist: 'Tool', title: 'Schism' },
+        { listenurl: 'https://radio.example/b', artist: 'Rush', title: 'Limelight' },
+    ]);
+    assert.equal(run('liveNowPlaying.size'), 2);
+    assert.equal(run('filteredStations.length'), 1);
+    assert.equal(run('filteredStations[0].url'), 'https://radio.example/a');
+    assert.equal(run('scanActive'), false);
+    click();
+    assert.equal(run('filteredStations.length'), 0);
+    [...env.metrics.activeTimeouts.values()].find(t => t.ms === 10000).fn();
+    assert.equal(run('scanActive'), false);
+    assert.equal(run('pendingScanHttp.size'), 0);
+});
+
+test('Delayed playlist resolution runs asynchronously and ignores duplicate completions', () => {
+    const env = createProSandbox();
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+    let xhr, asyncMode;
+    const original = env.sandbox.ActiveXObject;
+    env.sandbox.ActiveXObject = function (id) {
+        if (!id.includes('XMLHTTP')) return new original(id);
+        xhr = { open(method, url, async) { asyncMode = async; }, send() {} };
+        return xhr;
+    };
+    const added = [];
+    vm.runInContext('FT_PRO', env.ctx).addDirectStation({ url: 'https://radio.example/a.pls' }, false, st => added.push(st));
+    assert.equal(asyncMode, true);
+    assert.equal(added.length, 0);
+    Object.assign(xhr, { status: 200, readyState: 4, responseText: 'File1=https://radio.example/stream' });
+    xhr.onreadystatechange();
+    xhr.onreadystatechange();
+    assert.equal(added.length, 1);
+    assert.equal(added[0].url, 'https://radio.example/stream');
+    assert.equal(env.metrics.activeTimeouts.size, 0);
+});
+
+test('Large directories preserve scan priority and skip offscreen rows', () => {
+    const { run, env } = scanFixture([]);
+    for (const size of [500, 2000, 10000]) {
+        env.sandbox.size = size;
+        run(`allStations = Array.from({length:size}, (_,i) => ({name:'Station '+i, url:'https://example.org/'+i}));
+             allStations.push({ name:'FIP', url:'https://icecast.radiofrance.fr/fip-hifi.aac' });
+             applyFilter();`);
+        assert.equal(run('buildScanQueue(allStations).length'), 24);
+        assert.equal(run('buildScanQueue(allStations)[0].station.name'), 'FIP');
+        assert.equal(run('firstVisibleRow(displayRows[displayRows.length-1].y)'), run('displayRows.length-1'));
+        assert.equal(run('firstVisibleRow(displayRows[0].y + displayRows[0].h)'), 1);
+    }
+});

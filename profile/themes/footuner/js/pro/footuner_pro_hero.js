@@ -70,6 +70,7 @@ let dialRect = null;
 let dialScaleX = 0;
 let dialScaleW = 0;
 let dialStations = [];
+let dialMarkers = [];
 let dialHoverEntry = null;
 let dialDragging = false;
 const STALE_TRACK_MS = 15 * 60 * 1000;
@@ -95,6 +96,7 @@ function refreshDialStations() {
     }
     out.sort((a, b) => a.norm - b.norm);
     dialStations = out;
+    dialMarkers = [...new Set(out.map(entry => entry.norm))];
 }
 
 function nearestDialStationAtX(x) {
@@ -1364,7 +1366,7 @@ function drawMagicEye(gr, cx, cy, sz, isLive, isBusy) {
 }
 
 // Draw interactive vintage backlit FM Receiver Frequency Dial Scale (88..108 MHz + Magic Eye + clickable tuning)
-function drawFmTunerDial(gr, x, y, w, h, isLive) {
+function drawFmTunerDial(gr, x, y, w, h, isLive, hover) {
     if (w < 120 || h < 22) {
         dialRect = null;
         return;
@@ -1373,7 +1375,7 @@ function drawFmTunerDial(gr, x, y, w, h, isLive) {
     if (!dialStations.length) refreshDialStations();
     gr.SetSmoothingMode(0);
     gr.FillSolidRect(x, y, w, h, THEME.canvas);
-    gr.DrawRect(x, y, w - 1, h - 1, 1, dialHoverEntry ? THEME.amber : THEME.border);
+    gr.DrawRect(x, y, w - 1, h - 1, 1, hover ? THEME.amber : THEME.border);
     gr.FillSolidRect(x + 1, y + 1, w - 2, 1, RGBA(0, 0, 0, 120));
 
     const showEye = w >= 220;
@@ -1382,7 +1384,7 @@ function drawFmTunerDial(gr, x, y, w, h, isLive) {
         drawMagicEye(gr, x + 8 + Math.floor(eyeSz / 2), y + Math.floor(h / 2), eyeSz, isLive, idBusy);
     }
 
-    const freq = dialHoverEntry ? { label: dialHoverEntry.label, norm: dialHoverEntry.norm } : stationFrequency(curStation);
+    const freq = hover ? { label: hover.label, norm: hover.norm } : stationFrequency(curStation);
     const leftPad = showEye ? (eyeSz + 20) : 16;
     const rightReadoutW = w >= 380 ? 172 : (w >= 240 ? 96 : 0);
     const scaleX = x + leftPad;
@@ -1392,14 +1394,14 @@ function drawFmTunerDial(gr, x, y, w, h, isLive) {
     const railY = y + h - 6;
 
     gr.FillSolidRect(scaleX, railY, scaleW, 1, THEME.border);
-    for (let s = 0; s < dialStations.length; s++) {
-        const sx = scaleX + Math.round(dialStations[s].norm * scaleW);
+    for (let s = 0; s < dialMarkers.length; s++) {
+        const sx = scaleX + Math.round(dialMarkers[s] * scaleW);
         gr.FillSolidRect(sx, railY + 1, 1, 3, THEME.borderSoft);
     }
 
     if (freq) {
         const nx = scaleX + Math.round(freq.norm * scaleW);
-        const needleCol = dialHoverEntry ? THEME.amber : (isLive ? THEME.amber : THEME.textMuted);
+        const needleCol = hover ? THEME.amber : (isLive ? THEME.amber : THEME.textMuted);
         gr.FillSolidRect(nx - 1, y + 14, 3, Math.max(6, h - 16), needleCol);
         gr.FillSolidRect(nx, y + 2, 1, 12, withAlpha(needleCol, 130));
     }
@@ -1420,8 +1422,8 @@ function drawFmTunerDial(gr, x, y, w, h, isLive) {
     if (rightReadoutW > 0) {
         const rx = x + w - rightReadoutW - 8;
         gr.FillSolidRect(rx - 5, y + 4, 1, h - 8, THEME.borderSoft);
-        if (dialHoverEntry) {
-            const pTxt = dialHoverEntry.label + ' \u00B7 ' + dialHoverEntry.station.name;
+        if (hover) {
+            const pTxt = hover.label + ' \u00B7 ' + hover.station.name;
             gr.GdiDrawText(pTxt, fDialBold, THEME.amber, rx, y, rightReadoutW, h, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         } else if (isLive && freq) {
             const txt = rightReadoutW >= 150 ? (freq.label + ' MHz \u00B7 STEREO') : (freq.label + ' FM');
@@ -1489,11 +1491,11 @@ function drawStaticHero(gr) {
     const isLive = fb.IsPlaying && !fb.IsPaused;
     let cy = cardY + scalePx(10);
 
-    // Vintage FM Frequency Scale Strip (static hardware dial, zero animation)
+    dialRect = null;
     const roomy = cardH >= scalePx(175);
     const dialH = roomy ? scalePx(30) : scalePx(26);
     if (cardH >= scalePx(110) && infoW >= scalePx(140)) {
-        drawFmTunerDial(gr, infoX, cy, infoW, dialH, isLive);
+        drawFmTunerDial(gr, infoX, cy, infoW, dialH, isLive, null);
         cy += dialH + (roomy ? scalePx(10) : scalePx(7));
     }
 
@@ -1664,6 +1666,8 @@ function on_paint(gr) {
     } else {
         drawStaticHero(gr);
     }
+    // Draw the interactive dial independently of the cached faceplate.
+    if (dialRect && dialHoverEntry) drawFmTunerDial(gr, dialRect.x, dialRect.y, dialRect.w, dialRect.h, isLiveNow, dialHoverEntry);
 }
 
 function on_http_request_done(taskId, success, responseText, status) {
@@ -1821,11 +1825,11 @@ function on_mouse_move(x, y) {
     if (dialDragging || inDialRect(x, y)) {
         const nextEntry = nearestDialStationAtX(x);
         if (nextEntry !== dialHoverEntry || hotStar || hotBtn) {
+            if (hotStar || hotBtn) invalidateStaticCard();
             dialHoverEntry = nextEntry;
             hotStar = 0;
             hotBtn = '';
             window.SetCursor(IDC_HAND);
-            invalidateStaticCard();
             window.Repaint();
         }
         return;
@@ -1835,10 +1839,10 @@ function on_mouse_move(x, y) {
     const nextStar = starAt(x, y);
     const nextBtn = nextStar ? '' : actionAt(x, y);
     if (hadDial || nextStar !== hotStar || nextBtn !== hotBtn) {
+        if (nextStar !== hotStar || nextBtn !== hotBtn) invalidateStaticCard();
         hotStar = nextStar;
         hotBtn = nextBtn;
         window.SetCursor((hotStar || hotBtn || lyricsAt(x, y)) ? IDC_HAND : IDC_ARROW);
-        invalidateStaticCard();
         window.Repaint();
     }
 }
@@ -1862,7 +1866,6 @@ function on_mouse_lbtn_down(x, y) {
     if (inDialRect(x, y)) {
         dialDragging = true;
         dialHoverEntry = nearestDialStationAtX(x);
-        invalidateStaticCard();
         window.Repaint();
         return;
     }
@@ -1876,7 +1879,6 @@ function on_mouse_lbtn_up(x, y) {
         dialDragging = false;
         const pick = nearestDialStationAtX(x) || dialHoverEntry;
         dialHoverEntry = null;
-        invalidateStaticCard();
         window.Repaint();
         if (pick && pick.station) {
             playStation(pick.station);
@@ -2031,7 +2033,6 @@ function on_mouse_wheel(step) {
     const curIdx = dialStations.indexOf(dialHoverEntry);
     const nextIdx = (curIdx < 0) ? 0 : ((curIdx + (step > 0 ? 1 : -1) + dialStations.length) % dialStations.length);
     dialHoverEntry = dialStations[nextIdx];
-    invalidateStaticCard();
     window.Repaint();
     if (dialHoverEntry && dialHoverEntry.station) {
         playStation(dialHoverEntry.station);
