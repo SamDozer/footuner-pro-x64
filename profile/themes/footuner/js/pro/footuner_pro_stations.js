@@ -35,6 +35,7 @@ let lastMouseY = -1;
 let activeUrl = '';
 let scanActive = false;
 let scanPending = 0;
+let scanTotal = 0, scanCompleted = 0;
 let scanSeq = 0;
 const liveNowPlaying = new Map();
 const pendingScanHttp = new Map();
@@ -67,95 +68,207 @@ function liveKeyFor(url) {
 
 function getLiveTrackFor(station) {
     if (!station || !station.url) return '';
-    return liveNowPlaying.get(liveKeyFor(station.url)) || '';
+    const key = liveKeyFor(station.url);
+    if (liveSeen.has(key) && Date.now() - liveSeen.get(key) >= LIVE_TTL) forgetLive(key);
+    return liveNowPlaying.get(key) || '';
 }
+
+const liveSeen = new Map();
+const LIVE_TTL = 120000, LIVE_LIMIT = 512;
+let lightScan = window.GetProperty('ft_light_scan', false);
+let qualityFirst = window.GetProperty('ft_quality_first', false);
+let scanOffset = 0, keyRow = -1, scanPlan = null, planSource = null;
+const cacheProperty = 'ft_recent_live_v1';
+
+function rememberLive(key, label, timestamp) {
+    liveSeen.delete(key);
+    liveSeen.set(key, timestamp);
+    liveNowPlaying.set(key, label.slice(0, 240));
+    while (liveSeen.size > LIVE_LIMIT) forgetLive(liveSeen.keys().next().value);
+}
+
+function forgetLive(key) {
+    liveSeen.delete(key);
+    liveNowPlaying.delete(key);
+}
+
+function saveRecentTracks() {
+    const rows = [];
+    for (const [key, time] of liveSeen) {
+        const label = liveNowPlaying.get(key);
+        if (Date.now() - time >= LIVE_TTL) { forgetLive(key); continue; }
+        if (label && !/https?:\/\//i.test(label) && !FT_PRO.hasVolatileAuthToken(label)) {
+            rows.push([FT_PRO.shortUrlHash(key), time, label]);
+        }
+    }
+    try { window.SetProperty(cacheProperty, JSON.stringify(rows.slice(-128))); } catch (e) {}
+}
+
+function restoreRecentTracks() {
+    try {
+        const rows = JSON.parse(window.GetProperty(cacheProperty, '[]'));
+        if (!Array.isArray(rows) || !rows.length) return;
+        const keys = new Map();
+        for (const s of allStations) {
+            const key = liveKeyFor(s.url);
+            keys.set(FT_PRO.shortUrlHash(key), key);
+        }
+        for (const [hash, time, label] of rows.slice(-128)) {
+            const age = Date.now() - time;
+            if (keys.has(hash) && age >= 0 && age < LIVE_TTL && typeof label === 'string') {
+                rememberLive(keys.get(hash), label, time);
+            }
+        }
+        applyFilter();
+    } catch (e) {}
+}
+
+const scanRequests = new Set();
+let scanFlushTimer = null;
 
 function scanHttpGet(url, cb) {
-    const hdrStr = JSON.stringify({ 'User-Agent': 'FooTunerPro/2.50' });
-    try {
-        if (typeof utils.HTTPRequestAsync === 'function') {
-            let handledSync = false;
-            const prev = activeSyncScanCb;
-            activeSyncScanCb = (st, body) => { handledSync = true; cb(st, body); };
-            let taskId = -1;
-            try { taskId = utils.HTTPRequestAsync(0, url, hdrStr); } finally { activeSyncScanCb = prev; }
-            if (handledSync) return;
-            if (typeof taskId === 'number' && taskId >= 0) {
-                pendingScanHttp.set(taskId, cb);
-                return;
-            }
+    let xhr = null, taskId = -1, done = false;
+    const cancel = () => finish(0, '', true);
+    const timer = setTimeout(() => finish(0, ''), 10000);
+    function finish(status, body, cancelled) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        scanRequests.delete(cancel);
+        if (pendingScanHttp.get(taskId) === finish) pendingScanHttp.delete(taskId);
+        if (xhr && !status) { try { xhr.abort(); } catch (e) {} }
+        if (!cancelled) cb(status, body);
+    }
+    scanRequests.add(cancel);
+    // Prefer a transport with real abort support. JSplitter native requests can
+    // only be detached on hosts that expose no cancellation method.
+    try { xhr = new ActiveXObject('MSXML2.ServerXMLHTTP.6.0'); } catch (e) {}
+    if ((!xhr || typeof xhr.abort !== 'function') && typeof utils.HTTPRequestAsync === 'function') {
+        const prev = activeSyncScanCb;
+        activeSyncScanCb = finish;
+        try {
+            taskId = utils.HTTPRequestAsync(0, url, JSON.stringify({ 'User-Agent': 'FooTunerPro/' + FT_PRO.APP_VERSION }));
+        } catch (e) {} finally { activeSyncScanCb = prev; }
+        if (done) return;
+        if (typeof taskId === 'number' && taskId >= 0) {
+            pendingScanHttp.set(taskId, finish);
+            return;
         }
-    } catch (e) {}
+    }
     try {
-        let xhr;
-        try { xhr = new ActiveXObject('MSXML2.ServerXMLHTTP.6.0'); } catch (err) { xhr = new ActiveXObject('Microsoft.XMLHTTP'); }
+        if (!xhr) xhr = new ActiveXObject('Microsoft.XMLHTTP');
         xhr.open('GET', url, true);
-        let done = false;
         xhr.onreadystatechange = function () {
-            if (xhr.readyState === 4 && !done) {
-                done = true;
-                let st = 0, txt = '';
-                try { st = xhr.status; txt = xhr.responseText || ''; } catch (e) {}
-                cb(st, txt);
-            }
+            if (done || xhr.readyState !== 4) return;
+            let status = 0, body = '';
+            try { status = xhr.status; body = xhr.responseText || ''; } catch (e) {}
+            finish(status, body);
         };
         xhr.send();
-    } catch (e) {
-        cb(0, '');
-    }
+    } catch (e) { finish(0, ''); }
 }
 
-function scanLiveDial() {
-    scanSeq++;
-    const mySeq = scanSeq;
-    const queue = [];
-    const seenPlans = new Set();
-    const sorted = allStations.slice().sort((a, b) => {
-        const pa = buildStationProbePlan(a);
-        const pb = buildStationProbePlan(b);
-        return (pa && pa.kind === 'adapter' ? 0 : 1) - (pb && pb.kind === 'adapter' ? 0 : 1);
-    });
-    for (let i = 0; i < sorted.length && queue.length < 24; i++) {
-        const st = sorted[i];
-        const plan = buildStationProbePlan(st);
-        if (!plan || !plan.url) continue;
-        const k = liveKeyFor(st.url);
-        if (seenPlans.has(k)) continue;
-        seenPlans.add(k);
-        queue.push({ station: st, plan: plan, key: k });
+// Keep adapter priority and catalog order, evaluating each candidate at most once.
+function buildScanQueue(stations, limit = 24) {
+    const queue = [], fallback = [], seen = new Set();
+    function add(job) {
+        if (seen.has(job.key)) return;
+        seen.add(job.key);
+        queue.push(job);
     }
-    if (!queue.length) return 0;
-    scanActive = true;
-    scanPending = queue.length;
-    window.Repaint();
+    for (const station of stations) {
+        const plan = buildStationProbePlan(station);
+        if (!plan || !plan.url) continue;
+        const job = { station, plan, key: liveKeyFor(station.url) };
+        if (plan.kind === 'adapter') add(job);
+        else fallback.push(job);
+        if (queue.length === limit) break;
+    }
+    for (const job of fallback) {
+        if (queue.length === limit) break;
+        add(job);
+    }
+    return queue;
+}
 
-    let cursor = 0;
-    const pump = () => {
-        while (cursor < queue.length && (cursor - (queue.length - scanPending)) < 4) {
-            const job = queue[cursor++];
-            scanHttpGet(job.plan.url, (stCode, body) => {
+function flushScanRows() {
+    if (scanFlushTimer !== null) clearTimeout(scanFlushTimer);
+    scanFlushTimer = null;
+    applyFilter();
+}
+
+function stopScan(unloading) {
+    scanSeq++;
+    scanActive = false;
+    scanPending = 0;
+    // Abort XHRs and detach any outstanding JSplitter callbacks.
+    for (const cancel of scanRequests) cancel();
+    if (scanFlushTimer !== null) clearTimeout(scanFlushTimer);
+    scanFlushTimer = null;
+    saveRecentTracks();
+    if (!unloading) flushScanRows();
+}
+
+function scanLiveDial(full = false) {
+    if (scanActive) { stopScan(false); return 0; }
+    if (planSource !== allStations) {
+        scanPlan = buildScanQueue(allStations, Infinity);
+        planSource = allStations;
+    }
+    const eligible = scanPlan;
+    if (full || scanOffset >= eligible.length) scanOffset = 0;
+    const concurrency = lightScan ? 2 : 4;
+    const queue = full ? eligible : eligible.slice(scanOffset, scanOffset + (lightScan ? 12 : 24));
+    scanOffset = (scanOffset + queue.length) % Math.max(1, eligible.length);
+    const groups = new Map();
+    for (const job of queue) {
+        if (!groups.has(job.plan.url)) groups.set(job.plan.url, []);
+        groups.get(job.plan.url).push(job);
+    }
+    const requests = Array.from(groups.entries());
+    const mySeq = ++scanSeq;
+    for (const job of queue) forgetLive(job.key);
+    scanTotal = queue.length;
+    scanCompleted = 0;
+    scanPending = requests.length;
+    scanActive = scanPending > 0;
+    flushScanRows();
+    let cursor = 0, running = 0, pumping = false, found = 0;
+    function pump() {
+        if (pumping) return;
+        pumping = true;
+        while (mySeq === scanSeq && cursor < requests.length && running < concurrency) {
+            const [url, jobs] = requests[cursor++];
+            running++;
+            scanHttpGet(url, (status, body) => {
                 if (mySeq !== scanSeq) return;
-                let rec = null;
-                if (stCode >= 200 && stCode < 300 && body) {
-                    if (job.plan.kind === 'adapter') rec = parseLiveMetaPayload(job.plan.adapter, body);
-                    else rec = parseIcecastStatusText(body, job.plan.mount, job.station.name);
+                running--;
+                scanCompleted += jobs.length;
+                if (status >= 200 && status < 300 && body) {
+                    for (const { plan, station, key } of jobs) {
+                        try {
+                            const rec = plan.kind === 'adapter' ? parseLiveMetaPayload(plan.adapter, body)
+                                : parseIcecastStatusText(body, plan.mount, station.name);
+                            if (rec && (rec.artist || rec.title)) {
+                                found++;
+                                rememberLive(key, [rec.artist, rec.title].filter(Boolean).join(' - '), Date.now());
+                            }
+                        } catch (e) { /* A malformed station must not stall the queue. */ }
+                    }
                 }
-                if (rec && (rec.artist || rec.title)) {
-                    const label = (rec.artist && rec.title) ? (rec.artist + ' - ' + rec.title) : (rec.title || rec.artist);
-                    liveNowPlaying.set(job.key, label);
-                    rebuildDisplayRows();
-                    clampScroll();
-                }
-                scanPending = Math.max(0, scanPending - 1);
-                if (scanPending === 0) {
+                if (--scanPending === 0) {
                     scanActive = false;
-                    try { window.NotifyOthers('notify', 'Dial scan found ' + liveNowPlaying.size + ' live tracks'); } catch (e) {}
+                    saveRecentTracks();
+                    flushScanRows();
+                    try { window.NotifyOthers('notify', 'Dial scan found ' + found + ' live tracks'); } catch (e) {}
+                } else {
+                    if (scanFlushTimer === null) scanFlushTimer = setTimeout(flushScanRows, lightScan ? 250 : 100);
+                    pump();
                 }
-                window.Repaint();
-                if (cursor < queue.length) pump();
             });
         }
-    };
+        pumping = false;
+    }
     pump();
     return queue.length;
 }
@@ -227,11 +340,15 @@ function setSearchFocus(focused) {
 }
 
 function reloadStations(force) {
+    if (scanActive) stopScan(true);
+    scanOffset = 0;
+    scanPlan = planSource = null;
     allStations = loadCatalog(!!force);
     applyFilter();
 }
 
 function applyFilter() {
+    const selected = displayRows[keyRow];
     const q = filterQuery.trim().toLowerCase();
     if (!q) {
         filteredStations = allStations.slice();
@@ -244,6 +361,8 @@ function applyFilter() {
         });
     }
     rebuildDisplayRows();
+    keyRow = selected ? displayRows.findIndex(r => r.kind === selected.kind &&
+        (r.kind === 'group' ? r.name === selected.name : r.station === selected.station)) : -1;
     clampScroll();
     window.Repaint();
 }
@@ -274,7 +393,8 @@ function syncActiveUrl() {
 // Header owns network / station-processing actions; this panel owns the graphics.
 // -----------------------------------------------------------------------------
 const _crbUi = { open:false, levels:[], hover:-1, stations:[], title:'Radio Browser', page:0, scroll:0, stationMode:false, error:'' };
-const _crbUiMinW = scalePx(236), _crbUiMaxW = scalePx(560), _crbUiRow = scalePx(26), _crbUiSep = scalePx(9), _crbUiHead = scalePx(32), _crbUiPad = scalePx(4), _crbUiMax = 16;
+const _crbUiMinW = scalePx(236), _crbUiMaxW = scalePx(560), _crbUiRow = scalePx(26), _crbUiSep = scalePx(9), _crbUiHead = scalePx(32), _crbUiPad = scalePx(4);
+let _crbUiMax = 16;
 const _crbUiFont = makeFont(11, false);
 const _crbUiBold = makeFont(11, true);
 function _crbUiRowH(it) { return (it && it.separator) ? _crbUiSep : _crbUiRow; }
@@ -379,7 +499,13 @@ function _crbUiHit(x,y) {
     }
     return null;
 }
+const browserScroll = FT_PRO.createScrollbar(value => {
+    const level = _crbUi.levels[_crbUi.levels.length - 1];
+    if (level) { level.scroll = value; level.hover = -1; }
+});
+
 function _crbUiPaint(gr) {
+    browserScroll.reset();
     if(!_crbUi.open)return;
     const root=_crbUiViewRoot();
     const rowRule=withAlpha(THEME.borderSoft,120);
@@ -419,6 +545,10 @@ function _crbUiPaint(gr) {
             if(it.submenu)gr.GdiDrawText('\u25B8',_crbUiBold,isHot?THEME.accent:THEME.amber,x+w-24,ry,16,rh,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
             ry+=rh;
         }
+        if (l === _crbUi.levels.length - 1 && a.items.length > _crbUiMax) {
+            const top = y + _crbUiHead + _crbUiPad;
+            browserScroll.draw(gr, x + w, top, ry - top, _crbUiMax, a.items.length, scroll);
+        }
         if(a.items.length>_crbUiMax)gr.GdiDrawText('Scroll for more ('+(scroll+1)+'-'+(scroll+n)+'/'+a.items.length+')',_crbUiFont,THEME.textMuted,x+10,y+h-scalePx(16),w-20,scalePx(14),DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
     }
 }
@@ -456,32 +586,62 @@ function _crbUiPaintStationsFromState(){const p=_crbUi.page,start=p*100,end=Math
 function _crbUiMouseMove(x,y){_crbInside=true;const h=_crbUiHit(x,y);if(!h){_crbUi.hover=-1;for(let i=0;i<_crbUi.levels.length;i++)_crbUi.levels[i].hover=-1;window.Repaint();return true;}for(let i=0;i<_crbUi.levels.length;i++)_crbUi.levels[i].hover=-1;const lev=_crbUi.levels[h.level];if(lev)lev.hover=h.index;_crbUi.hover=h.index;window.Repaint();return true;}
 function _crbUiMouseUp(x,y){const h=_crbUiHit(x,y);if(!h){_crbUiClose();return true;}if(h.index===-1&&h.level>0&&_crbUi.levels[h.level].overlay){_crbUi.levels.length=h.level;window.Repaint();return true;}if(h.index>=0)_crbUiClick(h);return true;}
 function _crbUiWheel(step){const a=_crbUi.levels[_crbUi.levels.length-1],max=Math.max(0,a.items.length-_crbUiMax);a.scroll=Math.max(0,Math.min(max,(a.scroll||0)-(step>0?3:-3)));_crbUi.hover=-1;window.Repaint();return true;}
-function _crbUiNotify(name,info){if(name==='footuner_crb_ui_open'){_crbInside=false;_crbAnchorX=Number(info)||0;_crbUiOpen(_crbUiMainItems(),'Radio Browser');return true;}if(name==='footuner_crb_ui_stations'){try{const d=JSON.parse(info);_crbUi.stations=d.stations||[];_crbUi.title=d.title||'Stations';_crbUi.page=0;_crbUiPaintStationsFromState();}catch(e){}return true;}if(name==='footuner_crb_ui_page'){_crbUi.page=Math.max(0,Number(info)||0);_crbUiPaintStationsFromState();return true;}if(name==='footuner_crb_ui_error'){_crbUiOpen([_crbUiItem(String(info),'',{},null,'',true),_crbUiItem('Close','close')],'Radio Browser error');return true;}return false;}
+// Rank advertised formats on request. Names alone cannot prove two streams are the same station.
+function radioResults(items) {
+    if (!qualityFirst) return items;
+    const lossless = s => /^(?:flac|alac|wav|pcm)$/i.test(String(s.codec || '')) ? 1 : 0;
+    const rate = s => Math.max(0, Number(s.bitrate) || 0);
+    return items.slice().sort((a, b) => lossless(b) - lossless(a) || rate(b) - rate(a));
+}
+
+function _crbUiNotify(name,info){if(name==='footuner_crb_ui_open'){_crbInside=false;_crbAnchorX=Number(info)||0;_crbUiOpen(_crbUiMainItems(),'Radio Browser');return true;}if(name==='footuner_crb_ui_stations'){try{const d=JSON.parse(info);_crbUi.stations=radioResults(d.stations || []);_crbUi.title=d.title||'Stations';_crbUi.page=0;_crbUiPaintStationsFromState();}catch(e){}return true;}if(name==='footuner_crb_ui_page'){_crbUi.page=Math.max(0,Number(info)||0);_crbUiPaintStationsFromState();return true;}if(name==='footuner_crb_ui_error'){_crbUiOpen([_crbUiItem(String(info),'',{},null,'',true),_crbUiItem('Close','close')],'Radio Browser error');return true;}return false;}
 
 function on_size(w, h) {
     ww = w || window.Width;
     wh = h || window.Height;
-    searchRect = { x: 10, y: scalePx(34), w: Math.max(40, ww - 20), h: scalePx(32) };
+    _crbUiMax = Math.max(1, Math.min(16, Math.floor((wh - _crbUiHead - 2 * _crbUiPad - scalePx(16) - 16) / _crbUiRow)));
+    for (const level of _crbUi.levels) {
+        level.scroll = Math.min(level.scroll || 0, Math.max(0, level.items.length - _crbUiMax));
+    }
+    const inset = scalePx(10);
+    searchRect = { x: inset, y: scalePx(34), w: Math.max(1, ww - 2 * inset), h: scalePx(32) };
     clearRect = { x: searchRect.x + searchRect.w - scalePx(28), y: searchRect.y + 3, w: scalePx(24), h: Math.max(16, searchRect.h - 6) };
-    groupBtnRect = { x: Math.max(10, ww - scalePx(52)), y: scalePx(7), w: scalePx(42), h: scalePx(21) };
-    scanBtnRect = { x: Math.max(10, groupBtnRect.x - scalePx(48)), y: scalePx(7), w: scalePx(44), h: scalePx(21) };
+    const showGroup = ww >= scalePx(172);
+    groupBtnRect = { x: ww - inset - (showGroup ? scalePx(42) : 0), y: scalePx(7), w: showGroup ? scalePx(42) : 0, h: scalePx(21) };
+    scanBtnRect = { x: groupBtnRect.x - scalePx(showGroup ? 50 : 46), y: scalePx(7), w: scalePx(46), h: scalePx(21) };
     clampScroll();
 }
 
+const panelScroll = FT_PRO.createScrollbar(value => {
+    scrollY = value;
+});
+
 function _ftStationsBasePaint(gr) {
+    panelScroll.reset();
     gr.FillSolidRect(0, 0, ww, wh, THEME.surface1);
     gr.FillSolidRect(ww - 1, 0, 1, wh, THEME.borderSoft);
     if (ww < 60 || wh < 60) return;
 
     // 1. Header section title + count + SCAN + collapsible-groups toggle + recessed search bay
     gr.SetSmoothingMode(0);
-    const showScan = ww >= 210;
-    const countRight = (showScan ? scanBtnRect.x : groupBtnRect.x) - 6;
-    const countW = ww >= 255 ? 54 : 0;
-    const titleW = Math.max(20, countRight - countW - 14);
-    gr.GdiDrawText('STATION DIRECTORY', fSection, THEME.textSecondary, 12, 8, titleW, 20, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    if (countW > 0) {
-        gr.GdiDrawText(filteredStations.length + '/' + allStations.length, fSection, THEME.amber, countRight - countW, 8, countW, 20, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    const showScan = scanBtnRect.x >= scalePx(8);
+    const left = searchRect.x;
+    const right = showScan ? scanBtnRect.x - scalePx(6) : ww - left;
+    const count = scanActive ? scanCompleted + '/' + scanTotal : filteredStations.length + '/' + allStations.length;
+    const countW = Math.ceil(gr.CalcTextWidth(count, fSection)) + scalePx(4);
+    const showCount = right - left >= countW + (scanActive ? 0 : scalePx(70));
+    const titleW = right - left - (showCount ? countW + scalePx(6) : 0);
+    const title = titleW >= gr.CalcTextWidth('STATION DIRECTORY', fSection) ? 'STATION DIRECTORY' : 'STATIONS';
+    if (titleW >= gr.CalcTextWidth(title, fSection)) {
+        gr.GdiDrawText(title, fSection, THEME.textSecondary, left, scanBtnRect.y, titleW, scanBtnRect.h, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    }
+    if (showCount) {
+        gr.GdiDrawText(count, fSection, THEME.amber, right - countW, scanBtnRect.y, countW, scanBtnRect.h, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    }
+    if (scanActive && scanTotal) {
+        const y = searchRect.y - scalePx(4);
+        gr.FillSolidRect(left, y, searchRect.w, scalePx(2), THEME.border);
+        gr.FillSolidRect(left, y, Math.floor(searchRect.w * scanCompleted / scanTotal), scalePx(2), THEME.amber);
     }
     if (showScan) {
         const hasLive = liveNowPlaying.size > 0;
@@ -493,9 +653,9 @@ function _ftStationsBasePaint(gr) {
             scanActive,
             scanActive ? THEME.amber : (hasLive ? THEME.accent : null)
         );
-        gr.GdiDrawText(scanActive ? '...' : 'SCAN', fGroupBtn, scanActive ? THEME.amber : (hasLive || hotScanBtn ? THEME.textPrimary : THEME.textSecondary), scanBtnRect.x, scanBtnRect.y, scanBtnRect.w, scanBtnRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        gr.GdiDrawText(scanActive ? 'STOP' : 'SCAN', fGroupBtn, scanActive ? THEME.amber : (hasLive || hotScanBtn ? THEME.textPrimary : THEME.textSecondary), scanBtnRect.x, scanBtnRect.y, scanBtnRect.w, scanBtnRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
-    if (ww >= 150) {
+    if (groupBtnRect.w > 0) {
         drawBevelButton(
             gr,
             groupBtnRect.x, groupBtnRect.y, groupBtnRect.w, groupBtnRect.h,
@@ -511,7 +671,7 @@ function _ftStationsBasePaint(gr) {
     gr.DrawRect(searchRect.x, searchRect.y, searchRect.w - 1, searchRect.h - 1, 1,
         (searchFocused || filterQuery) ? THEME.accent : (hotSearch ? THEME.textSecondary : THEME.border));
     const searchTextW = Math.max(10, searchRect.w - (filterQuery ? 34 : 18));
-    const searchTxt = filterQuery ? filterQuery : (searchFocused ? '' : 'Filter stations or genres...');
+    const searchTxt = filterQuery ? filterQuery : (searchFocused ? '' : (ww < scalePx(240) ? 'Filter...' : 'Station, genre or song...'));
     if (searchTxt) {
         gr.GdiDrawText(searchTxt, fSearch, filterQuery ? THEME.textPrimary : THEME.textMuted,
             searchRect.x + 10, searchRect.y, searchTextW, searchRect.h,
@@ -548,13 +708,13 @@ function _ftStationsBasePaint(gr) {
 
     const clipped = safePushClip(gr, 0, viewY, Math.max(1, ww - 1), viewH);
     try {
-        for (let i = 0; i < displayRows.length; i++) {
+        for (let i = firstVisibleRow(scrollY); i < displayRows.length; i++) {
             const row = displayRows[i];
             const ry = viewY + row.y - scrollY;
             if (ry + row.h < viewY) continue;
             if (ry > wh) break;
 
-            const isHot = (i === hotRowIdx);
+            const isHot = (i === hotRowIdx || i === keyRow);
             const cx = 8;
             const cw = Math.max(20, ww - cx - cardRightPad);
 
@@ -589,12 +749,13 @@ function _ftStationsBasePaint(gr) {
             // Large crisp pre-scaled station logo frame (60x60)
             const thumbX = cx + 10;
             const thumbY = cy + Math.floor((ch - THUMB_SZ) / 2);
-            const logoEntry = getCachedLogo(logoCache, s.logo, thumbInner, thumbInner);
+            const showLogo = cw >= scalePx(180);
+            const logoEntry = showLogo && getCachedLogo(logoCache, s.logo, thumbInner, thumbInner);
             if (logoEntry) {
                 gr.FillSolidRect(thumbX - 1, thumbY - 1, THUMB_SZ + 2, THUMB_SZ + 2, THEME.canvas);
                 gr.DrawRect(thumbX - 1, thumbY - 1, THUMB_SZ + 1, THUMB_SZ + 1, 1, isActive ? THEME.accent : THEME.border);
                 drawBitmapFit(gr, logoEntry, thumbX + 2, thumbY + 2, thumbInner, thumbInner);
-            } else {
+            } else if (showLogo) {
                 const c = colorFromString(s.name);
                 gr.FillSolidRect(thumbX, thumbY, THUMB_SZ, THUMB_SZ, THEME.canvas);
                 gr.DrawRect(thumbX, thumbY, THUMB_SZ - 1, THUMB_SZ - 1, 1, withAlpha(c, 150));
@@ -602,7 +763,7 @@ function _ftStationsBasePaint(gr) {
             }
 
             // Name + Genre/Bitrate/Format subtitle (high-visibility typography)
-            const tx = thumbX + THUMB_SZ + 12;
+            const tx = showLogo ? thumbX + THUMB_SZ + scalePx(12) : thumbX;
             const tw = Math.max(20, cx + cw - tx - 10);
             const subParts = [];
             if (s.online === false) subParts.push('Offline');
@@ -628,29 +789,35 @@ function _ftStationsBasePaint(gr) {
 
     // 3. Sleek dark scrollbar thumb
     if (hasScroll) {
-        const thumbH = Math.max(24, Math.min(viewH, Math.round((viewH / totalListH) * viewH)));
-        const thumbY = viewY + Math.round((scrollY / Math.max(1, totalListH - viewH)) * Math.max(0, viewH - thumbH));
-        gr.FillSolidRect(ww - 7, thumbY, 4, thumbH, THEME.textMuted);
+        panelScroll.draw(gr, ww, viewY, viewH, viewH, totalListH, scrollY);
     }
 }
 
 
 function on_paint(gr) { _ftStationsBasePaint(gr); _crbUiPaint(gr); }
-function on_mouse_move(x,y) { if(_crbUi.open){_crbUiMouseMove(x,y);return;} _ftStationsBaseMouseMove(x,y); }
-function on_mouse_leave() { if(_crbUi.open){_crbInside=false;return;} _ftStationsBaseMouseLeave(); }
-function on_mouse_lbtn_down(x,y) { if(_crbUi.open)return; _ftStationsBaseMouseDown(x,y); }
-function on_mouse_lbtn_up(x,y) { if(_crbUi.open){_crbUiMouseUp(x,y);return;} _ftStationsBaseMouseUp(x,y); }
+function on_mouse_move(x,y) { if(_crbUi.open){if (!browserScroll.move(x,y)) _crbUiMouseMove(x,y);return;} _ftStationsBaseMouseMove(x,y); }
+function on_mouse_leave() { if(_crbUi.open){browserScroll.up();_crbInside=false;return;} _ftStationsBaseMouseLeave(); }
+function on_mouse_lbtn_down(x,y) { if(_crbUi.open){browserScroll.down(x,y);return;} _ftStationsBaseMouseDown(x,y); }
+function on_mouse_lbtn_up(x,y) { if(_crbUi.open){if (!browserScroll.up()) _crbUiMouseUp(x,y);return;} _ftStationsBaseMouseUp(x,y); }
 function on_mouse_wheel(step) { if(_crbUi.open){_crbUiWheel(step);return;} _ftStationsBaseMouseWheel(step); }
 function on_mouse_rbtn_up(x,y) { if(_crbUi.open){_crbUiClose();return true;} return _ftStationsBaseMouseRight(x,y); }
+
+function firstVisibleRow(y) {
+    let lo = 0, hi = displayRows.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const row = displayRows[mid];
+        if (row.y + row.h <= y) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
 
 function rowIndexAt(x, y) {
     if (y < HEADER_H || x < 4 || x > ww - 8) return -1;
     const contentY = y - HEADER_H + scrollY;
-    for (let i = 0; i < displayRows.length; i++) {
-        const r = displayRows[i];
-        if (contentY >= r.y && contentY < r.y + r.h) return i;
-    }
-    return -1;
+    const i = firstVisibleRow(contentY);
+    return i < displayRows.length && displayRows[i].y <= contentY ? i : -1;
 }
 
 function inSearchRect(x, y) {
@@ -662,14 +829,15 @@ function inClearRect(x, y) {
 }
 
 function inGroupBtnRect(x, y) {
-    return ww >= 150 && x >= groupBtnRect.x && x <= groupBtnRect.x + groupBtnRect.w && y >= groupBtnRect.y && y <= groupBtnRect.y + groupBtnRect.h;
+    return groupBtnRect.w > 0 && x >= groupBtnRect.x && x <= groupBtnRect.x + groupBtnRect.w && y >= groupBtnRect.y && y <= groupBtnRect.y + groupBtnRect.h;
 }
 
 function inScanBtnRect(x, y) {
-    return ww >= 210 && x >= scanBtnRect.x && x <= scanBtnRect.x + scanBtnRect.w && y >= scanBtnRect.y && y <= scanBtnRect.y + scanBtnRect.h;
+    return scanBtnRect.x >= scalePx(8) && x >= scanBtnRect.x && x <= scanBtnRect.x + scanBtnRect.w && y >= scanBtnRect.y && y <= scanBtnRect.y + scanBtnRect.h;
 }
 
 function _ftStationsBaseMouseMove(x, y) {
+    if (panelScroll.move(x, y)) return;
     lastMouseX = x;
     lastMouseY = y;
     const inS = inSearchRect(x, y);
@@ -689,6 +857,7 @@ function _ftStationsBaseMouseMove(x, y) {
 }
 
 function _ftStationsBaseMouseLeave() {
+    panelScroll.up();
     downTarget = '';
     lastMouseX = -1;
     lastMouseY = -1;
@@ -704,15 +873,17 @@ function _ftStationsBaseMouseLeave() {
 }
 
 function _ftStationsBaseMouseDown(x, y) {
+    if (panelScroll.down(x, y)) return;
     if (inClearRect(x, y)) { downTarget = 'clear'; return; }
     if (inSearchRect(x, y)) { downTarget = 'search'; return; }
-    if (inScanBtnRect(x, y)) { downTarget = 'scan_dial'; return; }
+    if (inScanBtnRect(x, y)) { downTarget = scanActive ? 'stop_dial' : 'scan_dial'; return; }
     if (inGroupBtnRect(x, y)) { downTarget = 'group_toggle'; return; }
     const idx = rowIndexAt(x, y);
     downTarget = idx >= 0 ? ('row:' + idx) : '';
 }
 
 function _ftStationsBaseMouseUp(x, y) {
+    if (panelScroll.up()) return;
     const wasTarget = downTarget;
     downTarget = '';
     if (wasTarget === 'clear' && inClearRect(x, y)) {
@@ -725,8 +896,9 @@ function _ftStationsBaseMouseUp(x, y) {
         return;
     }
     if (searchFocused) setSearchFocus(false);
-    if (wasTarget === 'scan_dial' && inScanBtnRect(x, y)) {
-        scanLiveDial();
+    if ((wasTarget === 'scan_dial' || wasTarget === 'stop_dial') && inScanBtnRect(x, y)) {
+        if (wasTarget === 'stop_dial') { if (scanActive) stopScan(false); }
+        else if (!scanActive) scanLiveDial();
         return;
     }
     if (wasTarget === 'group_toggle' && inGroupBtnRect(x, y)) {
@@ -735,16 +907,20 @@ function _ftStationsBaseMouseUp(x, y) {
     }
     const idx = rowIndexAt(x, y);
     if (idx >= 0 && wasTarget === ('row:' + idx)) {
-        const row = displayRows[idx];
-        if (row.kind === 'group') {
-            if (collapsedGroups.has(row.name)) collapsedGroups.delete(row.name);
-            else collapsedGroups.add(row.name);
-            rebuildDisplayRows();
-            clampScroll();
-            window.Repaint();
-        } else if (row.station) {
-            playStation(row.station);
-        }
+        keyRow = idx;
+        activateDirectoryRow(displayRows[idx]);
+    }
+}
+
+function activateDirectoryRow(row) {
+    if (row.kind === 'group') {
+        if (collapsedGroups.has(row.name)) collapsedGroups.delete(row.name);
+        else collapsedGroups.add(row.name);
+        rebuildDisplayRows();
+        clampScroll();
+        window.Repaint();
+    } else if (row.station) {
+        playStation(row.station);
     }
 }
 
@@ -790,6 +966,90 @@ function removeStationFromCatalog(st) {
     return true;
 }
 
+// Fetch only selected stations, never the entire catalog at startup.
+let autoLogos = window.GetProperty('ft_auto_logos', true);
+const logoJobs = new Map(), missedLogos = new Set();
+function fetchStationLogo(st, manual) {
+    if (!st || st.logo || (!manual && (!autoLogos || st.logoDisabled)) || logoJobs.size >= 3) return;
+    const site = /^https?:\/\/([^/?#]+)/i.exec(String(st.homepage || ''));
+    const source = FT_PRO.artworkSource(st.logoSource) ||
+        (site ? FT_PRO.artworkSource('https://' + site[1] + '/favicon.ico') : '');
+    if (!source || typeof utils.DownloadFileAsync !== 'function') {
+        if (manual) window.NotifyOthers('notify', 'No directory icon available. Use Set station logo.');
+        return;
+    }
+    const dir = STATIONS_DIR + 'logos\\';
+    const path = dir + FT_PRO.shortUrlHash(source) + '.img';
+    if (logoJobs.has(path) || (!manual && missedLogos.has(path))) return;
+    const timer = setTimeout(() => { logoJobs.delete(path); }, 20000);
+    logoJobs.set(path, { url: st.url, manual, timer });
+    try {
+        FT_PRO.ensureDir(dir);
+        if (utils.FileTest(path, 'e') && !manual) on_download_file_done(path, true);
+        else utils.DownloadFileAsync(source, path);
+    } catch (e) { on_download_file_done(path, false); }
+}
+
+function on_download_file_done(path, success) {
+    const job = logoJobs.get(path);
+    if (!job) return;
+    clearTimeout(job.timer);
+    logoJobs.delete(path);
+    let image = null;
+    try {
+        if (success && utils.FileTest(path, 'e') && utils.GetFileSize(path) <= 2097152) image = gdi.Image(path);
+    } catch (e) {}
+    if (!image || !image.Width || !image.Height || image.Width > 2048 || image.Height > 2048) {
+        if (missedLogos.size >= 128) missedLogos.clear();
+        missedLogos.add(path);
+        if (job.manual) window.NotifyOthers('notify', 'No readable icon found. Use Set station logo.');
+        return;
+    }
+    const list = loadCatalog(true).slice();
+    const i = list.findIndex(s => s && urlsMatch(s.url, job.url));
+    if (i < 0 || list[i].logo || (list[i].logoDisabled && !job.manual)) return;
+    list[i] = { ...list[i], logo: path, logoDisabled: false };
+    if (!saveCatalog(list)) return;
+    const local = allStations.find(s => s && urlsMatch(s.url, job.url));
+    if (local) local.logo = path;
+    logoCache.delete(path);
+    missedLogos.delete(path);
+    window.NotifyOthers('footuner_reload_stations', '1');
+    window.Repaint();
+}
+
+function editStationLogo(st, remove) {
+    let path = '';
+    if (!remove) {
+        try {
+            path = String(utils.InputBox(window.ID, 'Paste the full path of a local PNG or JPG. Keep the file in this location.',
+                'Station logo - ' + st.name, st.logo || '', true) || '').trim().replace(/^"|"$/g, '');
+        } catch (e) { return; }
+        if (!path) return;
+        let image;
+        try {
+            if (/^[a-z]:[\\/].+\.(png|jpe?g|bmp|webp)$/i.test(path) && utils.FileTest(path, 'e')) image = gdi.Image(path);
+        } catch (e) {}
+        if (!image || !image.Width || !image.Height) {
+            window.NotifyOthers('notify', 'Cannot open that image. Choose a local PNG or JPG.');
+            return;
+        }
+    }
+    const list = loadCatalog(true).slice();
+    const index = list.findIndex(s => s && urlsMatch(s.url, st.url));
+    if (index < 0) return;
+    list[index] = { ...list[index], logo: path, logoDisabled: remove };
+    if (!saveCatalog(list)) {
+        window.NotifyOthers('notify', 'Could not save the station logo.');
+        return;
+    }
+    logoCache.delete(st.logo);
+    logoCache.delete(path);
+    reloadStations(false);
+    window.NotifyOthers('footuner_reload_stations', '1');
+    window.NotifyOthers('notify', (remove ? 'Logo removed: ' : 'Logo updated: ') + st.name);
+}
+
 function _ftStationsBaseMouseRight(x, y) {
     const idx = rowIndexAt(x, y);
     const row = idx >= 0 ? displayRows[idx] : null;
@@ -800,10 +1060,14 @@ function _ftStationsBaseMouseRight(x, y) {
         m.AppendMenuItem(0, 1, 'Play "' + st.name + '"');
         m.AppendMenuItem(0, 2, 'Pin to QuickPresets');
         m.AppendMenuItem(0, 6, 'Copy Stream URL');
+        m.AppendMenuItem(0, 16, st.logo ? 'Change station logo...' : 'Set station logo...');
+        if (!st.logo) m.AppendMenuItem(0, 19, 'Fetch directory or website icon');
+        if (st.logo) m.AppendMenuItem(0, 17, 'Remove station logo');
         m.AppendMenuItem(0, 15, 'Remove "' + st.name + '" from Directory');
         m.AppendMenuItem(0x800, 0, '');
     }
-    m.AppendMenuItem(0, 11, 'Scan Dial (What\'s On Air Now)');
+    m.AppendMenuItem(0, 11, scanActive ? 'Stop scan' : 'Scan Dial (What\'s On Air Now)');
+    if (!scanActive) m.AppendMenuItem(0, 18, 'Scan all eligible stations');
     m.AppendMenuItem(groupMode ? 8 : 0, 7, 'Group Stations by Genre (Collapsible)');
     if (groupMode) {
         if (grpName) {
@@ -820,6 +1084,9 @@ function _ftStationsBaseMouseRight(x, y) {
     m.AppendMenuItem(0, 3, 'Reload Station Catalog');
     if (filterQuery) m.AppendMenuItem(0, 4, 'Clear Filter');
     m.AppendMenuItem(0x800, 0, '');
+    m.AppendMenuItem(lightScan ? 8 : 0, 21, 'Light scan (12 stations, 2 requests at a time)');
+    m.AppendMenuItem(qualityFirst ? 8 : 0, 22, 'Radio Browser: list lossless and high bitrates first');
+    m.AppendMenuItem(autoLogos ? 8 : 0, 20, 'Fetch missing icons on playback');
     m.AppendMenuItem(0, 5, 'Configure Station Browser...');
     m.show(x, y, '', (choice) => {
     if (choice === 1 && st) playStation(st);
@@ -830,7 +1097,21 @@ function _ftStationsBaseMouseRight(x, y) {
             window.NotifyOthers('notify', 'Copied URL: ' + st.name);
         } catch (e) {}
     } else if (choice === 15 && st) removeStationFromCatalog(st);
+    else if ((choice === 16 || choice === 17) && st) editStationLogo(st, choice === 17);
+    else if (choice === 21) {
+        lightScan = !lightScan;
+        window.SetProperty('ft_light_scan', lightScan);
+    } else if (choice === 22) {
+        qualityFirst = !qualityFirst;
+        window.SetProperty('ft_quality_first', qualityFirst);
+    }
+    else if (choice === 19 && st) fetchStationLogo(st, true);
+    else if (choice === 20) {
+        autoLogos = !autoLogos;
+        window.SetProperty('ft_auto_logos', autoLogos);
+    }
     else if (choice === 11) scanLiveDial();
+    else if (choice === 18 && !scanActive) scanLiveDial(true);
     else if (choice === 7) toggleGroupMode();
     else if (choice === 12) collapseAllGroups();
     else if (choice === 13) expandAllGroups();
@@ -872,7 +1153,26 @@ function on_char(code) {
 
 function on_key_down(vkey) {
     const ctrl = (typeof utils.IsKeyPressed === 'function') ? !!utils.IsKeyPressed(0x11) : false;
+    if (_crbUi.open) return;
+    if (vkey === 27 && scanActive) { stopScan(false); return; }
     if (!searchFocused) {
+        if (vkey === 116) { scanLiveDial(ctrl); return; } // F5 / Ctrl+F5
+        if (!ctrl && [38, 40, 36, 35, 33, 34].includes(vkey) && displayRows.length) {
+            const page = Math.max(1, Math.floor((wh - HEADER_H) / ROW_H));
+            const delta = vkey === 33 ? -page : vkey === 34 ? page : vkey === 38 ? -1 : 1;
+            keyRow = vkey === 36 ? 0 : vkey === 35 ? displayRows.length - 1 :
+                Math.max(0, Math.min(displayRows.length - 1, keyRow + delta));
+            const row = displayRows[keyRow];
+            if (row.y < scrollY) scrollY = row.y;
+            else if (row.y + row.h > scrollY + wh - HEADER_H) scrollY = row.y + row.h - wh + HEADER_H;
+            clampScroll();
+            window.Repaint();
+            return;
+        }
+        if (vkey === 13 && displayRows[keyRow]) {
+            activateDirectoryRow(displayRows[keyRow]);
+            return;
+        }
         if ((ctrl && vkey === 70) || vkey === 191) {
             setSearchFocus(true);
         }
@@ -913,11 +1213,17 @@ function on_key_down(vkey) {
 }
 
 function on_focus(is_focused) {
+    if (!is_focused && keyRow >= 0) { keyRow = -1; window.Repaint(); }
     if (!is_focused && searchFocused) setSearchFocus(false);
 }
 
-function on_playback_new_track() { syncActiveUrl(); window.Repaint(); }
+function on_playback_new_track() {
+    syncActiveUrl();
+    fetchStationLogo(findStation(fb.GetNowPlaying()), false);
+    window.Repaint();
+}
 function on_playback_stop(reason) {
+    if (reason === 0 || reason === 3) FT_PRO.supersedePlayback();
     if (reason === 2) return;
     syncActiveUrl();
     window.Repaint();
@@ -932,6 +1238,7 @@ function on_http_request_done(taskId, success, responseText, status) {
     cb(st, responseText || '');
 }
 function on_notify_data(name, info) {
+    if (name === 'footuner_play_intent') { FT_PRO.supersedePlayback(); return; }
     if (_crbUiNotify(name, info)) return;
     if (name === 'footuner_reload_stations') reloadStations(true);
     else if (name === 'footuner_theme_changed') { applyThemePreset(info, false); window.Repaint(); }
@@ -941,13 +1248,15 @@ function on_script_unload() {
         try { window.ClearInterval(caretTimer); } catch (e) {}
         caretTimer = null;
     }
-    scanSeq++;
-    pendingScanHttp.clear();
+    stopScan(true);
+    for (const job of logoJobs.values()) clearTimeout(job.timer);
+    logoJobs.clear();
     logoCache.clear();
 }
 
 applyStationPackRequest();   // setup asked for the recommended stations
 reloadStations(true);
+restoreRecentTracks();
 syncActiveUrl();
 
 // Overlay popup menus (see footuner_pro_menu.js)

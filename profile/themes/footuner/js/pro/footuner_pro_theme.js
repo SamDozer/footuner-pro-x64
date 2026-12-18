@@ -390,6 +390,15 @@ const FT_PRO = (function () {
 
     let _catalogCache = null;
     let _catalogStamp = 0;
+    let catalogRevision = '';
+    function readCatalogRevision() {
+        try {
+            const file = new ActiveXObject('Scripting.FileSystemObject').GetFile(CATALOG_PATH);
+            const changed = new Date(file.DateLastModified).getTime();
+            if (isFinite(changed)) return changed + ':' + file.Size;
+        } catch (e) {}
+        return '';
+    }
     let _byUrl = new Map();
     let _byM3u8 = new Map();
     let _byStripped = new Map();
@@ -439,10 +448,16 @@ const FT_PRO = (function () {
         }
         try {
             if (utils.FileTest(CATALOG_PATH, 'e')) {
+                const revision = readCatalogRevision();
+                if (!force && revision && revision === catalogRevision && _catalogCache) {
+                    _catalogStamp = now;
+                    return _catalogCache;
+                }
                 const raw = String(utils.ReadTextFile(CATALOG_PATH) || '').replace(/^\uFEFF/, '');
                 const parsed = JSON.parse(raw);
                 if (parsed && Array.isArray(parsed.stations)) {
                     _catalogCache = parsed.stations;
+                    catalogRevision = revision;
                     _catalogStamp = now;
                     rebuildCatalogIndex(_catalogCache);
                     return _catalogCache;
@@ -475,6 +490,7 @@ const FT_PRO = (function () {
                 stations: stations,
             }, null, 2), false);
             _catalogCache = stations;
+            catalogRevision = readCatalogRevision();
             _catalogStamp = Date.now();
             rebuildCatalogIndex(_catalogCache);
             return true;
@@ -507,6 +523,7 @@ const FT_PRO = (function () {
         if (_lastPlayedStation && _lastPlayedStation.station && (Date.now() - _lastPlayedStation.ts) < 15000) {
             const playedUrl = String(_lastPlayedStation.station.url || '');
             if (/\.(pls|m3u|asx|xspf)(\?.*)?$/i.test(playedUrl.split('#')[0]) || hasVolatileAuthToken(rawPath)) {
+                if (_sessionUrlToStation.size >= 128) _sessionUrlToStation.delete(_sessionUrlToStation.keys().next().value);
                 _sessionUrlToStation.set(nPath, _lastPlayedStation.station);
                 return _lastPlayedStation.station;
             }
@@ -516,6 +533,21 @@ const FT_PRO = (function () {
 
     // Native in-process station switching (zero foobar2000.exe child process spawns) + click debounce
     const _pendingAdds = new Map();
+    let playGeneration = 0;
+    function supersedePlayback() {
+        playGeneration++;
+        _lastPlayKey = '';
+        _lastPlayedStation = null;
+        for (const [id, req] of _pendingAdds) {
+            if (req.playOnAdd) _pendingAdds.delete(id);
+        }
+    }
+
+    function beginPlayback() {
+        supersedePlayback();
+        try { window.NotifyOthers('footuner_play_intent', '1'); } catch (e) {}
+        return playGeneration;
+    }
     let _activeAddReq = null;
     let _lastPlayKey = '';
     let _lastPlayStamp = 0;
@@ -534,7 +566,11 @@ const FT_PRO = (function () {
     }
 
     function applyAddedHandles(req, handles) {
-        if (!req || !handles || !handles.Count) return false;
+        if (req && req.playOnAdd && req.generation !== playGeneration) return false;
+        if (!req || !handles || !handles.Count) {
+            if (req) tuningEvent('failed', req.ticket);
+            return false;
+        }
         try {
             const plIdx = req.plIdx;
             if (req.replace && typeof plman.ClearPlaylist === 'function') {
@@ -554,11 +590,13 @@ const FT_PRO = (function () {
             }
             return true;
         } catch (e) {
+            tuningEvent('failed', req.ticket);
             return false;
         }
     }
 
     function dispatchAddLocations(paths, req) {
+        if (req.playOnAdd) req.generation = playGeneration;
         if (typeof fb.AddLocationsAsync !== 'function' || typeof plman.InsertPlaylistItems !== 'function') {
             return false;
         }
@@ -584,20 +622,35 @@ const FT_PRO = (function () {
         return false;
     }
 
-    function playStation(station) {
+    // NotifyOthers skips the sender, so dial clicks also need the local hero callback.
+    // Only pass a display name and catalog key between panels, never a stream URL.
+    let tuneSerial = 0;
+    function tuningEvent(state, ticket) {
+        if (!ticket) return;
+        const data = { state, id: ticket.id, key: ticket.key, name: ticket.name };
+        if (typeof receiveTuneStatus === 'function') receiveTuneStatus(data, ticket.station);
+        try { window.NotifyOthers('footuner_tuning', JSON.stringify(data)); } catch (e) {}
+    }
+
+    function playStation(station, retry) {
         if (!station) return;
         const preferredUrl = (station.playlistUrl && hasVolatileAuthToken(station.url)) ? station.playlistUrl : station.url;
         const target = (station.m3u8 && !hasVolatileAuthToken(station.url) && utils.FileTest(station.m3u8, 'e')) ? station.m3u8 : preferredUrl;
         if (!target) return;
-        _lastPlayedStation = { station: station, ts: Date.now() };
+
 
         const playKey = normUrl(station.url || target);
         const now = Date.now();
-        if (playKey && playKey === _lastPlayKey && (now - _lastPlayStamp) < 350) {
+        if (retry !== true && playKey && playKey === _lastPlayKey && (now - _lastPlayStamp) < 350) {
             return;
         }
+        beginPlayback();
+        _lastPlayedStation = { station, ts: now };
         _lastPlayKey = playKey;
         _lastPlayStamp = now;
+        const ticket = { id: now + ':' + (++tuneSerial) + ':' + window.ID, station,
+            name: station.name || 'Radio', key: shortUrlHash(station.url) };
+        tuningEvent('connecting', ticket);
 
         const plIdx = resolveRadioPlaylist();
         try {
@@ -622,7 +675,7 @@ const FT_PRO = (function () {
 
         // Native async in-process add + play (no OS process spawn, no focus steal, no stutter)
         try {
-            if (plIdx >= 0 && dispatchAddLocations([target], { plIdx: plIdx, playOnAdd: true, replace: false })) {
+            if (plIdx >= 0 && dispatchAddLocations([target], { plIdx: plIdx, playOnAdd: true, replace: false, ticket })) {
                 return;
             }
         } catch (e) {}
@@ -631,11 +684,12 @@ const FT_PRO = (function () {
         try {
             const WshShell = new ActiveXObject('WScript.Shell');
             WshShell.Run('"' + fb.FoobarPath + 'foobar2000.exe" /immediate "' + target + '"', 0, false);
-        } catch (e) {}
+        } catch (e) { tuningEvent('failed', ticket); }
     }
 
     function addPlaylistFileNative(filePath, playFirst) {
         if (!filePath || !utils.FileTest(filePath, 'e')) return false;
+        if (playFirst) beginPlayback();
         const plIdx = resolveRadioPlaylist();
         try {
             if (plIdx >= 0 && dispatchAddLocations([filePath], { plIdx: plIdx, playOnAdd: !!playFirst, replace: true })) {
@@ -647,6 +701,7 @@ const FT_PRO = (function () {
 
     function openAddedStation(filePath, playlistName) {
         if (!filePath) return false;
+        beginPlayback();
         let target = String(filePath);
         let parsedStation = null;
 
@@ -739,7 +794,7 @@ const FT_PRO = (function () {
     }
 
     function handleLocationsAdded(taskId, handles) {
-        if (_activeAddReq) {
+        if (_activeAddReq && !_pendingAdds.has(taskId)) {
             return _activeAddReq.consume(handles);
         }
         const req = _pendingAdds.get(taskId);
@@ -931,35 +986,68 @@ const FT_PRO = (function () {
         return /[?&](?:rj-tok|rj-ttl|token|access_token|auth|auth_token|sig|signature|expires|exp|hdnts|hdnea|wmsauthsign|session|sessionid|sid|jwt|x-amz-signature|x-amz-security-token)=/i.test(s);
     }
 
-    // A link to a .pls/.m3u/.asx/.xspf playlist is not the stream itself: read it once and keep the first stream inside.
-    // Only these extensions are fetched (a real stream never ends, so it is never downloaded). HLS .m3u8 is a stream.
-    // Never cache a resolved URL that carries a rotating auth token — keep the original playlist URL so each session gets a fresh token.
-    function resolvePlaylistUrl(url, depth) {
-        const u = String(url || '').trim();
-        if (!/\.(pls|m3u|asx|xspf)(\?.*)?$/i.test(u.split('#')[0])) return u;
-        let body = '';
-        try {
-            const xhr = new ActiveXObject('MSXML2.ServerXMLHTTP.6.0');
-            try { xhr.setTimeouts(3000, 3000, 4000, 4000); } catch (e) {}
-            xhr.open('GET', u, false);
-            xhr.send();
-            if (xhr.status !== 200) return u;
-            body = String(xhr.responseText || '');
-        } catch (e) {
-            return u;
-        }
-        const found = body.match(/(?:^|[\s="'>])(https?:\/\/[^\s"'<>]+)/im);
-        if (!found) return u;
-        const inner = found[1].trim();
-        if (hasVolatileAuthToken(inner)) return u;
-        const resolved = (depth || 0) < 1 ? resolvePlaylistUrl(inner, 1) : inner;
-        return hasVolatileAuthToken(resolved) ? u : resolved;
+    // Direct streams complete immediately. Playlist requests finish through the callback.
+    const pendingPlaylists = new Set();
+    function cancelPlaylists() {
+        for (const cancel of pendingPlaylists) cancel();
     }
 
-    function addDirectStation(info, playNow) {
-        if (!info || !info.url) return null;
-        const url = resolvePlaylistUrl(String(info.url).trim(), 0);
-        if (!/^https?:\/\//i.test(url)) return null;
+    function resolvePlaylistUrl(u, depth, complete) {
+        if (!/\.(pls|m3u|asx|xspf)(\?.*)?$/i.test(u.split('#')[0])) return complete(u);
+        let xhr, done = false;
+        const cancel = () => finish('', true);
+        const timer = setTimeout(() => finish(''), 10000);
+        pendingPlaylists.add(cancel);
+        function finish(body, cancelled) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            pendingPlaylists.delete(cancel);
+            if (!body && xhr) { try { xhr.abort(); } catch (e) {} }
+            if (cancelled) return;
+            const found = body.match(/(?:^|[\s="'>])(https?:\/\/[^\s"'<>]+)/im);
+            if (!found || hasVolatileAuthToken(found[1])) return complete(u);
+            const inner = found[1].trim();
+            if (depth || inner === u) return complete(inner);
+            resolvePlaylistUrl(inner, 1, complete);
+        }
+        try {
+            xhr = new ActiveXObject('MSXML2.ServerXMLHTTP.6.0');
+            xhr.open('GET', u, true);
+            xhr.onreadystatechange = function () {
+                if (done || xhr.readyState !== 4) return;
+                let body = '';
+                try { if (xhr.status === 200) body = String(xhr.responseText || ''); } catch (e) {}
+                finish(body);
+            };
+            xhr.send();
+        } catch (e) { finish(''); }
+    }
+
+    function addDirectStation(info, playNow, onAdded) {
+        let added = null;
+        const url = String((info && info.url) || '').trim();
+        if (!/^https?:\/\//i.test(url)) {
+            if (onAdded) onAdded(null);
+            return null;
+        }
+        const generation = playNow ? beginPlayback() : null;
+        resolvePlaylistUrl(url, 0, resolved => {
+            added = saveDirectStation(info, playNow && generation === playGeneration, resolved);
+            if (onAdded) onAdded(added);
+        });
+        return added;
+    }
+
+    // Never persist signed URLs or credentials as artwork sources.
+    function artworkSource(url) {
+        const s = String(url || '').trim();
+        if (!/^https:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,63}\/[^\s\\]*$/i.test(s) ||
+            /^https:\/\/[^/]+\.(?:local|internal|localhost|lan)\//i.test(s) || hasVolatileAuthToken(s)) return '';
+        return s.split('#')[0];
+    }
+
+    function saveDirectStation(info, playNow, url) {
         const nu = normUrl(url);
         const hash = shortUrlHash(nu);
         const fallbackName = deriveStationNameFromUrl(url);
@@ -986,6 +1074,7 @@ const FT_PRO = (function () {
             folder: directDir.replace(/\\+$/, ''),
             m3u8: m3uPath,
             logo: String(info.logo || '').trim(),
+            logoSource: artworkSource(info.logoSource),
         };
 
         const list = loadCatalog(true).slice();
@@ -995,7 +1084,8 @@ const FT_PRO = (function () {
         if (idx >= 0) {
             // Keep the existing station name when re-added without an explicit name
             const keepName = !String(info.name || '').trim() && list[idx].name;
-            list[idx] = { ...list[idx], ...station, logo: station.logo || list[idx].logo || '' };
+            list[idx] = { ...list[idx], ...station, logo: station.logo || list[idx].logo || '',
+                logoSource: station.logoSource || list[idx].logoSource || '' };
             if (keepName) list[idx].name = keepName;
         }
         else list.unshift(station);
@@ -1693,7 +1783,59 @@ const FT_PRO = (function () {
         gr.DrawImage(bmp, dx, dy, dw, dh, 0, 0, bmp.Width, bmp.Height);
     }
 
+    // Share geometry between painting and hit testing. The 12px gutter is easier to grab
+    // than the visible thumb, and the value can be in pixels or console rows.
+    function createScrollbar(setValue) {
+        let track = null, grab = null, pressed = false;
+        function draw(gr, right, top, height, page, total, value) {
+            if (height < 4 || total <= page || page <= 0) return;
+            const size = Math.min(Math.floor(height * 0.9),
+                Math.max(scalePx(22), Math.round(height * page / total)));
+            const range = total - page;
+            const travel = height - size;
+            const y = top + Math.round(travel * Math.max(0, Math.min(1, value / range)));
+            track = { right, top, height, page, value, range, travel, y, size };
+            const width = scalePx(grab === null ? 5 : 7);
+            gr.FillSolidRect(right - width - scalePx(3), top, width, height, THEME.borderSoft);
+            gr.FillSolidRect(right - width - scalePx(3), y, width, size, grab === null ? THEME.textMuted : THEME.accent);
+        }
+        function set(next) {
+            const value = Math.max(0, Math.min(track.range, Math.round(next)));
+            if (value !== track.value) {
+                track.value = value;
+                setValue(value);
+                window.Repaint();
+            }
+        }
+        function down(x, y) {
+            pressed = false;
+            grab = null;
+            if (!track || x < track.right - scalePx(12) || x >= track.right ||
+                y < track.top || y >= track.top + track.height) return false;
+            pressed = true;
+            if (y < track.y || y >= track.y + track.size) {
+                set(track.value + (y < track.y ? -track.page : track.page));
+            } else {
+                grab = y - track.y;
+                window.Repaint();
+            }
+            return true;
+        }
+        function move(x, y) {
+            if (track && grab !== null) set((y - track.top - grab) * track.range / track.travel);
+            return pressed;
+        }
+        function up() {
+            const consumed = pressed;
+            pressed = false;
+            if (grab !== null) { grab = null; window.Repaint(); }
+            return consumed;
+        }
+        return { draw, down, move, up, reset() { track = null; } };
+    }
+
     return {
+        createScrollbar, supersedePlayback, artworkSource,
         DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_WORDBREAK, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
         IDC_ARROW, IDC_HAND, MF_STRING, MF_CHECKED, MF_SEPARATOR,
         RGB, RGBA, blendCol, withAlpha, THEME, getThemePreset, applyThemePreset, DPI_SCALE, scalePx,
@@ -1702,10 +1844,10 @@ const FT_PRO = (function () {
         evalTF, APP_VERSION, GITHUB_REPO, compareSemver,
         USER_DATA_DIR, STATIONS_DIR, CATALOG_PATH, WISHLIST_PATH, ARTIST_CACHE_DIR, MASTER_M3U_PATH, LYRICS_DIR,
         loadWatchlist, saveWatchlist, addWatchEntry, removeWatchEntry, matchWatchlist,
-        loadCatalog, saveCatalog, findStation, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
+        loadCatalog, saveCatalog, findStation, shortUrlHash, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, spotifySearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
-        addDirectStation, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
+        addDirectStation, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
         readStationPack, countPackStations, countMissingPackStations, addStationPack, removeStationPack, applyStationPackRequest,
         classifyRadioMeta, isMissingTrackMeta, isStationNameArtist, resolveLiveMetaAdapter, parseLiveMetaPayload,
         buildStationProbePlan, parseIcecastStatusText,

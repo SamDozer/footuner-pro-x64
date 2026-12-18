@@ -1616,7 +1616,7 @@ test('41. Narrow Hero keeps action buttons visible, HiDPI 150% (DPI=144) renders
   narrowHero.sandbox.on_size(380, 204);
   narrowHero.runPaint();
   const btns = Array.from(vm.runInContext('actionRects.map((r) => r.id)', narrowHero.ctx));
-  assert.deepEqual(btns, ['swap', 'copy', 'youtube'], `Compact 380px Hero must keep all 3 action buttons visible, got: ${JSON.stringify(btns)}`);
+  assert.ok(['swap', 'copy', 'youtube', 'spotify'].every(id => btns.includes(id)), `Compact 380px Hero must keep core actions and Spotify visible, got: ${JSON.stringify(btns)}`);
 
   // 2) HiDPI 150% (window.DPI = 144) across all 5 panels with 1.5x scaled dimensions
   const dpiPanels = [
@@ -2048,8 +2048,8 @@ test('49. Responsive Hero action row keeps ID, AUTO, and ♥ Love buttons visibl
     const ids = Array.from(vm.runInContext('actionRects.map((r) => r.id)', env.ctx));
     assert.deepEqual(
       ids,
-      ['swap', 'copy', 'youtube', 'identify', 'autoid', 'love'],
-      `Hero at ${w}px / DPI=${dpi} must keep all 6 buttons visible, got: ${JSON.stringify(ids)}`
+      ['swap', 'copy', 'youtube', 'spotify', 'identify', 'autoid', 'love'],
+      `Hero at ${w}px / DPI=${dpi} must keep all 7 buttons visible, got: ${JSON.stringify(ids)}`
     );
     env.sandbox.on_script_unload();
   }
@@ -3338,7 +3338,7 @@ test('83. v3.0.0 release hygiene: version 3.0.0 across codebase, pure ASCII pro 
   }
 });
 
-test('84. Issue #2: Spotify search button (app URI vs web fallback, identify-first, narrow right-click only, Hero + History)', () => {
+test('84. Issue #2: Spotify search button (app URI vs web fallback, identify-first, compact button and right-click, Hero + History)', () => {
   // 1) Theme URL helpers + app vs web detection
   const noApp = createProSandbox({ enableUtilsRun: true });
   noApp.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
@@ -3361,7 +3361,7 @@ test('84. Issue #2: Spotify search button (app URI vs web fallback, identify-fir
   assert.equal(vm.runInContext('FT_PRO.openSpotifySearch("Pink Floyd", "Echoes")', withApp.ctx), true);
   assert.equal(withApp.metrics.utilsRunCalls.at(-1), 'spotify:search:Pink%20Floyd%20Echoes', 'Opens spotify: app URI when Spotify desktop app is installed');
 
-  // 2) Hero: SPOTIFY button next to YT SEARCH on wide windows, omitted on narrow windows (right-click only)
+  // 2) Hero: SPOTIFY button next to YT SEARCH on wide windows, directly available on narrow windows
   const wide = createProSandbox({ width: 960, height: 204, tfMap: { '[%artist%]': 'Pink Floyd', '[%title%]': 'Echoes' } });
   wide.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
   wide.sandbox.on_size(960, 204);
@@ -3381,7 +3381,7 @@ test('84. Issue #2: Spotify search button (app URI vs web fallback, identify-fir
   narrow.sandbox.on_size(600, 204);
   narrow.runPaint();
   const narrowIds = Array.from(vm.runInContext('actionRects.map((r) => r.id)', narrow.ctx));
-  assert.equal(narrowIds.includes('spotify'), false, 'SPOTIFY must stay in right-click menu only on narrow windows');
+  assert.ok(narrowIds.includes('spotify'), 'Keep Spotify directly accessible on laptops');
   narrow.sandbox.on_script_unload();
 
   // 3) Identify-first rule: no song known -> identifies first, then opens Spotify; never searches station name
@@ -3671,4 +3671,376 @@ test('91. v3.0.0 Pano Scrobbler optional install, Link Helper & post-setup Shaza
   assert.equal(vm.runInContext('FT_HEADER.runExtrasHelper("pano_install")', hdr.ctx), true);
   assert.ok(hdr.metrics.wshRunCalls.at(-1).includes('-Action pano_install'), 'pano_install must launch setup_extras.ps1 -Action pano_install');
   hdr.sandbox.on_script_unload();
+});
+
+function scanFixture(urls) {
+    const env = createProSandbox({ deferAsyncCallbacks: true });
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+    env.sandbox.on_size(330, 520);
+    const run = code => vm.runInContext(code, env.ctx);
+    env.sandbox.fixtureStations = urls.map((url, i) => ({ name: 'Radio ' + i, url }));
+    run('allStations = fixtureStations; applyFilter()');
+    const { x, y } = run('scanBtnRect');
+    function click() {
+        env.sandbox.on_mouse_lbtn_down(x + 5, y + 5);
+        env.sandbox.on_mouse_lbtn_up(x + 5, y + 5);
+    }
+    const reply = (i, source) => env.sandbox.on_http_request_done(
+        env.metrics.httpAsyncCalls[i].taskId, true, JSON.stringify({ icestats: { source } }), 200);
+    return { env, run, click, reply };
+}
+
+test('SCAN toggles STOP, preserves partial results and rejects late callbacks after restart', () => {
+    const { env, run, click, reply } = scanFixture(Array.from({ length: 9 }, (_, i) => 'https://radio' + i + '.example/live'));
+    click();
+    env.runPaint();
+    assert.ok(env.drawnTexts.includes('STOP'));
+    assert.equal(env.metrics.httpAsyncCalls.length, 4);
+    reply(0, { artist: 'Tool', title: 'Schism' });
+    assert.equal(env.metrics.httpAsyncCalls.length, 5);
+    click();
+    assert.equal(run('scanActive'), false);
+    assert.equal(run('liveNowPlaying.size'), 1);
+    assert.equal(run('pendingScanHttp.size + scanRequests.size'), 0);
+    assert.equal(env.metrics.activeTimeouts.size, 0);
+    click();
+    reply(1, { artist: 'Late', title: 'Ignored' });
+    assert.equal(run('liveNowPlaying.size'), 0);
+    assert.equal(env.metrics.httpAsyncCalls.length, 9);
+    env.sandbox.on_script_unload();
+    assert.equal(env.metrics.activeTimeouts.size, 0);
+});
+
+test('One Icecast request serves two mounts and refreshes an active song filter', () => {
+    const { env, run, click, reply } = scanFixture(['https://radio.example/a', 'https://radio.example/b']);
+    run('filterQuery = "schism"; applyFilter()');
+    click();
+    assert.equal(env.metrics.httpAsyncCalls.length, 1);
+    reply(0, [
+        { listenurl: 'https://radio.example/a', artist: 'Tool', title: 'Schism' },
+        { listenurl: 'https://radio.example/b', artist: 'Rush', title: 'Limelight' },
+    ]);
+    assert.equal(run('liveNowPlaying.size'), 2);
+    assert.equal(run('filteredStations.length'), 1);
+    assert.equal(run('filteredStations[0].url'), 'https://radio.example/a');
+    assert.equal(run('scanActive'), false);
+    click();
+    assert.equal(run('filteredStations.length'), 0);
+    [...env.metrics.activeTimeouts.values()].find(t => t.ms === 10000).fn();
+    assert.equal(run('scanActive'), false);
+    assert.equal(run('pendingScanHttp.size'), 0);
+});
+
+test('Delayed playlist resolution runs asynchronously and ignores duplicate completions', () => {
+    const env = createProSandbox();
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+    let xhr, asyncMode;
+    const original = env.sandbox.ActiveXObject;
+    env.sandbox.ActiveXObject = function (id) {
+        if (!id.includes('XMLHTTP')) return new original(id);
+        xhr = { open(method, url, async) { asyncMode = async; }, send() {} };
+        return xhr;
+    };
+    const added = [];
+    vm.runInContext('FT_PRO', env.ctx).addDirectStation({ url: 'https://radio.example/a.pls' }, false, st => added.push(st));
+    assert.equal(asyncMode, true);
+    assert.equal(added.length, 0);
+    Object.assign(xhr, { status: 200, readyState: 4, responseText: 'File1=https://radio.example/stream' });
+    xhr.onreadystatechange();
+    xhr.onreadystatechange();
+    assert.equal(added.length, 1);
+    assert.equal(added[0].url, 'https://radio.example/stream');
+    assert.equal(env.metrics.activeTimeouts.size, 0);
+});
+
+test('Large directories preserve scan priority and skip offscreen rows', () => {
+    const { run, env } = scanFixture([]);
+    for (const size of [500, 2000, 10000]) {
+        env.sandbox.size = size;
+        run(`allStations = Array.from({length:size}, (_,i) => ({name:'Station '+i, url:'https://example.org/'+i}));
+             allStations.push({ name:'FIP', url:'https://icecast.radiofrance.fr/fip-hifi.aac' });
+             applyFilter();`);
+        assert.equal(run('buildScanQueue(allStations).length'), 24);
+        assert.equal(run('buildScanQueue(allStations)[0].station.name'), 'FIP');
+        assert.equal(run('firstVisibleRow(displayRows[displayRows.length-1].y)'), run('displayRows.length-1'));
+        assert.equal(run('firstVisibleRow(displayRows[0].y + displayRows[0].h)'), 1);
+    }
+});
+
+test('Narrow scan header reports station progress rather than endpoint count', () => {
+    const { env, run, click, reply } = scanFixture(['https://radio.example/a', 'https://radio.example/b', 'https://other.example/live']);
+    click();
+    reply(0, []);
+    env.sandbox.on_size(145, 300);
+    env.runPaint();
+    assert.ok(env.drawnTexts.includes('2/3'));
+    assert.ok(env.drawnTexts.includes('STOP'));
+    assert.equal(run('groupBtnRect.w'), 0);
+    env.sandbox.on_script_unload();
+});
+
+test('Station scrollbar drag and page clicks never play a station', () => {
+    const { env, run } = scanFixture(Array.from({length: 50}, (_, i) => 'https://s.example/' + i));
+    const p = env.sandbox;
+    env.runPaint();
+    const y = run('HEADER_H') + 3;
+    p.on_mouse_lbtn_down(325, y);
+    p.on_mouse_move(260, 519);
+    p.on_mouse_lbtn_up(260, 519);
+    assert.equal(run('scrollY'), run('totalListH - (wh - HEADER_H)'));
+    env.runPaint();
+    p.on_mouse_lbtn_down(325, y);
+    p.on_mouse_lbtn_up(325, y);
+    assert.equal(run('scrollY'), run('totalListH - 2 * (wh - HEADER_H)'));
+    assert.equal(env.metrics.addLocationsAsyncCalls.length, 0);
+    assert.equal(env.metrics.execDefaultActionCalls.length, 0);
+});
+
+test('Station logo assignment, propagation to a pinned preset and removal', () => {
+    const file = 'C:\\Radio\\logo.png';
+    const env = createProSandbox({ inputBoxHandler: () => '"' + file + '"', fileTestOverride: p => p === file ? true : undefined });
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+    const run = s => vm.runInContext(s, env.ctx);
+    run('editStationLogo(allStations[0], false)');
+    assert.equal(run('allStations[0].logo'), file);
+    const bank = createProSandbox();
+    bank.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_presets.js'));
+    const sync = () => {
+        const catalog = run('FT_PRO.CATALOG_PATH');
+        bank.writtenFiles.set(catalog, env.writtenFiles.get(catalog));
+        bank.sandbox.on_notify_data('footuner_reload_stations', '1');
+        return vm.runInContext('presets[0].logo', bank.ctx);
+    };
+    assert.equal(sync(), file);
+    run('editStationLogo(allStations[0], true)');
+    assert.equal(sync(), '');
+});
+
+test('Receiver preserves dial collisions and offers retry until playback starts', () => {
+    const env = createProSandbox({ deferAsyncCallbacks: true });
+    const p = env.sandbox;
+    p.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+    const run = s => vm.runInContext(s, env.ctx);
+    p.on_size(900, 200);
+    env.runPaint();
+    run(`FT_PRO.saveCatalog(Array.from({length:101}, (_,i) => ({name:'R'+i, url:'https://r.example/'+i})));
+        refreshDialStations();
+        dialHoverEntry = Array.from(dialGroups.values()).find(g => g.length > 1)[1];`);
+    assert.equal(run('nearestDialStationAtX(dialScaleX + dialScaleW * dialHoverEntry.norm) === dialHoverEntry'), true);
+    run('playStation(dialHoverEntry.station)');
+    p.on_playback_starting();
+    env.runPaint();
+    assert.ok(env.drawnTexts.some(t => t.startsWith('Buffering')));
+    run("receiveTuneStatus({state:'failed', id:'old'})");
+    assert.equal(run('tune.state'), 'Buffering');
+    [...env.metrics.activeTimeouts.values()].find(t => t.ms === 15000).fn();
+    env.runPaint();
+    assert.ok(env.drawnTexts.includes('RETRY'));
+    const before = run('tune.id');
+    const {x,y} = run('retryRect');
+    p.on_mouse_lbtn_down(x + 3, y + 3);
+    p.on_mouse_lbtn_up(x + 3, y + 3);
+    assert.notEqual(run('tune.id'), before);
+    p.on_playback_new_track();
+    assert.equal(run('tune'), null);
+    p.on_script_unload();
+});
+
+test('Radio Browser overlay can be dragged in a short panel without choosing a station', () => {
+    const { env, run } = scanFixture([]);
+    const p = env.sandbox;
+    p.on_size(330, 260);
+    run(`_crbUiOpen(Array.from({length:30}, (_,i) => _crbUiItem('Item ' + i, 'close')), 'Radio Browser')`);
+    env.runPaint();
+    const {x,y,w} = run('_crbUi.levels[0]');
+    assert.ok(run('_crbUiMax') < 16);
+    p.on_mouse_lbtn_down(x + w - 5, y + run('_crbUiHead + _crbUiPad') + 2);
+    p.on_mouse_move(x + w - 6, 249);
+    p.on_mouse_lbtn_up(x + w - 6, 240);
+    assert.equal(run('_crbUi.levels[0].scroll'), run('30 - _crbUiMax'));
+    assert.equal(run('_crbUi.open'), true);
+    run('_crbUiClose()');
+});
+
+test('Only the latest station request can play, including cross-panel selections and Stop', () => {
+    const {env,run} = scanFixture(['https://x.example/a','https://x.example/b']);
+    const p = env.sandbox;
+    let id = 0;
+    p.fb.AddLocationsAsync = () => ++id;
+    const finish = i => {
+        const handles = [{ Path: 'item' + i }];
+        handles.Count = 1;
+        p.on_locations_added(i, handles);
+    };
+    run('playStation(allStations[0]); playStation(allStations[1])');
+    finish(2); finish(1);
+    assert.equal(env.metrics.execDefaultActionCalls.length, 1);
+    const call = env.metrics.execDefaultActionCalls[0];
+    assert.equal(env.playlists[call.plIdx].items[call.itemIdx].Path, 'item2');
+    run('playStation(allStations[0])');
+    p.on_notify_data('footuner_play_intent', '1');
+    finish(3);
+    run('playStation(allStations[1])');
+    p.on_playback_stop(0);
+    finish(4);
+    assert.equal(env.metrics.execDefaultActionCalls.length, 1);
+});
+
+test('Quick scans rotate with no gaps, full scans cover all eligible stations and keys navigate', () => {
+    const {env,run,reply} = scanFixture(Array.from({length:51}, (_,i) => 'https://s' + i + '.example/live'));
+    const p = env.sandbox;
+    let next = 0;
+    function drain() {
+        while (run('scanActive')) {
+            assert.ok(env.metrics.httpAsyncCalls.length - next <= 4);
+            reply(next++, []);
+        }
+    }
+    for (const size of [24,24,3]) { assert.equal(run('scanLiveDial()'),size); drain(); }
+    assert.equal(new Set(env.metrics.httpAsyncCalls.map(r => r.url)).size, 51);
+    assert.equal(run('scanLiveDial(true)'),51);
+    drain();
+    p.on_key_down(116);
+    assert.equal(run('scanActive'),true);
+    p.on_key_down(27);
+    assert.equal(run('scanActive'),false);
+    p.on_key_down(35);
+    assert.equal(run('keyRow'),run('displayRows.length - 1'));
+    p.on_key_down(36);
+    p.on_key_down(13);
+    assert.equal(env.metrics.addLocationsAsyncCalls.length,1);
+});
+
+test('Abortable scan requests are stopped and late completion is harmless', () => {
+    const {env,run} = scanFixture(['https://x.example/live']);
+    let aborted = 0, request;
+    env.sandbox.ActiveXObject = function () {
+        request = { open() {}, send() {}, abort() { aborted++; } };
+        return request;
+    };
+    run('scanLiveDial(); stopScan(false)');
+    assert.equal(aborted, 1);
+    request.readyState = 4;
+    request.onreadystatechange();
+    assert.equal(run('scanRequests.size + pendingScanHttp.size + liveNowPlaying.size'),0);
+});
+
+test('Recent metadata cache is bounded, expires and stores no raw station addresses', () => {
+    const {env, run} = scanFixture(['https://private.example/secret']);
+    let raw;
+    env.sandbox.window.SetProperty = (key, value) => { raw = value; };
+    env.sandbox.window.GetProperty = () => raw;
+    run(`for (let i=0;i<1000;i++) rememberLive('url'+i, 'a - b', Date.now());
+        rememberLive(liveKeyFor(allStations[0].url),'Tool - Schism',Date.now());
+        saveRecentTracks()`);
+    assert.equal(run('liveSeen.size'),512);
+    assert.equal(JSON.parse(raw).length,128);
+    assert.ok(!raw.includes('private.example'));
+    run('liveNowPlaying.clear(); liveSeen.clear(); restoreRecentTracks()');
+    assert.equal(run('getLiveTrackFor(allStations[0])'),'Tool - Schism');
+    run('liveSeen.set(liveKeyFor(allStations[0].url),Date.now()-121000)');
+    assert.equal(run('getLiveTrackFor(allStations[0])'),'');
+});
+
+test('Website icons load lazily and never replace a manual logo', () => {
+    const env = createProSandbox();
+    const p = env.sandbox;
+    p.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+    const run = code => vm.runInContext(code,env.ctx);
+    let job;
+    p.utils.DownloadFileAsync = (url,path) => { job = {url,path}; };
+    run("allStations[0].homepage='https://radio.example/about'; allStations[0].logo=''; FT_PRO.saveCatalog(allStations); fetchStationLogo(allStations[0],false)");
+    assert.equal(job.url,'https://radio.example/favicon.ico');
+    env.writtenFiles.set(job.path,'image');
+    p.on_download_file_done(job.path,true);
+    assert.equal(run('allStations[0].logo'),job.path);
+    run("allStations[0].logo='manual.png'; FT_PRO.saveCatalog(allStations)");
+    job = null;
+    run('fetchStationLogo(allStations[0],false)');
+    assert.equal(job,null);
+    assert.equal(run("FT_PRO.artworkSource('https://icons.example/image?token=secret')"),'');
+    assert.equal(run("FT_PRO.artworkSource('http://localhost/image')"),'');
+});
+
+test('EOF recovery respects a user stop, new intent and a three-attempt budget', () => {
+    const env = createProSandbox({isPlaying:false,nowPlaying:null});
+    const p = env.sandbox;
+    p.include(path.join(ROOT,'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+    const run = code => vm.runInContext(code, env.ctx);
+    const start = () => {
+        run("liveRadioTrack=true; curStation={name:'Test',url:'https://radio.example/live'}; connectedAt=Date.now()");
+        p.on_playback_stop(1);
+    };
+    start();
+    assert.ok(run('reconnectTimer !== null'));
+    p.on_playback_stop(0);
+    assert.equal(run('reconnectTimer'),null);
+    start();
+    p.on_notify_data('footuner_play_intent','1');
+    assert.equal(run('reconnectTimer'),null);
+    run('reconnectAttempts=0');
+    for(const ms of [2000,4000,8000]) {
+        start();
+        const timer = env.metrics.activeTimeouts.get(run('reconnectTimer'));
+        assert.equal(timer.ms,ms);
+        run('cancelReconnect()');
+    }
+    start();
+    assert.equal(run('reconnectTimer'),null);
+    p.on_script_unload();
+});
+
+test('Scan soak: repeated refresh and cancellation release requests and timers', () => {
+    const {env, run} = scanFixture(Array.from({length:482}, (_,i) => 'https://radio' + i + '.example/live'));
+    const p = env.sandbox, metrics = env.metrics;
+    const rounds = Math.max(100, Math.min(10000, Number(process.env.FOOTUNER_SOAK) || 100));
+    const sample = new vm.Script('scanLiveDial()');
+    const cancel = new vm.Script('stopScan(false)');
+    const payload = JSON.stringify({icestats:{source:{artist:'Radiohead',title:'Nude'}}});
+    const heap = [];
+    for (let i=0; i<rounds; i++) {
+        sample.runInContext(env.ctx);
+        if (i % 2) cancel.runInContext(env.ctx);
+        for (const req of metrics.httpAsyncCalls) p.on_http_request_done(req.taskId,true,payload,200);
+        metrics.httpAsyncCalls.length = metrics.notifyCalls.length = 0;
+        if (i % 100 === 99 || i === rounds - 1) {
+            assert.equal(run('scanRequests.size + pendingScanHttp.size + scanPending'),0);
+            assert.ok(run('liveNowPlaying.size <= 482'));
+            assert.equal(metrics.activeTimeouts.size,0);
+            if (global.gc && process.env.FOOTUNER_SOAK) {
+                global.gc();
+                heap.push(Math.round(process.memoryUsage().heapUsed / 1024));
+            }
+        }
+    }
+    if (heap.length) console.log('Post-GC Node heap in KiB at 100-cycle intervals',heap.join(', '));
+    p.on_script_unload();
+});
+
+test('Light mode bounds concurrency and quality ranking never changes the original list', () => {
+    const {env,run} = scanFixture(Array.from({length:50}, (_,i) => 'https://s' + i + '.example/live'));
+    assert.equal(run('lightScan=true; scanLiveDial()'),12);
+    assert.equal(env.metrics.httpAsyncCalls.length,2);
+    run('stopScan(false)');
+    const list = [{codec:'MP3',bitrate:96},{codec:'AAC',bitrate:256},{codec:'FLAC'}];
+    env.sandbox.radioList = list;
+    assert.equal(run("qualityFirst=true; radioResults(radioList).map(s=>s.codec).join(',')"),'FLAC,AAC,MP3');
+    assert.equal(list[0].codec,'MP3');
+});
+
+test('Slow playlist resolution can save the station but cannot steal newer playback', () => {
+    const {env,run} = scanFixture(['https://fast.example/live']);
+    const p = env.sandbox;
+    let xhr;
+    const original = p.ActiveXObject;
+    p.ActiveXObject = function(id) {
+        if (!id.includes('XMLHTTP')) return new original(id);
+        xhr = {open(){}, send(){}};
+        return xhr;
+    };
+    run("FT_PRO.addDirectStation({url:'https://slow.example/list.pls'},true); playStation(allStations[0])");
+    Object.assign(xhr,{readyState:4,status:200,responseText:'File1=https://slow.example/stream'});
+    xhr.onreadystatechange();
+    assert.equal(env.metrics.addLocationsAsyncCalls.length,1);
+    assert.equal(env.metrics.addLocationsAsyncCalls[0].paths[0],'https://fast.example/live');
 });

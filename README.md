@@ -41,7 +41,11 @@
   - **`YT SEARCH`** button on the Now Playing faceplate and **`YT`** button on every **Broadcast Log** track row for 1-click YouTube lookup.
   - **`COPY`** button & row-click clipboard copy (`Artist - Title`).
   - **`EXPORT`** button to save detected ICY & identified track history to human-readable **`.txt`** or **`.csv`**.
-- **Live Dial Scan (`SCAN`) & Collapsible Genre Groups:** Click **`SCAN`** in the Station Directory to probe your stations' live APIs & Icecast/SHOUTcast endpoints so each station row displays **`♪ Artist - Title`** currently on air (searchable right in the sidebar filter!), alongside flat `A-Z` and collapsible `GRP` genre sections.
+- **Station scans.** Click SCAN for the next 24 eligible stations. STOP keeps completed results. Right-click the directory to scan the entire eligible catalog or use Light scan (12 stations per batch, two concurrent requests instead of four). A full scan may take minutes. Song results expire after two minutes. Up to 128 recent labels are kept in panel properties with timestamps and hashed station keys.
+- **Directory shortcuts.** With focus in the directory, use F5 for a quick scan, Ctrl+F5 for a full scan and Esc to stop. Use Ctrl+F to filter by station, genre or song. Outside the search box, navigate with arrows, Home, End and Page Up/Down. Enter plays a station or expands a group.
+- **Station icons.** Playback can fetch a missing icon from the Radio Browser favicon URL or the station website over HTTPS. Disable this in the directory context menu to avoid those requests. Right-click to fetch an icon, set a local file or remove it. Keep manual files in place. Changes propagate to matching QuickPresets.
+- **Receiver.** Spotify stays in the compact action row (SP at very small widths). The ellipsis opens additional actions. Right-click a shared dial frequency to choose a station. The receiver menu toggles automatic reconnection after a live stream ends. Short repeated drops use delays of 2, 4 and 8 seconds. Explicit stops, other selections and playlist advances cancel recovery. RETRY is available for a failed or slow tune.
+- **Radio Browser.** The optional directory setting lists advertised lossless formats first, then higher bitrates. This changes result ordering only. Identical names do not guarantee identical programs or quality.
 - **PyRadio CSV & M3U8 Import / Export (Zero External Binaries Needed):**
   - Paste any direct stream URL (`+ Stream`), add from **all 4 directories** (`RadioBrowser`, `TuneIn`, `Live365`, `Icecast` with pure-JS `yp.xml` parsing), or import **`.m3u` / `.m3u8`** (preserving `group-title`) and **PyRadio `.csv`** files (including `Group,-` dividers) — no `ffprobe.exe`, `jq.exe`, or `xidel.exe` required on a fresh clone.
   - Export your station catalog to **`.m3u8`** or **`.csv`** with one click.
@@ -199,7 +203,7 @@ Importing `FooTuner_Pro_x64.fcl` also sets the Columns UI playlist columns to **
 │   ├── portable_seed/config.sqlite        # Starter foobar2000 settings for a new copy (Columns UI picked)
 │   └── sync_station_catalog.mjs           # Migrates/deduplicates user-data/mtags -> .m3u8 & stations_catalog.json
 ├── tests/
-│   └── footuner_pro_test_suite.mjs        # 88 automated x64, FCL, TDZ, WCAG contrast, HiDPI, GDI+, setup and feature tests
+│   └── footuner_pro_test_suite.mjs        # automated x64, FCL, TDZ, WCAG contrast, HiDPI, GDI+, setup and feature tests
 └── user-data/
     └── settings.example.ini               # Optional Last.fm / Genius API config template
 ```
@@ -217,8 +221,8 @@ node .\tools\build_footuner_pro_layout.mjs
 # 2. Re-sync station catalog from user-data/mtags (pass --check to verify live streams)
 node .\tools\sync_station_catalog.mjs
 
-# 3. Run all 88 automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, HiDPI, GDI+, Artist/Lyrics, Dial Scan, setup)
-node --test .\tests\footuner_pro_test_suite.mjs
+# 3. Run all automated tests (x64 PE, FCL schema, clean-install TDZ, WCAG AA contrast, HiDPI, GDI+, Artist/Lyrics, Dial Scan, setup)
+node --test .\tests\footuner_pro_test_suite.mjs .\tests\footuner_menu_overlay_test.mjs
 ```
 
 ### Great Places to Contribute
@@ -227,6 +231,22 @@ node --test .\tests\footuner_pro_test_suite.mjs
 - **Custom Theme Presets:** Additional high-contrast dark receiver palettes (e.g., Marantz Blue, McIntosh Emerald, Amber Phosphor) built on `footuner_pro_theme.js`.
 
 ---
+
+### Performance checks
+
+Run the simulated scan test from PowerShell. It alternates completion and cancellation with 482 synthetic stations. Values are Node heap samples after garbage collection, independent of the player.
+
+```powershell
+$env:FOOTUNER_SOAK = '2000'
+node --expose-gc --test --test-name-pattern="Scan soak" tests/footuner_pro_test_suite.mjs
+Remove-Item Env:FOOTUNER_SOAK
+```
+
+With FooTuner open, sample the Windows process for one hour. Add `-PlayerId` if more than one foobar2000 instance is running. CPU is relative to one logical core. Compare private memory and handle counts after warm-up, repeated station changes and an idle period. Working set alone does not establish a leak.
+
+```powershell
+.\tools\measure_footuner.ps1 -Samples 720 -IntervalSeconds 5 | Export-Csv -NoTypeInformation -Path ./footuner-samples.csv
+```
 
 ## Credits & License
 

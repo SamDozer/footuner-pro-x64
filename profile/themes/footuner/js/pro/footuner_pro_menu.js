@@ -381,6 +381,7 @@ const FT_OVL = (function () {
     }
 
     function close(id, silent) {
+        menuGrab = null;
         if (!st.open) return;
         const cb = st.cb, token = st.token, remote = st.remote;
         st.open = false; st.levels = []; st.cb = null; st.token = null; st.remote = false;
@@ -522,13 +523,36 @@ const FT_OVL = (function () {
                     gr.DrawLine(ax + S(2), ay, ax - S(2), ay + S(4), 1.5, col);
                 }
             }
-            if (lv.contentH > lv.viewH) {
-                const trackH = lv.viewH, mt = Math.max(1, maxTop(lv));
-                const thumbH = Math.max(S(18), Math.floor(trackH * lv.viewH / lv.contentH));
-                const ty = baseY + Math.floor((trackH - thumbH) * lv.top / mt);
-                fillRR(gr, x + w - S(6), ty, S(3), thumbH, S(2), T.textMuted);
-            }
+            const bar = menuTrack(lv);
+            if (bar) fillRR(gr, x + w - S(6), bar.y, S(3), bar.size, S(2), menuGrab && menuGrab.lv === lv ? T.accent : T.textMuted);
         }
+    }
+
+    let menuGrab = null;
+    function menuTrack(lv) {
+        if (lv.contentH <= lv.viewH || lv.viewH < 4) return null;
+        const top = lv.y + lv.head + lv.pad;
+        const size = Math.min(lv.viewH - 1, Math.max(S(18), Math.floor(lv.viewH * lv.viewH / lv.contentH)));
+        const travel = lv.viewH - size;
+        return { top, size, travel, y: top + Math.round(travel * lv.top / Math.max(1, maxTop(lv))) };
+    }
+
+    function menuDown(x, y) {
+        menuGrab = null;
+        const h = hit(x, y);
+        if (!h) return;
+        const lv = st.levels[h.l], bar = menuTrack(lv);
+        if (!bar || x < lv.x + lv.w - S(11) || y < bar.top || y >= bar.top + lv.viewH) return;
+        if (st.hoverTimer) { clearTimeout(st.hoverTimer); st.hoverTimer = null; }
+        st.levels.length = h.l + 1;
+        lv.hover = -1;
+        menuGrab = { lv, bar, offset: y - bar.y };
+        if (y < bar.y || y >= bar.y + bar.size) {
+            const page = Math.max(1, visibleRows(lv).length - 1);
+            lv.top = Math.max(0, Math.min(maxTop(lv), lv.top + (y < bar.y ? -page : page)));
+            menuGrab.offset = null;
+        }
+        window.Repaint();
     }
 
     function armHover(l, idx) {
@@ -551,6 +575,15 @@ const FT_OVL = (function () {
     }
 
     function onMove(x, y) {
+        if (menuGrab) {
+            const { lv, bar, offset } = menuGrab;
+            if (offset !== null) {
+                const next = Math.round((y - bar.top - offset) * maxTop(lv) / bar.travel);
+                lv.top = Math.max(0, Math.min(maxTop(lv), next));
+                window.Repaint();
+            }
+            return;
+        }
         st.inside = true;
         st.mx = x; st.my = y;
         const h = hit(x, y);
@@ -587,6 +620,7 @@ const FT_OVL = (function () {
     }
 
     function onUp(x, y) {
+        if (menuGrab) { menuGrab = null; window.Repaint(); return; }
         const h = hit(x, y);
         if (!h) { close(0); return; }
         if (h.idx >= 0) selectItem(h.l, h.idx);
@@ -605,6 +639,7 @@ const FT_OVL = (function () {
     }
 
     function onLeave() {
+        menuGrab = null;
         st.inside = false;
     }
 
@@ -673,7 +708,7 @@ const FT_OVL = (function () {
         wrap('on_paint', (o) => function () { if (o) o.apply(this, arguments); paint(arguments[0]); });
         wrap('on_mouse_move', (o) => function (x, y) { if (st.open) { onMove(x, y); return; } return o ? o.apply(this, arguments) : undefined; });
         wrap('on_mouse_leave', (o) => function () { if (st.open) { onLeave(); return; } return o ? o.apply(this, arguments) : undefined; });
-        wrap('on_mouse_lbtn_down', (o) => function () { if (st.open) return; FT_MENU.cancelRemote(); return o ? o.apply(this, arguments) : undefined; });
+        wrap('on_mouse_lbtn_down', (o) => function (x, y) { if (st.open) { menuDown(x, y); return; } FT_MENU.cancelRemote(); return o ? o.apply(this, arguments) : undefined; });
         wrap('on_mouse_lbtn_up', (o) => function (x, y) { if (st.open) { onUp(x, y); return; } return o ? o.apply(this, arguments) : undefined; });
         wrap('on_mouse_rbtn_up', (o) => function (x, y) { if (st.open) { close(0); return true; } return o ? o.apply(this, arguments) : undefined; });
         wrap('on_mouse_wheel', (o) => function (step) { if (st.open) { onWheel(step); return; } return o ? o.apply(this, arguments) : undefined; });

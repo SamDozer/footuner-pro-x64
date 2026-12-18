@@ -126,7 +126,12 @@ function on_size(w, h) {
     clampScroll();
 }
 
+const panelScroll = FT_PRO.createScrollbar(value => {
+    scrollY = value;
+});
+
 function on_paint(gr) {
+    panelScroll.reset();
     gr.FillSolidRect(0, 0, ww, wh, THEME.surface1);
     if (ww < 60 || wh < 60) return;
 
@@ -187,13 +192,12 @@ function on_paint(gr) {
 
     const totalH = contentHeight();
     if (showLyrics && totalH > viewH) {
-        const thumbH = Math.max(24, Math.min(viewH, Math.round((viewH / totalH) * viewH)));
-        const thumbY = HEADER_H + Math.round((scrollY / Math.max(1, totalH - viewH)) * Math.max(0, viewH - thumbH));
-        gr.FillSolidRect(ww - 7, thumbY, 4, thumbH, THEME.textMuted);
+        panelScroll.draw(gr, ww, HEADER_H, viewH, viewH, totalH, scrollY);
     }
 }
 
 function on_mouse_move(x, y) {
+    if (panelScroll.move(x, y)) return;
     const hb = hitHeaderBtn(x, y);
     if (hb !== hotBtn) {
         hotBtn = hb;
@@ -203,6 +207,7 @@ function on_mouse_move(x, y) {
 }
 
 function on_mouse_leave() {
+    panelScroll.up();
     downBtn = '';
     if (hotBtn) {
         hotBtn = '';
@@ -212,11 +217,13 @@ function on_mouse_leave() {
 }
 
 function on_mouse_lbtn_down(x, y) {
+    if (panelScroll.down(x, y)) return;
     downBtn = hitHeaderBtn(x, y);
     if (downBtn) window.Repaint();
 }
 
 function on_mouse_lbtn_up(x, y) {
+    if (panelScroll.up()) return;
     const was = downBtn;
     downBtn = '';
     if (!was) return;
