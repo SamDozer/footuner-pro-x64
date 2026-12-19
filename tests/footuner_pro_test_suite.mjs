@@ -4152,6 +4152,21 @@ test('Large station logos keep fitted pixels, not 128 full-size source bitmaps',
 });
 
 test('Failed probes refresh progress without rebuilding station rows or retaining callbacks', () => {
+    // Measure in an isolated Node process so the rest of the suite and its
+    // mock call histories do not affect the heap samples. Never recurse.
+    if (!global.gc && !process.env.FT_PROBE_CHILD) {
+        const env = {...process.env, FT_PROBE_CHILD:'1'};
+        delete env.NODE_TEST_CONTEXT;
+        const output = execFileSync(process.execPath, [
+            '--expose-gc', '--test', '--test-reporter=tap',
+            '--test-name-pattern=^Failed probes refresh', fileURLToPath(import.meta.url)
+        ], {env, encoding:'utf8', timeout:60000});
+        const sample = output.split('\n').find(line=>line.includes('Scan heap KiB'));
+        assert.ok(sample, 'expected post-GC heap samples from the scan soak');
+        console.log(sample);
+        return;
+    }
+    const heap = [];
     const {env,run} = scanFixture(Array.from({length:24},(_,i)=>'https://s'+i+'.example/live'));
     const p = env.sandbox, m = env.metrics;
     const requests = [];
@@ -4178,7 +4193,12 @@ test('Failed probes refresh progress without rebuilding station rows or retainin
         }
         assert.equal(m.activeTimeouts.size,0);
         requests.length = m.notifyCalls.length = m.repaintRectCalls.length = 0;
+        if ((i+1)%200===0) {
+            global.gc();
+            heap.push(Math.round(process.memoryUsage().heapUsed/1024));
+        }
     }
+    console.log('Scan heap KiB after GC every 200 cycles', heap.join(', '));
     assert.equal(run('layouts'),4000);
     assert.equal(run('scanRequests.size + pendingScanHttp.size + scanPending'),0);
 });
