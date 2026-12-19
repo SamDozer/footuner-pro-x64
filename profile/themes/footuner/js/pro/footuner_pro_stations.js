@@ -126,6 +126,7 @@ function restoreRecentTracks() {
 const scanRequests = new Set();
 let scanFlushTimer = null;
 
+function emptyScanHandler() {}
 function scanHttpGet(url, cb) {
     let xhr = null, taskId = -1, done = false;
     const cancel = () => finish(0, '', true);
@@ -136,7 +137,11 @@ function scanHttpGet(url, cb) {
         clearTimeout(timer);
         scanRequests.delete(cancel);
         if (pendingScanHttp.get(taskId) === finish) pendingScanHttp.delete(taskId);
-        if (xhr && !status) { try { xhr.abort(); } catch (e) {} }
+        if (xhr) {
+            try { xhr.onreadystatechange = emptyScanHandler; } catch (e) {}
+            if (!status) { try { xhr.abort(); } catch (e) {} }
+            xhr = null;
+        }
         if (!cancelled) cb(status, body);
     }
     scanRequests.add(cancel);
@@ -234,7 +239,19 @@ function scanLiveDial(full = false) {
     scanPending = requests.length;
     scanActive = scanPending > 0;
     flushScanRows();
-    let cursor = 0, running = 0, pumping = false, found = 0;
+    let cursor = 0, running = 0, pumping = false, found = 0, rendered = 0;
+    function showProgress() {
+        scanFlushTimer = null;
+        if (mySeq !== scanSeq) return;
+        if (rendered !== found) {
+            rendered = found;
+            applyFilter();
+        } else {
+            // No new labels. Only the progress bar/count can have changed.
+            if (typeof window.RepaintRect === 'function') window.RepaintRect(0, 0, ww, HEADER_H);
+            else window.Repaint();
+        }
+    }
     function pump() {
         if (pumping) return;
         pumping = true;
@@ -263,7 +280,7 @@ function scanLiveDial(full = false) {
                     flushScanRows();
                     try { window.NotifyOthers('notify', 'Dial scan found ' + found + ' live tracks'); } catch (e) {}
                 } else {
-                    if (scanFlushTimer === null) scanFlushTimer = setTimeout(flushScanRows, lightScan ? 250 : 100);
+                    if (scanFlushTimer === null) scanFlushTimer = setTimeout(showProgress, lightScan ? 250 : 100);
                     pump();
                 }
             });

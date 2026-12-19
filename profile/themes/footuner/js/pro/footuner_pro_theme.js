@@ -533,13 +533,47 @@ const FT_PRO = (function () {
 
     // Native in-process station switching (zero foobar2000.exe child process spawns) + click debounce
     const _pendingAdds = new Map();
+    // Index hints only. Never retain a native handle or trust the index after edits.
+    const radioPositions = new Map();
+    function rememberPosition(key, index) {
+        if (!key || hasVolatileAuthToken(key)) return;
+        if (radioPositions.size >= 512 && !radioPositions.has(key))
+            radioPositions.delete(radioPositions.keys().next().value);
+        radioPositions.set(key, index);
+    }
+
+    function findRadioItem(items, key) {
+        if (!key) return -1;
+        const count = items.Count;
+        const hint = radioPositions.get(key);
+        if (hint !== undefined && hint < count && stationKey(items[hint].Path) === key) return hint;
+        radioPositions.delete(key);
+        for (let i = 0; i < count; i++) {
+            if (stationKey(items[i].Path) === key) {
+                rememberPosition(key, i);
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    function releaseAdd(id) {
+        const req = _pendingAdds.get(id);
+        if (!req) return;
+        _pendingAdds.delete(id);
+        clearTimeout(req.timer);
+        return req;
+    }
+
+    let cancelDirectoryTune = null;
     let playGeneration = 0;
     function supersedePlayback() {
         playGeneration++;
+        if (cancelDirectoryTune) { cancelDirectoryTune(); cancelDirectoryTune = null; }
         _lastPlayKey = '';
         _lastPlayedStation = null;
         for (const [id, req] of _pendingAdds) {
-            if (req.playOnAdd) _pendingAdds.delete(id);
+            if (req.playOnAdd) releaseAdd(id);
         }
     }
 
@@ -580,6 +614,7 @@ const FT_PRO = (function () {
                 ? plman.PlaylistItemCount(plIdx)
                 : plman.GetPlaylistItems(plIdx).Count;
             plman.InsertPlaylistItems(plIdx, base, handles, false);
+            if (req.ticket) rememberPosition(stationKey(req.ticket.station.url), base);
             plman.ActivePlaylist = plIdx;
             if (req.playOnAdd) {
                 plman.PlayingPlaylist = plIdx;
@@ -600,22 +635,30 @@ const FT_PRO = (function () {
         if (typeof fb.AddLocationsAsync !== 'function' || typeof plman.InsertPlaylistItems !== 'function') {
             return false;
         }
-        let handledSync = false;
-        _activeAddReq = {
-            req: req,
-            consume(handles) {
-                handledSync = true;
-                return applyAddedHandles(req, handles);
-            },
-        };
+        // The host can re-enter the panel before it returns our task ID.
+        // A stale callback must never become the result for the new click.
+        const previous = _activeAddReq;
+        const early = new Map();
+        _activeAddReq = early;
         let taskId = -1;
         try {
             taskId = fb.AddLocationsAsync(paths);
         } finally {
-            _activeAddReq = null;
+            _activeAddReq = previous;
         }
-        if (handledSync) return true;
+        if (req.playOnAdd && req.generation !== playGeneration) return true;
+        if (early.has(taskId)) {
+            applyAddedHandles(req, early.get(taskId));
+            return true;
+        }
         if (typeof taskId === 'number' && taskId >= 0) {
+            // A missing native callback must not retain requests or start playback much later.
+            if (_pendingAdds.has(taskId)) releaseAdd(taskId);
+            req.timer = setTimeout(() => {
+                if (_pendingAdds.get(taskId) !== req) return;
+                releaseAdd(taskId);
+                tuningEvent('failed', req.ticket);
+            }, req.replace ? 120000 : 30000);
             _pendingAdds.set(taskId, req);
             return true;
         }
@@ -634,15 +677,14 @@ const FT_PRO = (function () {
 
     function playStation(station, retry) {
         if (!station) return;
-        const preferredUrl = (station.playlistUrl && hasVolatileAuthToken(station.url)) ? station.playlistUrl : station.url;
-        const target = (station.m3u8 && !hasVolatileAuthToken(station.url) && utils.FileTest(station.m3u8, 'e')) ? station.m3u8 : preferredUrl;
-        if (!target) return;
-
-
-        const playKey = normUrl(station.url || target);
+        const playKey = normUrl(station.url || station.m3u8);
+        if (!playKey) return;
         const now = Date.now();
-        if (retry !== true && playKey && playKey === _lastPlayKey && (now - _lastPlayStamp) < 350) {
-            return;
+        if (retry !== true && playKey === _lastPlayKey && now - _lastPlayStamp < 15000) {
+            if (now - _lastPlayStamp < 350) return;
+            for (const req of _pendingAdds.values()) {
+                if (req.ticket && req.generation === playGeneration) return;
+            }
         }
         beginPlayback();
         _lastPlayedStation = { station, ts: now };
@@ -656,24 +698,28 @@ const FT_PRO = (function () {
         try {
             if (plIdx >= 0) {
                 const items = plman.GetPlaylistItems(plIdx);
-                const want = normUrl(station.url);
-                const wantStripped = want.replace(/^https?:\/\//, '');
-                for (let i = 0; i < items.Count; i++) {
-                    const itemNorm = normUrl(items[i].Path);
-                    if (itemNorm === want || (wantStripped && itemNorm.replace(/^https?:\/\//, '') === wantStripped)) {
-                        plman.ActivePlaylist = plIdx;
-                        plman.PlayingPlaylist = plIdx;
-                        plman.ClearPlaylistSelection(plIdx);
-                        plman.SetPlaylistSelectionSingle(plIdx, i, true);
-                        plman.SetPlaylistFocusItem(plIdx, i);
-                        plman.ExecutePlaylistDefaultAction(plIdx, i);
-                        return;
-                    }
+                const i = findRadioItem(items, stationKey(station.url));
+                if (i >= 0) {
+                    plman.ActivePlaylist = plIdx;
+                    plman.PlayingPlaylist = plIdx;
+                    plman.ClearPlaylistSelection(plIdx);
+                    plman.SetPlaylistSelectionSingle(plIdx, i, true);
+                    plman.SetPlaylistFocusItem(plIdx, i);
+                    plman.ExecutePlaylistDefaultAction(plIdx, i);
+                    return;
                 }
             }
         } catch (e) {}
 
-        // Native async in-process add + play (no OS process spawn, no focus steal, no stutter)
+        // Only touch the local playlist file on a miss. Network drives can be slow.
+        const volatile = hasVolatileAuthToken(station.url);
+        let target = (station.playlistUrl && volatile) ? station.playlistUrl : station.url;
+        try {
+            if (station.m3u8 && !volatile && utils.FileTest(station.m3u8, 'e')) target = station.m3u8;
+        } catch (e) {}
+        if (!target) { tuningEvent('failed', ticket); return; }
+
+        // Resolve missing locations asynchronously through the host.
         try {
             if (plIdx >= 0 && dispatchAddLocations([target], { plIdx: plIdx, playOnAdd: true, replace: false, ticket })) {
                 return;
@@ -795,11 +841,11 @@ const FT_PRO = (function () {
 
     function handleLocationsAdded(taskId, handles) {
         if (_activeAddReq && !_pendingAdds.has(taskId)) {
-            return _activeAddReq.consume(handles);
+            if (!_activeAddReq.has(taskId)) _activeAddReq.set(taskId, handles);
+            return true;
         }
-        const req = _pendingAdds.get(taskId);
+        const req = releaseAdd(taskId);
         if (!req) return false;
-        _pendingAdds.delete(taskId);
         return applyAddedHandles(req, handles);
     }
 
@@ -987,13 +1033,14 @@ const FT_PRO = (function () {
     }
 
     // Direct streams complete immediately. Playlist requests finish through the callback.
+    function noopRequest() {}
     const pendingPlaylists = new Set();
     function cancelPlaylists() {
         for (const cancel of pendingPlaylists) cancel();
     }
 
-    function resolvePlaylistUrl(u, depth, complete) {
-        if (!/\.(pls|m3u|asx|xspf)(\?.*)?$/i.test(u.split('#')[0])) return complete(u);
+    function getPlaylistText(u, complete) {
+        if (!/^https?:\/\//i.test(u)) return complete('');
         let xhr, done = false;
         const cancel = () => finish('', true);
         const timer = setTimeout(() => finish(''), 10000);
@@ -1003,17 +1050,18 @@ const FT_PRO = (function () {
             done = true;
             clearTimeout(timer);
             pendingPlaylists.delete(cancel);
-            if (!body && xhr) { try { xhr.abort(); } catch (e) {} }
+            if (xhr) {
+                try { xhr.onreadystatechange = noopRequest; } catch (e) {}
+                if (!body) { try { xhr.abort(); } catch (e) {} }
+                xhr = null;
+            }
             if (cancelled) return;
-            const found = body.match(/(?:^|[\s="'>])(https?:\/\/[^\s"'<>]+)/im);
-            if (!found || hasVolatileAuthToken(found[1])) return complete(u);
-            const inner = found[1].trim();
-            if (depth || inner === u) return complete(inner);
-            resolvePlaylistUrl(inner, 1, complete);
+            complete(body);
         }
         try {
             xhr = new ActiveXObject('MSXML2.ServerXMLHTTP.6.0');
             xhr.open('GET', u, true);
+            try { xhr.setRequestHeader('User-Agent', 'spider_monkey_panel_footuner'); } catch (e) {}
             xhr.onreadystatechange = function () {
                 if (done || xhr.readyState !== 4) return;
                 let body = '';
@@ -1022,6 +1070,35 @@ const FT_PRO = (function () {
             };
             xhr.send();
         } catch (e) { finish(''); }
+        return cancel;
+    }
+
+    function resolvePlaylistUrl(u, depth, complete) {
+        if (!/\.(pls|m3u|asx|xspf)(\?.*)?$/i.test(u.split('#')[0])) return complete(u);
+        getPlaylistText(u, body => {
+            const found = body.match(/(?:^|[\s="'>])(https?:\/\/[^\s"'<>]+)/im);
+            if (!found || hasVolatileAuthToken(found[1])) return complete(u);
+            const inner = found[1].trim();
+            if (depth || inner === u) return complete(inner);
+            resolvePlaylistUrl(inner, 1, complete);
+        });
+    }
+
+    // TuneIn's directory reply may land after a newer station click or Stop.
+    function requestDirectoryTune(url, complete) {
+        const generation = beginPlayback();
+        const cancel = getPlaylistText(url, body => {
+            if (generation !== playGeneration) return;
+            cancelDirectoryTune = null;
+            complete(body, () => generation === playGeneration);
+        });
+        if (generation === playGeneration && pendingPlaylists.has(cancel)) cancelDirectoryTune = cancel;
+    }
+
+    function useLegacyProbe() {
+        return typeof ffprobe_exe !== 'undefined' && typeof jq_exe !== 'undefined' &&
+            window.GetProperty('ft_legacy_probe', false) === true &&
+            utils.FileTest(ffprobe_exe, 'e') && utils.FileTest(jq_exe, 'e');
     }
 
     function addDirectStation(info, playNow, onAdded) {
@@ -1736,8 +1813,13 @@ const FT_PRO = (function () {
 
     function getCachedLogo(cache, filePath, boxW, boxH) {
         if (!filePath || boxW <= 0 || boxH <= 0) return null;
-        // Cache decoded raw bitmap by filePath ONLY so resizing never re-reads disk or bloats the cache.
+        // Keep only a fitted copy of oversized sources. A 2048-square source
+        // otherwise costs roughly 16 MiB even when drawn as a tiny icon.
         let rec = cache.get(filePath);
+        if (rec && rec.fittedOnly) {
+            if (Math.abs(rec.boxW - boxW) < 8 && Math.abs(rec.boxH - boxH) < 8) return rec.entry;
+            rec = undefined; // refit from the original, never upscale a thumbnail
+        }
         if (rec === undefined) {
             let raw = null;
             try {
@@ -1746,7 +1828,7 @@ const FT_PRO = (function () {
                     if (loaded && loaded.Width > 0 && loaded.Height > 0) raw = loaded;
                 }
             } catch (e) { raw = null; }
-            if (cache.size >= 128) {
+            if (cache.size >= 128 && !cache.has(filePath)) {
                 const firstKey = cache.keys().next().value;
                 cache.delete(firstKey);
             }
@@ -1758,6 +1840,15 @@ const FT_PRO = (function () {
             rec.entry = createFittedBitmap(rec.raw, boxW, boxH);
             rec.boxW = boxW;
             rec.boxH = boxH;
+            if (rec.raw.Width * rec.raw.Height > 256 * 256 && rec.entry) {
+                if (rec.entry.bmp === rec.raw) {
+                    // A failed resize must still draw, but should not pin a huge source.
+                    cache.delete(filePath);
+                } else {
+                    rec.fittedOnly = true;
+                    rec.raw = null;
+                }
+            }
         }
         return rec.entry;
     }
@@ -1847,7 +1938,7 @@ const FT_PRO = (function () {
         loadCatalog, saveCatalog, findStation, shortUrlHash, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, spotifySearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
-        addDirectStation, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
+        useLegacyProbe, requestDirectoryTune, getPlaylistText, addDirectStation, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
         readStationPack, countPackStations, countMissingPackStations, addStationPack, removeStationPack, applyStationPackRequest,
         classifyRadioMeta, isMissingTrackMeta, isStationNameArtist, resolveLiveMetaAdapter, parseLiveMetaPayload,
         buildStationProbePlan, parseIcecastStatusText,

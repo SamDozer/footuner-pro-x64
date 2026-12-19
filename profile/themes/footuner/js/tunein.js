@@ -11,7 +11,6 @@ try {
 } catch (e) {}
 
 let urlreg = new RegExp("http*.://", "i");
-let plsreg = new RegExp("File*.*=", "i");
 let urltune = new RegExp("Tune.?ashx.?id", "i");
 let urlbrowse = new RegExp("Browse.?ashx", "i");
 let urltunepbrowse = new RegExp("Tune.?ashx.?c=pbrowse", "i");
@@ -479,107 +478,56 @@ function tunein_process_menu(selection) {
 }
 
 function process_tune(selection, name, logo, guideid, item) {
-    statustext = "Processing....  " + selection;
-    window.NotifyOthers("tunein", statustext);
-
-    xmlhttp.open('GET', selection);
-    xmlhttp.setRequestHeader('User-Agent', "spider_monkey_panel_footuner");
-    xmlhttp.onreadystatechange = () => {
-        if (xmlhttp.readyState == 4) {
-            if (xmlhttp.status == 200) {
-                let json_data = _jsonParse(xmlhttp.responseText);
-                let items = json_data.body.length;
-                let urls = [];
-                let plscount = 0;
-                let m3ucount = 0;
-
-                for (let i = 0; i < items; i++) {
-                    if (json_data.body[i].is_direct == true) {
-                        let stream = json_data.body[i].url;
-                        urls.push(stream);
-                    }
-
-                    if (json_data.body[i].playlist_type == "pls") {
-                        let cmd = "cscript //nologo \"" + download_vbs + "\" \"" + json_data.body[i].url + "\" \"" + temp_folder + plscount + ".pls" + "\"";
-                        WshShell.Run(cmd, 0, true);
-                        plscount++;
-                    }
-
-                    if (json_data.body[i].playlist_type == "m3u") {
-                        let cmd = "cscript //nologo \"" + download_vbs + "\" \"" + json_data.body[i].url + "\" \"" + temp_folder + m3ucount + ".m3u" + "\"";
-                        WshShell.Run(cmd, 0, true);
-                        m3ucount++;
-                    }
-                }
-
-                let plsitems = plscount;
-                for (let i = 0; i < plsitems; i++) {
-                    if (utils.FileExists(temp_folder + i + ".pls")) {
-                        let lines = utils.ReadTextFile(temp_folder + i + ".pls").split('\n');
-
-                        for (let line = 0; line < lines.length; line++) {
-                            if (lines[line].match(plsreg)) {
-                                let stream = lines[line].substring(lines[line].indexOf("=") + 1);
-                                urls.push(stream);
-                            }
-                        }
-                    }
-                }
-
-                for (let i = 0; i < plsitems; i++) {
-                    if (utils.FileExists(temp_folder + i + ".pls"))
-                        fso.DeleteFile(temp_folder + i + ".pls");
-                }
-
-                let m3uitems = m3ucount;
-                for (let i = 0; i < m3uitems; i++) {
-                    if (utils.FileExists(temp_folder + i + ".m3u")) {
-                        let lines = utils.ReadTextFile(temp_folder + i + ".m3u").split('\n');
-
-                        for (let line = 0; line < lines.length; line++) {
-                            if (lines[line].match(urlreg)) {
-                                let stream = lines[line];
-                                urls.push(stream);
-                            }
-                        }
-                    }
-                }
-
-                for (let i = 0; i < m3uitems; i++) {
-                    if (utils.FileExists(temp_folder + i + ".m3u"))
-                        fso.DeleteFile(temp_folder + i + ".m3u");
-                }
-
-                let total_urls = urls.length;
-
-                async function includeurls(urls) {
-                    for (let i = 0; i < total_urls; i++) {
-                        statustext = "Processing " + (i + 1) + " of " + total_urls + " - " + urls[i].split('?')[0] + "\n";
-                        window.NotifyOthers("tunein", statustext);
-                        await tunein2mtag(i, urls[i], name, logo, guideid, item);
-                    }
-                    statustext = "Idle.";
-                    window.NotifyOthers("tunein", statustext);
-                }
-
-                includeurls(urls);
-
+    window.NotifyOthers("tunein", "Finding " + (name || "station") + "...");
+    FT_PRO.requestDirectoryTune(selection, async (body, current) => {
+        try {
+            const data = JSON.parse(body);
+            const sources = Array.isArray(data.body) ? data.body : [];
+            const direct = new Set(), lists = new Set(), seen = new Set();
+            for (const source of sources) {
+                const url = String(source && source.url || '').trim();
+                if (!/^https?:\/\//i.test(url)) continue;
+                if (source.is_direct == true) direct.add(url);
+                else if (/^(pls|m3u)$/i.test(source.playlist_type)) lists.add(url);
             }
+            // Start direct playback before fetching optional playlist variants.
+            // Until the first tune, a newer selection owns playback.
+            async function add(url) {
+                if (!seen.size && !current()) return false;
+                if (seen.has(url)) return true;
+                seen.add(url);
+                await tunein2mtag(seen.size - 1, url, name, logo, guideid, item);
+                return true;
+            }
+            for (const url of direct) if (!await add(url)) return;
+            for (const list of lists) {
+                const text = await new Promise(resolve => FT_PRO.getPlaylistText(list, resolve));
+                if (!seen.size && !current()) return;
+                for (const line of text.split(/\r?\n/)) {
+                    const m = /^(?:File\d+\s*=\s*)?(https?:\/\/\S+)$/i.exec(line.trim());
+                    if (!m) continue;
+                    const url = FT_PRO.hasVolatileAuthToken(m[1]) ? list : m[1];
+                    if (!await add(url)) return;
+                }
+            }
+            if (!seen.size) window.NotifyOthers("tunein", "No playable TuneIn stream found.");
+        } catch (e) {
+            window.NotifyOthers("tunein", "Could not load the TuneIn station.");
         }
-    }
-    xmlhttp.send("");
+    });
 }
 
 function tunein2mtag(i, url, name, logo, guideid, item) {
     return new Promise(resolve => {
         if (!url) { resolve(); return; }
-        url = String(url).split('?')[0].trim();
+        url = String(url).trim();
+        if (FT_PRO.hasVolatileAuthToken(url) || FT_PRO.useLegacyProbe()) url = url.split('?')[0];
         name = name || "Unknown";
         logo = logo || "";
         guideid = guideid || "";
         item = item || "";
-        // Zero-binary pure-JS fallback for clean GitHub clones without optional ffprobe.exe / jq.exe
-        if ((!utils.FileTest(ffprobe_exe, 'e') || !utils.FileTest(jq_exe, 'e')) && typeof FT_PRO !== 'undefined' && typeof FT_PRO.addDirectStation === 'function') {
+        // The Pro player registers stations directly unless legacy probing is explicitly enabled.
+        if (typeof FT_PRO !== 'undefined' && typeof FT_PRO.addDirectStation === 'function' && !FT_PRO.useLegacyProbe()) {
             FT_PRO.addDirectStation({
                 id: guideid || '',
                 name: name,
@@ -628,8 +576,7 @@ function tunein2mtag(i, url, name, logo, guideid, item) {
                 } catch (err) {
                     if (counter == 15) {
                         clearInterval(timer);
-                        let cmd = 'taskkill.exe /F /IM ffprobe.exe';
-                        WshShell.Run(cmd, 0, true);
+                        // Never terminate other applications’ FFprobe processes.
                         if (utils.FileExists(tempfilename))
                             fso.DeleteFile(tempfilename);
                         statustext = "Process Failed... " + url + "\n";
