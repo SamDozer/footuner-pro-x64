@@ -77,6 +77,9 @@ let ww = 0, wh = 0;
 let entries = [];          // { ts, level, src, msg, count, key }
 let rows = [];             // wrapped visual lines { e, text, first }
 let rowsDirty = true;
+// Appends and repeat folding only change the tail. Filters, resize and trim
+// invalidate the entire layout, including this checkpoint.
+let renderedCount = 0, lastRowStart = 0, tailDirty = false;
 let rowsKey = '';
 let scrollTop = 0;         // first visible row
 let tail = true;           // follow newest output
@@ -158,7 +161,10 @@ function entryVisible(e) {
 }
 
 function trimEntries() {
-    if (entries.length > MAX_ENTRIES) entries.splice(0, entries.length - MAX_ENTRIES + 100);
+    if (entries.length > MAX_ENTRIES) {
+        entries.splice(0, entries.length - MAX_ENTRIES + 100);
+        rowsDirty = true;
+    }
 }
 
 function addOne(level, src, text, key) {
@@ -179,10 +185,13 @@ function addOne(level, src, text, key) {
 
 function clog(level, src, msg, key) {
     const lvl = (LEVEL_RANK.hasOwnProperty(level) || level === 'cmd' || level === 'out') ? level : 'info';
-    const text = String(msg === undefined || msg === null ? '' : msg).replace(/\t/g, '    ');
+    // Bound a single provider/error payload as well as the number of entries.
+    const raw = String(msg == null ? '' : msg);
+    const text = (raw.length > 2048 ? raw.slice(0, 2048) + '…' : raw).replace(/\t/g, '    ');
+    src = String(src || '').slice(0, 64);
     const parts = text.split(/\r?\n/);
     for (let i = 0; i < parts.length; i++) addOne(lvl, i === 0 ? src : '', parts[i], key);
-    rowsDirty = true;
+    tailDirty = true;
     try { window.Repaint(); } catch (e) {}
 }
 
@@ -231,14 +240,18 @@ function layoutMetrics() {
 
 function rebuildRows() {
     const lm = layoutMetrics();
-    rows = [];
-    for (let i = 0; i < entries.length; i++) {
+    const start = rowsDirty ? 0 : Math.max(0, renderedCount - 1);
+    rows.length = start ? lastRowStart : 0;
+    for (let i = start; i < entries.length; i++) {
+        lastRowStart = rows.length;
         const e = entries[i];
         if (!entryVisible(e)) continue;
         const text = e.msg + (e.count > 1 ? ' (x' + e.count + ')' : '');
         const parts = wrapCols(text, lm.cols);
         for (let j = 0; j < parts.length; j++) rows.push({ e: e, text: parts[j], first: j === 0 });
     }
+    renderedCount = entries.length;
+    tailDirty = false;
     rowsDirty = false;
 }
 
@@ -721,7 +734,7 @@ function drawLog(gr) {
     if (logH <= 4) return;
     gr.FillSolidRect(0, logTop, ww, logH, THEME.canvas);
 
-    if (rowsDirty) rebuildRows();
+    if (rowsDirty || tailDirty) rebuildRows();
     clampScroll();
 
     const lm = layoutMetrics();
