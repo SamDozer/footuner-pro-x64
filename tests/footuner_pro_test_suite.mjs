@@ -1079,11 +1079,12 @@ test('25. Hero cursor reset on mouse leave & stray mouseup guard on rating stars
   assert.equal(env.metrics.contextCmdCalls.length, 0, 'Hero must ignore stray lbtn_up on rating stars without matching lbtn_down');
 });
 
-test('26. Header startup lazy-loads legacy directory libs, + Stream passes all 5 url2mtag.bat args, and directory status surfaces in Header UI', () => {
+test('26. Header startup lazy-loads legacy directory libs, opt-in legacy + Stream passes all 5 url2mtag.bat args, and directory status surfaces in Header UI', () => {
   const env = createProSandbox({
     width: 1480,
     height: 54,
     inputBoxHandler: () => 'https://stream.example.com/radio.mp3',
+    properties: {ft_legacy_probe:true},
     fileTestOverride: (p) => (/(?:ffprobe|jq)\.exe$/i.test(String(p)) ? true : undefined),
     readFileOverride: (p) => (String(p).endsWith('ic_stations.json') ? '[' : undefined),
   });
@@ -4205,4 +4206,54 @@ test('Console burst layout matches a full rebuild after folds, filters, trim and
     assert.ok(run('entries.length<=1000 && entries[entries.length-1].msg.length<=2049'));
     env.sandbox.on_size(320,400);
     verify();
+});
+
+test('Bundled tools do not trigger the legacy processing UI by default', async () => {
+    const env = createProSandbox({
+        inputBoxHandler: () => 'https://url.example/radio',
+        fileTestOverride: p => /(?:ffprobe|jq)\.exe$/i.test(String(p)) ? true : undefined,
+        httpHandler: url => ({status:200, responseText: url.endsWith('/pick') ?
+            JSON.stringify({body:[{playlist_type:'pls',url:'https://radio.example/playlist'}]}) :
+            '[playlist]\nFile1=https://radio.example/main?channel=2\nFile2=https://radio.example/main?channel=2\nFile3=https://radio.example/other'})
+    });
+    const p = env.sandbox, m = env.metrics;
+    p.include(path.join(ROOT,'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+    p.on_size(1480,54);
+    env.runPaint();
+    const btn = p.FT_HEADER.getLayoutDebug().hitZones.find(z=>z.id==='dir_url');
+    p.on_mouse_lbtn_down(btn.x+5,btn.y+5);
+    p.on_mouse_lbtn_up(btn.x+5,btn.y+5);
+    p.ensureDirModulesLoaded();
+    p.crb2mtag({name:'CRB',url:'https://crb.example/live'});
+    p.live3652mtag({name:'Live',url:'https://live.example/live'});
+    p.ic2mtag({name:'Ice',url:'https://ice.example/live'});
+    p.process_tune('https://radio.example/pick','Tune','','s123','station');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(m.addLocationsAsyncCalls.length,5);
+    assert.equal(m.wshRunCalls.length,0);
+    const urls = vm.runInContext('FT_PRO.loadCatalog(false).map(s=>s.url)',env.ctx);
+    assert.equal(urls.filter(url=>url==='https://radio.example/main?channel=2').length,1);
+    assert.ok(urls.includes('https://radio.example/other'));
+    for (const file of ['crb','live365','icecast','tunein']) {
+        const src = fs.readFileSync(path.join(ROOT,'profile/themes/footuner/js',file+'.js'),'utf8');
+        assert.doesNotMatch(src,/taskkill\.exe|WshShell\.Run\(cmd,\s*0,\s*true\)/i);
+    }
+});
+
+test('A delayed TuneIn response cannot steal a newer selection', () => {
+    const env = createProSandbox(), p = env.sandbox;
+    p.include(path.join(ROOT,'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+    p.ensureDirModulesLoaded();
+    let xhr, aborted = 0;
+    p.ActiveXObject = function() {
+        xhr = {open(){},send(){},abort(){aborted++}};
+        return xhr;
+    };
+    p.process_tune('https://tune.example/pick','Slow','','s123','station');
+    const late = xhr.onreadystatechange;
+    p.on_notify_data('footuner_play_intent','1');
+    assert.equal(aborted,1);
+    Object.assign(xhr,{readyState:4,status:200,responseText:'{"body":[{"url":"https://slow.example/live","is_direct":true}]}'});
+    late();
+    assert.equal(env.metrics.addLocationsAsyncCalls.length,0);
 });

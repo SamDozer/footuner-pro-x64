@@ -565,9 +565,11 @@ const FT_PRO = (function () {
         return req;
     }
 
+    let cancelDirectoryTune = null;
     let playGeneration = 0;
     function supersedePlayback() {
         playGeneration++;
+        if (cancelDirectoryTune) { cancelDirectoryTune(); cancelDirectoryTune = null; }
         _lastPlayKey = '';
         _lastPlayedStation = null;
         for (const [id, req] of _pendingAdds) {
@@ -1037,8 +1039,8 @@ const FT_PRO = (function () {
         for (const cancel of pendingPlaylists) cancel();
     }
 
-    function resolvePlaylistUrl(u, depth, complete) {
-        if (!/\.(pls|m3u|asx|xspf)(\?.*)?$/i.test(u.split('#')[0])) return complete(u);
+    function getPlaylistText(u, complete) {
+        if (!/^https?:\/\//i.test(u)) return complete('');
         let xhr, done = false;
         const cancel = () => finish('', true);
         const timer = setTimeout(() => finish(''), 10000);
@@ -1054,15 +1056,12 @@ const FT_PRO = (function () {
                 xhr = null;
             }
             if (cancelled) return;
-            const found = body.match(/(?:^|[\s="'>])(https?:\/\/[^\s"'<>]+)/im);
-            if (!found || hasVolatileAuthToken(found[1])) return complete(u);
-            const inner = found[1].trim();
-            if (depth || inner === u) return complete(inner);
-            resolvePlaylistUrl(inner, 1, complete);
+            complete(body);
         }
         try {
             xhr = new ActiveXObject('MSXML2.ServerXMLHTTP.6.0');
             xhr.open('GET', u, true);
+            try { xhr.setRequestHeader('User-Agent', 'spider_monkey_panel_footuner'); } catch (e) {}
             xhr.onreadystatechange = function () {
                 if (done || xhr.readyState !== 4) return;
                 let body = '';
@@ -1071,6 +1070,35 @@ const FT_PRO = (function () {
             };
             xhr.send();
         } catch (e) { finish(''); }
+        return cancel;
+    }
+
+    function resolvePlaylistUrl(u, depth, complete) {
+        if (!/\.(pls|m3u|asx|xspf)(\?.*)?$/i.test(u.split('#')[0])) return complete(u);
+        getPlaylistText(u, body => {
+            const found = body.match(/(?:^|[\s="'>])(https?:\/\/[^\s"'<>]+)/im);
+            if (!found || hasVolatileAuthToken(found[1])) return complete(u);
+            const inner = found[1].trim();
+            if (depth || inner === u) return complete(inner);
+            resolvePlaylistUrl(inner, 1, complete);
+        });
+    }
+
+    // TuneIn's directory reply may land after a newer station click or Stop.
+    function requestDirectoryTune(url, complete) {
+        const generation = beginPlayback();
+        const cancel = getPlaylistText(url, body => {
+            if (generation !== playGeneration) return;
+            cancelDirectoryTune = null;
+            complete(body, () => generation === playGeneration);
+        });
+        if (generation === playGeneration && pendingPlaylists.has(cancel)) cancelDirectoryTune = cancel;
+    }
+
+    function useLegacyProbe() {
+        return typeof ffprobe_exe !== 'undefined' && typeof jq_exe !== 'undefined' &&
+            window.GetProperty('ft_legacy_probe', false) === true &&
+            utils.FileTest(ffprobe_exe, 'e') && utils.FileTest(jq_exe, 'e');
     }
 
     function addDirectStation(info, playNow, onAdded) {
@@ -1910,7 +1938,7 @@ const FT_PRO = (function () {
         loadCatalog, saveCatalog, findStation, shortUrlHash, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, spotifySearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
-        addDirectStation, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
+        useLegacyProbe, requestDirectoryTune, getPlaylistText, addDirectStation, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
         readStationPack, countPackStations, countMissingPackStations, addStationPack, removeStationPack, applyStationPackRequest,
         classifyRadioMeta, isMissingTrackMeta, isStationNameArtist, resolveLiveMetaAdapter, parseLiveMetaPayload,
         buildStationProbePlan, parseIcecastStatusText,

@@ -293,8 +293,8 @@ function live365_process_menu_next_prev(counter, title) {
 
 function live3652mtag(station) {
     if (!station || !station.url) return;
-    // Zero-binary pure-JS fallback for clean GitHub clones without optional ffprobe.exe / jq.exe
-    if ((!utils.FileTest(ffprobe_exe, 'e') || !utils.FileTest(jq_exe, 'e')) && typeof FT_PRO !== 'undefined' && typeof FT_PRO.addDirectStation === 'function') {
+    // The Pro player registers stations directly unless legacy probing is explicitly enabled.
+    if (typeof FT_PRO !== 'undefined' && typeof FT_PRO.addDirectStation === 'function' && !FT_PRO.useLegacyProbe()) {
         FT_PRO.addDirectStation({
             id: station.mount_id || '',
             name: station.name || 'Radio Station',
@@ -339,8 +339,7 @@ function live3652mtag(station) {
             } catch (err) {
                 if (counter == 15) {
                     clearInterval(timer);
-                    let cmd = 'taskkill.exe /F /IM ffprobe.exe';
-                    WshShell.Run(cmd, 0, true);
+                    // Never terminate other applications’ FFprobe processes.
                     if (utils.FileExists(tempfilename))
                         fso.DeleteFile(tempfilename);
                     statustext = "Process Failed... " + station.url + "\n";
