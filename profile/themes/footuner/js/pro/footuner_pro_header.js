@@ -309,6 +309,8 @@ var FT_HEADER = (function () {
     let updateBootTimer = null;
     let recordingActive = false;
     let cachedStreamBadge = 'STANDBY';
+    // IsPlaying becomes true before the decoder opens a network stream.
+    let buffering = false;
     let updateInfo = { available: false, latestTag: '', releaseUrl: 'https://github.com/' + GITHUB_REPO + '/releases/latest', checking: false };
     const pendingHdrHttp = new Map();
     let activeSyncHdrHttp = null;
@@ -468,6 +470,7 @@ var FT_HEADER = (function () {
         if (statusNote) return statusNote;
         const sleepMin = getSleepRemainingMin();
         const sleepPrefix = sleepMin > 0 ? ('SLEEP ' + sleepMin + 'm \u00B7 ') : '';
+        if (buffering) return sleepPrefix + 'BUFFERING';
         if (!fb.IsPlaying) return sleepPrefix + 'STANDBY';
         if (fb.IsPaused) return sleepPrefix + 'PAUSED';
         const codec = evalTF('[%codec%]');
@@ -480,7 +483,8 @@ var FT_HEADER = (function () {
         return sleepPrefix + parts.join(' \u00B7 ');
     }
 
-    function refreshStreamBadge(repaintIfChanged) {
+    function refreshStreamBadge(repaintIfChanged, pending) {
+        if (pending !== undefined) buffering = pending;
         const next = computeStreamBadge();
         if (next !== cachedStreamBadge) {
             cachedStreamBadge = next;
@@ -1108,11 +1112,11 @@ var FT_HEADER = (function () {
                 const bx = trRight + Math.floor((volLeft - trRight - bw) / 2);
                 const bh = Math.min(28, wh - 14);
                 const by = cy - Math.floor(bh / 2);
-                const hasSleep = getSleepRemainingMin() > 0;
+                const highlightBadge = buffering || getSleepRemainingMin() > 0;
                 gr.SetSmoothingMode(0);
                 gr.FillSolidRect(bx, by, bw, bh, THEME.canvas);
-                gr.DrawRect(bx, by, bw - 1, bh - 1, 1, hasSleep ? THEME.amber : (isPlaying ? withAlpha(THEME.accent, 140) : THEME.border));
-                gr.GdiDrawText(badgeTxt, fSmall, hasSleep ? THEME.amber : (isPlaying ? THEME.accent : THEME.textSecondary), bx + 8, by, bw - 16, bh, H_CENTER | H_VCENTER | H_SINGLE | H_ELLIPSIS | H_NOPREFIX);
+                gr.DrawRect(bx, by, bw - 1, bh - 1, 1, highlightBadge ? THEME.amber : (isPlaying ? withAlpha(THEME.accent, 140) : THEME.border));
+                gr.GdiDrawText(badgeTxt, fSmall, highlightBadge ? THEME.amber : (isPlaying ? THEME.accent : THEME.textSecondary), bx + 8, by, bw - 16, bh, H_CENTER | H_VCENTER | H_SINGLE | H_ELLIPSIS | H_NOPREFIX);
             }
 
             // Vintage linear attenuator fader slider with scale tick marks
@@ -1228,13 +1232,13 @@ function on_mouse_lbtn_up(x, y) { FT_HEADER.on_mouse_lbtn_up(x, y); }
 function on_mouse_rbtn_up(x, y) { return FT_HEADER.on_mouse_rbtn_up(x, y); }
 function on_mouse_wheel(step) { FT_HEADER.on_mouse_wheel(step); }
 function on_volume_change() { window.Repaint(); }
-function on_playback_starting() { FT_HEADER.refreshStreamBadge(false); window.Repaint(); }
-function on_playback_new_track() { FT_HEADER.refreshStreamBadge(false); window.Repaint(); }
+function on_playback_starting() { FT_HEADER.refreshStreamBadge(false, true); window.Repaint(); }
+function on_playback_new_track() { FT_HEADER.refreshStreamBadge(false, false); window.Repaint(); }
 function on_playback_pause() { FT_HEADER.refreshStreamBadge(false); window.Repaint(); }
 function on_playback_stop(reason) {
     if (reason === 0 || reason === 3) FT_PRO.supersedePlayback();
     if (reason === 2) return; // starting another track -> avoid Idle flash
-    FT_HEADER.refreshStreamBadge(false);
+    FT_HEADER.refreshStreamBadge(false, false);
     window.Repaint();
 }
 function on_playback_dynamic_info() { FT_HEADER.refreshStreamBadge(true); }
