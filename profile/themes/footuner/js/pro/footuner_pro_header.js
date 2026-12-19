@@ -1237,7 +1237,8 @@ function on_playback_new_track() { FT_HEADER.refreshStreamBadge(false, false); w
 function on_playback_pause() { FT_HEADER.refreshStreamBadge(false); window.Repaint(); }
 function on_playback_stop(reason) {
     if (reason === 0 || reason === 3) FT_PRO.supersedePlayback();
-    FT_HEADER.refreshStreamBadge(false, reason === 2);
+    if (reason === 2) return; // starting another track -> avoid Idle flash
+    FT_HEADER.refreshStreamBadge(false, false);
     window.Repaint();
 }
 function on_playback_dynamic_info() { FT_HEADER.refreshStreamBadge(true); }

@@ -339,11 +339,17 @@ function setSearchFocus(focused) {
     window.Repaint();
 }
 
+let restoreLiveOnStartup = true;
 function reloadStations(force) {
     if (scanActive) stopScan(true);
     scanOffset = 0;
     scanPlan = planSource = null;
     allStations = loadCatalog(!!force);
+    // Restore cached labels once, before the first layout pass.
+    if (restoreLiveOnStartup) {
+        restoreLiveOnStartup = false;
+        restoreRecentTracks();
+    }
     applyFilter();
 }
 
@@ -1255,10 +1261,7 @@ function on_script_unload() {
 }
 
 applyStationPackRequest();   // setup asked for the recommended stations
-// Restore live labels before building rows so startup needs one layout pass.
-allStations = loadCatalog(true);
-restoreRecentTracks();
-applyFilter();
+reloadStations(true);
 syncActiveUrl();
 
 // Overlay popup menus (see footuner_pro_menu.js)
