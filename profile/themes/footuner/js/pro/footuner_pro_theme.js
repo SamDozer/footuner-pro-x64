@@ -1213,6 +1213,87 @@ const FT_PRO = (function () {
         return station;
     }
 
+    function parseStreamUrlList(input) {
+        const raw = String(input || '').trim();
+        const out = [];
+        const seen = new Set();
+        let invalid = 0;
+        let duplicates = 0;
+        if (!raw) return { urls: out, invalid: 0, duplicates: 0 };
+        const tokens = raw.split(/[\s,;]+/);
+        for (let i = 0; i < tokens.length; i++) {
+            const tok = tokens[i].replace(/^["'<(\[]+/, '').replace(/["'>)\]]+$/, '').trim();
+            if (!tok) continue;
+            if (!/^https?:\/\/[^/\s]+/i.test(tok)) {
+                invalid++;
+                continue;
+            }
+            const key = stationKey(tok);
+            if (seen.has(key)) {
+                duplicates++;
+                continue;
+            }
+            seen.add(key);
+            out.push(tok);
+        }
+        return { urls: out, invalid: invalid, duplicates: duplicates };
+    }
+
+    function addDirectStationsBulk(urls) {
+        const list = loadCatalog(true).slice();
+        const existing = new Set();
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && list[i].url) existing.add(stationKey(list[i].url));
+        }
+        const directDir = STATIONS_DIR + 'direct\\';
+        const folder = directDir.replace(/\\+$/, '');
+        const newStations = [];
+        let skippedExisting = 0;
+        const arr = Array.isArray(urls) ? urls : [];
+        for (let i = 0; i < arr.length; i++) {
+            const url = String(arr[i] || '').trim();
+            if (!/^https?:\/\/[^/\s]+/i.test(url)) continue;
+            const key = stationKey(url);
+            if (existing.has(key)) {
+                skippedExisting++;
+                continue;
+            }
+            existing.add(key);
+            const hash = shortUrlHash(normUrl(url));
+            const name = deriveStationNameFromUrl(url) || 'Radio Station';
+            const safeStem = sanitizeFilename(name) || 'station';
+            const m3uPath = directDir + safeStem + '_' + hash + '.m3u8';
+            if (!newStations.length) ensureDir(directDir);
+            try {
+                utils.WriteTextFile(m3uPath, '#EXTM3U\r\n#EXTINF:-1,' + name + '\r\n' + url + '\r\n', false);
+            } catch (e) {}
+            newStations.push({
+                id: 'direct_' + hash,
+                name: name,
+                url: url,
+                genre: 'Internet Radio',
+                format: '',
+                bitrate: '',
+                tuneinId: '',
+                reverse: 0,
+                online: true,
+                folder: folder,
+                m3u8: m3uPath,
+                logo: '',
+                logoSource: '',
+            });
+        }
+        if (newStations.length) {
+            saveCatalog(newStations.concat(list));
+            try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
+        }
+        return {
+            added: newStations.length,
+            skippedExisting: skippedExisting,
+            firstStation: newStations[0] || null,
+        };
+    }
+
     function csvCell(val) {
         const s = String(val === null || val === undefined ? '' : val).replace(/\r?\n/g, ' ');
         return /[",]/.test(s) ? ('"' + s.replace(/"/g, '""') + '"') : s;
@@ -1979,7 +2060,7 @@ const FT_PRO = (function () {
         loadCatalog, saveCatalog, findStation, shortUrlHash, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, spotifySearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
-        useLegacyProbe, requestDirectoryTune, getPlaylistText, handlePlaylistHttpDone, addDirectStation, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
+        useLegacyProbe, requestDirectoryTune, getPlaylistText, handlePlaylistHttpDone, addDirectStation, parseStreamUrlList, addDirectStationsBulk, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
         readStationPack, countPackStations, countMissingPackStations, addStationPack, removeStationPack, applyStationPackRequest,
         classifyRadioMeta, isMissingTrackMeta, isStationNameArtist, resolveLiveMetaAdapter, parseLiveMetaPayload,
         buildStationProbePlan, parseIcecastStatusText,

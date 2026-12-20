@@ -4419,4 +4419,82 @@ test('Icecast uses native async yp.xml parsing, filters empty URLs, times out cl
     assert.equal(vm.runInContext('ic_stations_results.length', legacyEnv.ctx), 1, 'Search results must exclude empty-URL entries');
     assert.equal(vm.runInContext('ic_stations_results[0].url', legacyEnv.ctx), 'https://play.example/stream');
     assert.ok(origCreateMenu);
+
+test('Bulk + Stream paste accepts 200+ comma/space/newline URLs in one atomic save and keeps FT_PROMPT fast', () => {
+    const urls200 = Array.from({ length: 200 }, (_, i) => 'https://radio' + i + '.example.org/live.mp3');
+    const mixed = [
+        '"' + urls200[0] + '", ' + urls200[1] + '; ' + urls200[2],
+        'not-a-url',
+        urls200[0] + '/', // duplicate normalized URL
+        ...urls200.slice(3),
+    ].join('\n');
+
+    const env = createProSandbox({
+        width: 1480, height: 54,
+        readFileOverride: (p) => (/stations_catalog\.json$/i.test(String(p)) ? JSON.stringify({ version: 2, stations: [{ id: 'existing', name: 'Existing', url: urls200[199], genre: 'Jazz', online: true }] }) : undefined),
+    });
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+    const pro = vm.runInContext('FT_PRO', env.ctx);
+
+    const parsed = pro.parseStreamUrlList(mixed);
+    assert.equal(parsed.urls.length, 200, 'Must extract all 200 unique valid URLs across comma, semicolon, space, and newline separators');
+    assert.equal(parsed.invalid, 1, 'Must count invalid tokens');
+    assert.equal(parsed.duplicates, 1, 'Must count duplicate URLs in pasted batch');
+
+    let catalogWrites = 0;
+    const origWrite = env.sandbox.utils.WriteTextFile;
+    env.sandbox.utils.WriteTextFile = (p, txt, bom) => {
+        if (/stations_catalog\.json$/i.test(String(p))) catalogWrites++;
+        return origWrite(p, txt, bom);
+    };
+    const res = pro.addDirectStationsBulk(parsed.urls);
+    assert.equal(res.added, 199, 'Must add 199 new stations and skip the 1 already in catalog');
+    assert.equal(res.skippedExisting, 1);
+    assert.equal(catalogWrites, 1, 'Bulk add must save stations_catalog.json exactly once');
+    assert.equal(env.metrics.notifyCalls.filter((n) => n.name === 'footuner_reload_stations').length, 1, 'Must broadcast exactly one reload notify');
+    assert.equal(env.metrics.addLocationsAsyncCalls.length, 0, 'Bulk add must NOT start 200 simultaneous playbacks');
+
+    // Header + Stream with bulk clipboard text passes multi-line URLs separated by spaces and adds in one batch
+    let hdrCatWrites = 0;
+    const hdr = createProSandbox({
+        width: 1480, height: 54,
+        inputBoxHandler: () => urls200.slice(0, 5).join('\r\n'),
+        readFileOverride: (p) => (/stations_catalog\.json$/i.test(String(p)) ? JSON.stringify({ version: 2, stations: [] }) : undefined),
+    });
+    const origHdrWrite = hdr.sandbox.utils.WriteTextFile;
+    hdr.sandbox.utils.WriteTextFile = (p, txt, bom) => {
+        if (/stations_catalog\.json$/i.test(String(p))) hdrCatWrites++;
+        return origHdrWrite(p, txt, bom);
+    };
+    hdr.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+    hdr.sandbox.on_size(1480, 54);
+    const urlBtn = hdr.sandbox.FT_HEADER.getLayoutDebug().hitZones.find((z) => z.id === 'dir_url');
+    hdr.sandbox.on_mouse_lbtn_down(urlBtn.x + 5, urlBtn.y + 5);
+    hdr.sandbox.on_mouse_lbtn_up(urlBtn.x + 5, urlBtn.y + 5);
+    assert.equal(hdrCatWrites, 1, 'Header + Stream bulk paste must write catalog once');
+    assert.equal(hdr.metrics.addLocationsAsyncCalls.length, 0, 'Header + Stream bulk paste must not auto-play every pasted station');
+    hdr.drawnTexts.length = 0;
+    hdr.runPaint();
+    assert.ok(hdr.drawnTexts.some((t) => /Added 5 stations/i.test(t)), `Expected bulk summary badge, got: ${hdr.drawnTexts.join(' | ')}`);
+
+    // FT_PROMPT paint caps CalcTextWidth work for huge 200-URL pastes and keeps newline separators
+    let calcCalls = 0, ctrlHeld = false;
+    const promptEnv = createProSandbox({ width: 500, height: 240 });
+    promptEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+    promptEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_menu.js'));
+    promptEnv.sandbox.utils.GetClipboardText = () => urls200.join('\n');
+    promptEnv.sandbox.utils.IsKeyPressed = (k) => (k === 0x11 ? ctrlHeld : false);
+    vm.runInContext('FT_PROMPT.install("stations", true); FT_PROMPT.ask({ title: "T", label: "L", multi: true, pattern: "https?://", error: "bad" }, (v) => { globalThis._got = v; })', promptEnv.ctx);
+    ctrlHeld = true;
+    promptEnv.sandbox.on_key_down(86); // Ctrl+V paste
+    ctrlHeld = false;
+    const fakeGr = {
+        SetSmoothingMode() {}, FillRoundRect() {}, DrawRoundRect() {}, FillSolidRect() {}, GdiDrawText() {},
+        CalcTextWidth(s) { calcCalls++; return String(s).length * 7; },
+    };
+    promptEnv.sandbox.on_paint(fakeGr);
+    assert.ok(calcCalls < 200, `FT_PROMPT paint must slice long text before CalcTextWidth loop (called ${calcCalls} times)`);
+    promptEnv.sandbox.on_key_down(13); // Enter
+    const submitted = vm.runInContext('globalThis._got', promptEnv.ctx);
+    assert.ok(submitted && submitted.includes(urls200[0] + ' ' + urls200[1]), 'multi: true must preserve space separator between pasted lines');
 });

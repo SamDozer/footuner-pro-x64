@@ -516,16 +516,34 @@ var FT_HEADER = (function () {
 
     function addStreamByUrl(x) {
         FT_PROMPT.ask({
-            title: 'Add Radio Stream', label: 'Stream URL (http / https / m3u / pls)', ok: 'Add', x: x,
-            pattern: '^https?://', error: 'URL must start with http:// or https://',
+            title: 'Add Radio Stream(s)',
+            label: 'Paste 1 or 200+ URLs (comma, space, or new line between links)',
+            ok: 'Add',
+            x: x,
+            multi: true,
+            pattern: 'https?://',
+            error: 'Paste at least one http:// or https:// stream URL',
         }, registerStream);
     }
 
-    function registerStream(url) {
-        if (!/^https?:\/\//i.test(url)) {
-            setTempStatus('URL must start with http:// or https://');
+    function registerStream(rawInput) {
+        const parsed = FT_PRO.parseStreamUrlList(rawInput);
+        if (!parsed.urls.length) {
+            setTempStatus('Paste at least one http:// or https:// stream URL');
             return;
         }
+        // Multiple pasted links (or mixed valid/skipped): save in one atomic catalog batch without starting playback for each.
+        if (parsed.urls.length > 1 || parsed.invalid > 0 || parsed.duplicates > 0) {
+            const res = FT_PRO.addDirectStationsBulk(parsed.urls);
+            const skipped = res.skippedExisting + parsed.invalid + parsed.duplicates;
+            const suffix = skipped ? (' (' + skipped + ' skipped)') : '';
+            setTempStatus(res.added
+                ? ('Added ' + res.added + ' station' + (res.added === 1 ? '' : 's') + suffix)
+                : ('All ' + parsed.urls.length + ' streams already in catalog' + suffix));
+            console.log('FooTuner bulk add:', JSON.stringify({ added: res.added, existing: res.skippedExisting, duplicates: parsed.duplicates, invalid: parsed.invalid }));
+            return;
+        }
+        const url = parsed.urls[0];
         if (!FT_PRO.useLegacyProbe()) {
             setTempStatus('Adding station...');
             addDirectStation({ url: url }, true, added => {
