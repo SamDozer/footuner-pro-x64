@@ -742,7 +742,7 @@ const FT_PROMPT = (function () {
     const S = (n) => FT_PRO.scalePx(n);
     const fits = () => window.Width >= S(260) && window.Height >= S(190);
     const send = (n, d) => { try { window.NotifyOthers(PRE + n, JSON.stringify(d)); } catch (e) {} };
-    const clean = (s) => String(s || '').replace(/[\r\n\t]+/g, '').replace(/"/g, '').trim();
+    const clean = (s, multi) => String(s || '').replace(/[\r\n\t]+/g, multi ? ' ' : '').replace(/"/g, '').trim();
 
     // Take every key while typing, so foobar2000 shortcuts do not react to the letters.
     function grabKeys(on) {
@@ -778,7 +778,7 @@ const FT_PROMPT = (function () {
     }
 
     function submit() {
-        const value = clean(view.text);
+        const value = clean(view.text, !!(view.d && view.d.multi));
         if (!value) return;
         if (view.d.pattern && !new RegExp(view.d.pattern, 'i').test(value)) {
             view.error = view.d.error || 'Invalid value';
@@ -797,7 +797,7 @@ const FT_PROMPT = (function () {
 
     function paste() {
         let clip = '';
-        try { clip = clean(utils.GetClipboardText()); } catch (e) {}
+        try { clip = clean(utils.GetClipboardText(), !!(view && view.d && view.d.multi)); } catch (e) {}
         if (clip) type(clip);
     }
 
@@ -834,9 +834,9 @@ const FT_PROMPT = (function () {
         gr.GdiDrawText(view.d.label, f, T.textSecondary, L.x + L.pad, L.y + S(36), L.w - 2 * L.pad, S(22), FMT | 0x8000);
         const F = L.field;
         box(F, T.canvas, view.error ? T.amber : T.accent);
-        // Show the end of long text, where typing happens.
+        // Show the end of long text, where typing happens (cap before measuring so 200+ pasted URLs stay instant).
         const room = F.w - S(20);
-        let shown = view.text;
+        let shown = view.text.length > 160 ? view.text.slice(-160) : view.text;
         while (shown.length > 1 && gr.CalcTextWidth(shown, f) > room) shown = shown.slice(1);
         gr.GdiDrawText(shown, f, T.textPrimary, F.x + S(8), F.y, F.w - S(12), F.h, FMT);
         if (view.caret) {
@@ -865,7 +865,7 @@ const FT_PROMPT = (function () {
     function native(o, cb) {
         let v = '';
         try { v = utils.InputBox(window.ID, o.label, o.title, '', true); } catch (e) { return; }
-        v = clean(v);
+        v = clean(v, !!o.multi);
         if (v) cb(v);
     }
 
@@ -881,7 +881,7 @@ const FT_PROMPT = (function () {
     function ask(o, cb) {
         if (ask_ && ask_.remote) { send('cancel', ask_.token); finish(null); }
         if (!FT_MENU.overlayEnabled()) { native(o, cb); return; }
-        const d = { title: o.title, label: o.label, ok: o.ok, ax: o.x | 0, pattern: o.pattern, error: o.error };
+        const d = { title: o.title, label: o.label, ok: o.ok, ax: o.x | 0, pattern: o.pattern, error: o.error, multi: !!o.multi };
         if (fits()) { openView(d, (v) => { if (v !== null) cb(v); }); return; }
         d.token = name + '_' + (++seq) + '_' + Date.now();
         const hosts = FT_MENU.candidates('');
