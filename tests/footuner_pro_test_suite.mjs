@@ -3317,13 +3317,13 @@ test('82. v2.50 Broadcast Log Today-in-Numbers stats, Time-Jump filter, and TOP 
   assert.match(txt, /Black Sabbath/);
 });
 
-test('83. v3.2.0 release hygiene: version 3.2.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
+test('83. v3.3.0 release hygiene: version 3.3.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
   const themeJs = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'), 'utf8');
-  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.2\.0'/);
+  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.3\.0'/);
   const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
-  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.2\.0'/);
+  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.3\.0'/);
   const manifest = fs.readFileSync(path.join(ROOT, 'tools/setup_launcher.manifest'), 'utf8');
-  assert.match(manifest, /version="3\.2\.0\.0"/);
+  assert.match(manifest, /version="3\.3\.0\.0"/);
 
   // Every Pro JS panel must stay pure ASCII (using \uXXXX escapes) to prevent JSplitter CP1252 mojibake
   const proDir = path.join(ROOT, 'profile/themes/footuner/js/pro');
@@ -4392,6 +4392,7 @@ test('Icecast uses native async yp.xml parsing, filters empty URLs, times out cl
     // 4) Reading a legacy xidel cache with empty URLs filters them out of Total Stations and search results
     const legacyEnv = createProSandbox({
         width: 1480, height: 54,
+        fileTestOverride: (p) => (String(p).endsWith('ic_stations.json') ? true : undefined),
         readFileOverride: (p) => (String(p).endsWith('ic_stations.json')
             ? JSON.stringify([[
                 { name: 'Empty 1', url: '', type: 'audio/aac', bitrate: '96', genre: 'Rock' },
@@ -4419,6 +4420,14 @@ test('Icecast uses native async yp.xml parsing, filters empty URLs, times out cl
     assert.equal(vm.runInContext('ic_stations_results.length', legacyEnv.ctx), 1, 'Search results must exclude empty-URL entries');
     assert.equal(vm.runInContext('ic_stations_results[0].url', legacyEnv.ctx), 'https://play.example/stream');
     assert.ok(origCreateMenu);
+    // Second open / search must hit in-memory cache (zero extra ReadTextFile calls on unchanged file)
+    let icReads = 0;
+    const origRead = legacyEnv.sandbox.utils.ReadTextFile;
+    legacyEnv.sandbox.utils.ReadTextFile = (p) => { if (String(p).endsWith('ic_stations.json')) icReads++; return origRead(p); };
+    legacyEnv.sandbox.icecast_main_menu();
+    legacyEnv.sandbox.ic_process_menu('Rock', 'Rock', 'g');
+    assert.equal(icReads, 0, `Cached Icecast directory must not re-read disk (read ${icReads} times)`);
+});
 
 test('Bulk + Stream paste accepts 200+ comma/space/newline URLs in one atomic save and keeps FT_PROMPT fast', () => {
     const urls200 = Array.from({ length: 200 }, (_, i) => 'https://radio' + i + '.example.org/live.mp3');

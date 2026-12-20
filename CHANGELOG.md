@@ -2,6 +2,32 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v3.3.0] - 2026-12-20
+
+Combines **PR #11** (Icecast directory fix), **PR #12** (bulk pasting 50–200+ stream URLs), **PR #13** (backend performance & reliability), plus Icecast in-memory caching and QuickPresets/Hero UI polish.
+
+### Added
+- **Bulk `+ Stream` pasting (PR #12):** Paste 1, 50, or 200+ radio URLs at once separated by **commas, spaces, semicolons, or new lines**. Single URLs keep tuning immediately; multi-URL batches save atomically in a single `stations_catalog.json` write and one reload notify without starting 200 simultaneous playbacks.
+- **Icecast status/retry menu & manual refresh (PR #11):** Clicking **Icecast** when `ic_stations.json` is missing, empty, invalid, downloading, or failed now opens a visible status/retry menu instead of doing nothing. Added **`Refresh Icecast Directory`** to the main Icecast menu.
+
+### Fixed
+- **Icecast directory silent failures & broken empty URLs (PR #11):**
+  - Switched `icecast_yp_get()` to native `utils.HTTPRequestAsync` (with early-callback re-entrancy handling, `30 s` timeout, explicit non-200 error tracking, and guaranteed cleanup).
+  - Always parses `yp.xml` with pure-JS `_parseIcecastYpXml()` instead of spawning `xidel.exe` / `ypxml2json.bat` (eliminating caches where 20,111 of 33,097 entries had empty `url: ""` and 135 invalid UTF-8 bytes).
+  - Filters out empty/non-HTTP URLs across menu, Random, and search.
+- **Radio Browser search race & missing timeouts (PR #13):** Replaced the single shared global `xmlhttp` with per-request native `utils.HTTPRequestAsync`, `_crbSearchSeq` stale-response guard, `15 s` timeout, and `abort()` cleanup across search and cache refreshes.
+- **Orphaned Shazam result race (PR #13):** `runShazamId()` writes to a per-run `shazam_result_<reqId>.json` and deletes it on read/cancel so a leftover Python process cannot overwrite a newer track.
+- **Hung XHR fallback requests & leaked poll timers (PR #13):** Added `15 s` timeout + `abort()` to `footuner_pro_hero.js`'s `Microsoft.XMLHTTP` fallback; `_crbUiClose()` and `on_script_unload()` immediately clear the `40 ms` `_crbPoll` timer.
+
+### Performance & UI Polish
+- **Icecast in-memory cache:** Caches filtered `ic_stations.json` (`5.32 MB` / `33,097` entries) by `DateLastModified:Size` — **10× directory opens dropped from `386.6 ms` to `34.6 ms` (`11.2×` faster)**.
+- **Fast long-paste rendering in `+ Stream` (PR #12):** Slices visible tail to `160` characters before `CalcTextWidth` trimming — **200-URL paste (`7,489` chars) dropped from `7,432` to `103` text measurements (`72.2×` fewer)** per paint/caret blink.
+- **CRB menu, `overlayEnabled`, `fso`, font & logo caching (PR #13 + polish):** Cached CRB JSONs (`74.8 KB`) by file sig, cached `FT_MENU.overlayEnabled()` (`5 s` TTL), reused lazy `_sharedFso` in `readCatalogRevision()`, cached `FT_PROMPT` GDI fonts across caret blinks, and added a bounded 16-entry `stationLogoCache` in Hero so switching stations avoids repeat synchronous `gdi.Image()` disk reads.
+- **QuickPresets hover & DPI scaling:** Uses `window.RepaintRect(...)` for old/new hovered slots instead of repainting the entire bar, and applies `scalePx(...)` to slot badges, thresholds, and icon margins.
+
+### Tests
+- Expanded automated suite to **145 tests** covering Icecast async parsing/empty-URL filtering, 200-URL bulk paste, async CRB dedup, CRB/menu caching, XHR timeout, and per-run Shazam output.
+
 ## [v3.2.0] - 2026-12-20
 
 Performance, reliability and polish release merging **PR #9**, **PR #10**, and the remaining **PR #8** review follow-ups.

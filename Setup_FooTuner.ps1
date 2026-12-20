@@ -7,7 +7,7 @@ param([switch]$NoShow)
 
 $ErrorActionPreference = 'Stop'
 $SourceRoot = $PSScriptRoot
-$AppVersion = '3.2.0'
+$AppVersion = '3.3.0'
 $ReleasesUrl = 'https://github.com/SamDozer/footuner-pro-x64/releases/latest'
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing

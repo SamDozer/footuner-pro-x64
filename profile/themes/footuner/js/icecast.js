@@ -50,8 +50,29 @@ function _parseIcecastYpXml(xmlText) {
     return [out];
 }
 
+let _icecastStationsCache = null;
+let _icecastStationsSig = '';
+let _icecastCacheFso = null;
+
+function _icecastFileSig() {
+    try {
+        if (!_icecastCacheFso) _icecastCacheFso = new ActiveXObject('Scripting.FileSystemObject');
+        if (!_icecastCacheFso || !_icecastCacheFso.FileExists(ic_stations)) return '';
+        const f = _icecastCacheFso.GetFile(ic_stations);
+        return String(f.DateLastModified) + ':' + f.Size;
+    } catch (e) { return ''; }
+}
+
 function _loadIcecastStations() {
-    if (_isFile(ic_stations) == false) return [];
+    if (!utils.FileTest(ic_stations, 'e')) {
+        _icecastStationsCache = null;
+        _icecastStationsSig = '';
+        return [];
+    }
+    const sig = _icecastFileSig();
+    if (_icecastStationsCache && ((sig && _icecastStationsSig === sig) || (!sig && _icecastStationsSig === 'mem'))) {
+        return _icecastStationsCache;
+    }
     let raw = '';
     try { raw = utils.ReadTextFile(ic_stations); } catch (e) { return []; }
     const json_data = _jsonParse(raw);
@@ -62,6 +83,8 @@ function _loadIcecastStations() {
         if (!entry || !/^https?:\/\//i.test(String(entry.url || '').trim())) continue;
         out.push(entry);
     }
+    _icecastStationsCache = out;
+    _icecastStationsSig = sig || 'mem';
     return out;
 }
 
@@ -115,6 +138,8 @@ function _finishIcecastYp(ok, status, body) {
         window.NotifyOthers("tunein", statustext);
         return false;
     }
+    _icecastStationsCache = parsed[0];
+    _icecastStationsSig = _icecastFileSig() || 'mem';
     _icecastLastError = '';
     statustext = "Icecast directory ready (" + parsed[0].length + " stations)";
     window.NotifyOthers("tunein", statustext);

@@ -165,8 +165,8 @@ function on_paint(gr) {
 
         const numStr = String(z.slotIndex + 1).padStart(2, '0');
         if (!p) {
-            if (z.w >= 54 && z.h >= 48) {
-                gr.GdiDrawText(numStr, fSlotNum, THEME.textMuted, z.x + 5, z.y + 4, 22, 14, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            if (z.w >= scalePx(54) && z.h >= scalePx(48)) {
+                gr.GdiDrawText(numStr, fSlotNum, THEME.textMuted, z.x + scalePx(5), z.y + scalePx(4), scalePx(22), scalePx(14), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
             gr.GdiDrawText('+', fPlus, isHot ? THEME.amber : THEME.textMuted, z.x, z.y, z.w, z.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             continue;
@@ -174,9 +174,9 @@ function on_paint(gr) {
 
         const showLabel = z.h >= scalePx(48) && z.w >= scalePx(54);
         const labelH = showLabel ? scalePx(22) : 0;
-        const iconSz = Math.max(16, Math.min(scalePx(58), z.h - labelH - scalePx(14), z.w - 14));
+        const iconSz = Math.max(16, Math.min(scalePx(58), z.h - labelH - scalePx(14), z.w - scalePx(14)));
         const ix = z.x + Math.floor((z.w - iconSz) / 2);
-        const iy = showLabel ? z.y + 7 : z.y + Math.floor((z.h - iconSz) / 2);
+        const iy = showLabel ? z.y + scalePx(7) : z.y + Math.floor((z.h - iconSz) / 2);
         const innerSz = Math.max(8, iconSz - 4);
         const logoEntry = getCachedLogo(logoCache, p.logo, innerSz, innerSz);
 
@@ -192,13 +192,14 @@ function on_paint(gr) {
         }
 
         // Draw slot number cleanly after logo: open margin when wide, crisp dark corner tag when compact (never clipped)
-        if (z.w >= 54 && z.h >= 48) {
-            if (ix < z.x + 26) {
-                gr.FillSolidRect(z.x + 3, z.y + 4, 20, 14, THEME.canvas);
-                gr.DrawRect(z.x + 3, z.y + 4, 19, 13, 1, isActive ? THEME.accent : THEME.border);
-                gr.GdiDrawText(numStr, fSlotNum, isActive ? THEME.accent : THEME.textSecondary, z.x + 3, z.y + 4, 20, 14, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        if (z.w >= scalePx(54) && z.h >= scalePx(48)) {
+            const tagW = scalePx(20), tagH = scalePx(14);
+            if (ix < z.x + scalePx(26)) {
+                gr.FillSolidRect(z.x + 3, z.y + 4, tagW, tagH, THEME.canvas);
+                gr.DrawRect(z.x + 3, z.y + 4, tagW - 1, tagH - 1, 1, isActive ? THEME.accent : THEME.border);
+                gr.GdiDrawText(numStr, fSlotNum, isActive ? THEME.accent : THEME.textSecondary, z.x + 3, z.y + 4, tagW, tagH, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             } else {
-                gr.GdiDrawText(numStr, fSlotNum, isActive ? THEME.accent : THEME.textSecondary, z.x + 5, z.y + 4, 22, 14, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                gr.GdiDrawText(numStr, fSlotNum, isActive ? THEME.accent : THEME.textSecondary, z.x + scalePx(5), z.y + scalePx(4), scalePx(22), tagH, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
         }
 
@@ -236,21 +237,29 @@ function pinCurrentToSlot(slotIndex) {
     window.Repaint();
 }
 
+function repaintZone(z) {
+    if (!z) return;
+    if (typeof window.RepaintRect === 'function') window.RepaintRect(Math.max(0, z.x - 2), Math.max(0, z.y - 2), z.w + 4, z.h + 4);
+    else window.Repaint();
+}
+
 function on_mouse_move(x, y) {
     const h = hitAt(x, y);
     if (zoneKey(h) !== zoneKey(hotZone)) {
+        const prev = hotZone;
         hotZone = h;
         window.SetCursor(h ? IDC_HAND : IDC_ARROW);
-        window.Repaint();
+        if (prev || h) { repaintZone(prev); repaintZone(h); }
     }
 }
 
 function on_mouse_leave() {
     downZoneKey = '';
     if (hotZone) {
+        const prev = hotZone;
         hotZone = null;
         window.SetCursor(IDC_ARROW);
-        window.Repaint();
+        repaintZone(prev);
     }
 }
 

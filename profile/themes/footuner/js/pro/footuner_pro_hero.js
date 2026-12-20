@@ -43,6 +43,7 @@ let curSampleRate = '';
 let curChannels = '';
 let coverImg = null;
 let logoImg = null;
+const stationLogoCache = new Map();
 let coverScaled = null;
 let logoScaled = null;
 let logoBadgeScaled = null;
@@ -1334,8 +1335,20 @@ function refreshNowPlaying(force) {
         logoImg = null;
         logoScaled = null;
         logoBadgeScaled = null;
-        if (curStation && curStation.logo && utils.FileTest(curStation.logo, 'e')) {
-            try { logoImg = gdi.Image(curStation.logo); } catch (e) {}
+        if (curStation && curStation.logo) {
+            const cached = typeof stationLogoCache !== 'undefined' ? stationLogoCache.get(curStation.logo) : undefined;
+            if (cached !== undefined) {
+                logoImg = cached;
+            } else if (utils.FileTest(curStation.logo, 'e')) {
+                try { logoImg = gdi.Image(curStation.logo); } catch (e) {}
+                if (typeof stationLogoCache !== 'undefined') {
+                    if (stationLogoCache.size >= 16) {
+                        const oldest = stationLogoCache.keys().next().value;
+                        stationLogoCache.delete(oldest);
+                    }
+                    stationLogoCache.set(curStation.logo, logoImg);
+                }
+            }
         }
     }
     coverImg = null;
@@ -2259,6 +2272,7 @@ function on_notify_data(name, info) {
 }
 
 function on_script_unload() {
+    stationLogoCache.clear();
     cancelReconnect();
     if (tuneTimer !== null) clearTimeout(tuneTimer);
     if (initRetryTimer) { clearTimeout(initRetryTimer); initRetryTimer = null; }
