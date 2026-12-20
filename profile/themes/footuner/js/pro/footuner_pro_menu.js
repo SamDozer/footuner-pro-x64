@@ -97,12 +97,20 @@ const FT_MENU = (function () {
         return [pref].concat(fallback).filter((n, i, all) => hosts[n] && all.indexOf(n) === i);
     }
 
-    // Saved in settings.ini ([menu] overlay=0 turns overlays off); read on every use so all panels agree.
+    // Saved in settings.ini ([menu] overlay=0 turns overlays off); cache briefly to avoid disk INI reads on every open.
+    let _overlayCache = null;
+    let _overlayStamp = 0;
     function overlayEnabled() {
-        try { return String(utils.ReadINI(FT_PRO.USER_DATA_DIR + 'settings.ini', 'menu', 'overlay', '1')) !== '0'; } catch (e) { return true; }
+        const now = Date.now();
+        if (_overlayCache !== null && (now - _overlayStamp) < 5000) return _overlayCache;
+        try { _overlayCache = String(utils.ReadINI(FT_PRO.USER_DATA_DIR + 'settings.ini', 'menu', 'overlay', '1')) !== '0'; } catch (e) { _overlayCache = true; }
+        _overlayStamp = now;
+        return _overlayCache;
     }
 
     function setOverlayEnabled(on) {
+        _overlayCache = !!on;
+        _overlayStamp = Date.now();
         try { utils.WriteINI(FT_PRO.USER_DATA_DIR + 'settings.ini', 'menu', 'overlay', on ? '1' : '0'); } catch (e) {}
     }
 
@@ -738,6 +746,7 @@ const FT_PROMPT = (function () {
     let view = null;                        // popup drawn by this panel
     let ask_ = null;                        // request made by this panel
     let blink = null, oldDlgCode = 0;
+    let fPrompt = null, fPromptBold = null;
 
     const S = (n) => FT_PRO.scalePx(n);
     const fits = () => window.Width >= S(260) && window.Height >= S(190);
@@ -823,7 +832,8 @@ const FT_PROMPT = (function () {
 
     function paint(gr) {
         if (!view) return;
-        const T = FT_PRO.THEME, L = layout(), f = FT_PRO.makeFont(11, false), fb_ = FT_PRO.makeFont(11, true);
+        if (!fPrompt) { fPrompt = FT_PRO.makeFont(11, false); fPromptBold = FT_PRO.makeFont(11, true); }
+        const T = FT_PRO.THEME, L = layout(), f = fPrompt, fb_ = fPromptBold;
         const box = (r, fill, line) => {
             gr.FillRoundRect(r.x, r.y, r.w, r.h, S(5), S(5), fill);
             gr.DrawRoundRect(r.x, r.y, r.w, r.h, S(5), S(5), 1, line);

@@ -1265,6 +1265,7 @@ function on_locations_added(taskId, handles) { FT_PRO.handleLocationsAdded(taskI
 function on_http_request_done(taskId, success, responseText, status) {
     if (FT_PRO.handlePlaylistHttpDone(taskId, success, responseText, status)) return;
     if (typeof handleIcecastHttpDone === 'function' && handleIcecastHttpDone(taskId, success, responseText, status)) return;
+    if (typeof handleCrbHttpDone === 'function' && handleCrbHttpDone(taskId, success, responseText, status)) return;
     FT_HEADER.on_http_request_done(taskId, success, responseText, status);
 }
 

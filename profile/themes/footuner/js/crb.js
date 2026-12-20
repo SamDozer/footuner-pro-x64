@@ -22,6 +22,92 @@ let _crbCountriesBuckets = null;
 let _crbTagsBuckets = null;
 let _crbStatsCache = null;
 let _crbRefreshChecked = false;
+let _crbSearchSeq = 0;
+let _crbSearchTimer = null;
+let _crbSearchXhr = null;
+let _crbSearchEarly = null;
+const _crbPendingHttp = new Map();
+const CRB_TIMEOUT_MS = 15000;
+
+function _crbClearSearchTimer() {
+    if (_crbSearchTimer !== null) {
+        try { clearTimeout(_crbSearchTimer); } catch (e) {}
+        _crbSearchTimer = null;
+    }
+}
+
+function _crbHandleSearchResponse(seq, ok, status, responseText, selection, title) {
+    if (seq !== _crbSearchSeq) return;
+    _crbClearSearchTimer();
+    _crbSearchXhr = null;
+    if (ok && status >= 200 && status < 300) {
+        statustext = "Menu of .... " + selection;
+        window.NotifyOthers("tunein", statustext);
+        let json_data = _jsonParse(responseText);
+        if (!Array.isArray(json_data)) json_data = [];
+        crb_stations_results = [];
+        for (let i = 0; i < json_data.length; i++) {
+            const d = json_data[i];
+            if (!d || !(d.url_resolved || d.url)) continue;
+            // url_resolved skips resolving, but rotating auth tokens (rj-tok/token/expires/sig) expire across sessions:
+            // fall back to the stable plain url whenever url_resolved is missing or carries a volatile auth token.
+            const _resolved = String(d.url_resolved || '').trim();
+            const _plain = String(d.url || '').trim();
+            const _hasAuthToken = /[?&](?:rj-tok|rj-ttl|token|access_token|auth|auth_token|sig|signature|expires|exp|hdnts|hdnea|wmsauthsign|session|sessionid|sid|jwt|x-amz-signature)=/i.test(_resolved);
+            crb_stations_results.push({
+                name: String(d.name || 'Unknown').substring(0, 80),
+                url: (_resolved && !_hasAuthToken) ? _resolved : (_plain || _resolved), stationuuid: d.stationuuid,
+                clickcount: d.clickcount, logo: d.favicon,
+                country: d.country, language: d.language,
+                tags: d.tags, bitrate: d.bitrate, codec: d.codec
+            });
+        }
+        window.NotifyOthers('footuner_crb_ui_stations', JSON.stringify({
+            title: title || 'Radio Browser', stations: crb_stations_results
+        }));
+    } else {
+        window.NotifyOthers('footuner_crb_ui_error', 'Radio Browser request failed: ' + (status ? ('HTTP ' + status) : 'timed out'));
+    }
+}
+
+function handleCrbHttpDone(taskId, success, responseText, status) {
+    if (_crbSearchEarly && !_crbPendingHttp.has(taskId)) {
+        if (!_crbSearchEarly.has(taskId)) {
+            _crbSearchEarly.set(taskId, { ok: !!success, status: success ? (status || 200) : (status || 0), body: String(responseText || '') });
+            return true;
+        }
+    }
+    const entry = _crbPendingHttp.get(taskId);
+    if (!entry) return false;
+    _crbPendingHttp.delete(taskId);
+    _crbHandleSearchResponse(entry.seq, !!success, success ? (status || 200) : (status || 0), responseText || '', entry.selection, entry.title);
+    return true;
+}
+
+function _crbFetchCacheJson(url, onOk) {
+    let req;
+    try { req = new ActiveXObject("Microsoft.XMLHTTP"); } catch (e) { return; }
+    let done = false;
+    const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        try { req.onreadystatechange = function () {}; req.abort(); } catch (e) {}
+    }, CRB_TIMEOUT_MS);
+    try {
+        req.open('GET', url, true);
+        req.setRequestHeader('User-Agent', "FooTunerPro/" + ((typeof FT_PRO !== 'undefined' && FT_PRO.APP_VERSION) ? FT_PRO.APP_VERSION : '3.2.0'));
+        req.onreadystatechange = () => {
+            if (done || req.readyState != 4) return;
+            done = true;
+            try { clearTimeout(timer); } catch (e) {}
+            if (req.status == 200) onOk(req.responseText);
+        };
+        req.send("");
+    } catch (e) {
+        done = true;
+        try { clearTimeout(timer); } catch (err) {}
+    }
+}
 
 function _crbMaybeRefreshCaches() {
     if (_crbRefreshChecked) return;
@@ -57,44 +143,60 @@ function crb_main_menu() {
 }
 
 function crb_process_menu(selection, title) {
+    const seq = ++_crbSearchSeq;
+    _crbClearSearchTimer();
+    if (_crbSearchXhr) {
+        try { _crbSearchXhr.onreadystatechange = function () {}; _crbSearchXhr.abort(); } catch (e) {}
+        _crbSearchXhr = null;
+    }
     statustext = "Awaiting Response....  " + selection;
     window.NotifyOthers("tunein", statustext);
-    xmlhttp.open('GET', selection);
-    xmlhttp.setRequestHeader('User-Agent', "foobar2000/spider_monkey_panel_footuner");
-    xmlhttp.onreadystatechange = () => {
-        if (xmlhttp.readyState == 4) {
-            if (xmlhttp.status == 200) {
-                statustext = "Menu of .... " + selection;
-                window.NotifyOthers("tunein", statustext);
-                let json_data = _jsonParse(xmlhttp.responseText);
-                if (!Array.isArray(json_data)) json_data = [];
-                crb_stations_results = [];
-                for (let i = 0; i < json_data.length; i++) {
-                    const d = json_data[i];
-                    if (!d || !(d.url_resolved || d.url)) continue;
-                    // url_resolved skips resolving, but rotating auth tokens (rj-tok/token/expires/sig) expire across sessions:
-                    // fall back to the stable plain url whenever url_resolved is missing or carries a volatile auth token.
-                    const _resolved = String(d.url_resolved || '').trim();
-                    const _plain = String(d.url || '').trim();
-                    const _hasAuthToken = /[?&](?:rj-tok|rj-ttl|token|access_token|auth|auth_token|sig|signature|expires|exp|hdnts|hdnea|wmsauthsign|session|sessionid|sid|jwt|x-amz-signature)=/i.test(_resolved);
-                    crb_stations_results.push({
-                        name: String(d.name || 'Unknown').substring(0, 80),
-                        url: (_resolved && !_hasAuthToken) ? _resolved : (_plain || _resolved), stationuuid: d.stationuuid,
-                        clickcount: d.clickcount, logo: d.favicon,
-                        country: d.country, language: d.language,
-                        tags: d.tags, bitrate: d.bitrate, codec: d.codec
-                    });
-                }
-                // Send only the station data needed by the graphical menu.
-                window.NotifyOthers('footuner_crb_ui_stations', JSON.stringify({
-                    title: title || 'Radio Browser', stations: crb_stations_results
-                }));
-            } else {
-                window.NotifyOthers('footuner_crb_ui_error', 'Radio Browser request failed: HTTP ' + xmlhttp.status);
-            }
+    _crbSearchTimer = setTimeout(() => {
+        if (seq === _crbSearchSeq) {
+            if (_crbSearchXhr) { try { _crbSearchXhr.abort(); } catch (e) {} _crbSearchXhr = null; }
+            window.NotifyOthers('footuner_crb_ui_error', 'Radio Browser request timed out');
         }
-    };
-    xmlhttp.send("");
+    }, CRB_TIMEOUT_MS);
+
+    if (typeof on_http_request_done === 'function' && typeof utils.HTTPRequestAsync === 'function') {
+        const early = new Map();
+        const prev = _crbSearchEarly;
+        _crbSearchEarly = early;
+        let tid = -1;
+        try {
+            const ua = 'FooTunerPro/' + ((typeof FT_PRO !== 'undefined' && FT_PRO.APP_VERSION) ? FT_PRO.APP_VERSION : '3.2.0');
+            tid = utils.HTTPRequestAsync(0, selection, JSON.stringify({ 'User-Agent': ua }));
+        } catch (e) {
+            tid = -1;
+        } finally {
+            _crbSearchEarly = prev;
+        }
+        if (early.has(tid)) {
+            const res = early.get(tid);
+            _crbHandleSearchResponse(seq, res.ok, res.status, res.body, selection, title);
+            return;
+        }
+        if (typeof tid === 'number' && tid >= 0) {
+            _crbPendingHttp.set(tid, { seq: seq, selection: selection, title: title });
+            return;
+        }
+    }
+
+    try {
+        const req = new ActiveXObject("Microsoft.XMLHTTP");
+        _crbSearchXhr = req;
+        req.open('GET', selection, true);
+        req.setRequestHeader('User-Agent', "foobar2000/spider_monkey_panel_footuner");
+        req.onreadystatechange = () => {
+            if (req.readyState == 4) {
+                if (seq !== _crbSearchSeq) return;
+                _crbHandleSearchResponse(seq, req.status == 200, req.status, req.responseText, selection, title);
+            }
+        };
+        req.send("");
+    } catch (e) {
+        _crbHandleSearchResponse(seq, false, 0, '', selection, title);
+    }
 }
 
 function crb_process_menu_next_prev(counter, title) {
@@ -117,60 +219,33 @@ function crb_count(stationuuid) {
 }
 
 function crb_countries_get() {
-    let req = new ActiveXObject("Microsoft.XMLHTTP");
-    let selection = crb_servers[crb_server] + 'json/countries';
-    req.open('GET', selection, true);
-    req.setRequestHeader('User-Agent', "spider_monkey_panel_footuner");
-    req.onreadystatechange = () => {
-        if (req.readyState == 4) {
-            if (req.status == 200) {
-                let json_data = _jsonParse(req.responseText);
-                if (Array.isArray(json_data) && json_data.length > 0) {
-                    utils.WriteTextFile(crb_countries_file, JSON.stringify(json_data, null, 2));
-                    _crbCountriesBuckets = null;
-                }
-            }
+    _crbFetchCacheJson(crb_servers[crb_server] + 'json/countries', (body) => {
+        const json_data = _jsonParse(body);
+        if (Array.isArray(json_data) && json_data.length > 0) {
+            utils.WriteTextFile(crb_countries_file, JSON.stringify(json_data, null, 2));
+            _crbCountriesBuckets = null;
         }
-    };
-    req.send("");
+    });
 }
 
 function crb_tags_get() {
-    let req = new ActiveXObject("Microsoft.XMLHTTP");
-    let selection = crb_servers[crb_server] + 'json/tags';
-    req.open('GET', selection, true);
-    req.setRequestHeader('User-Agent', "spider_monkey_panel_footuner");
-    req.onreadystatechange = () => {
-        if (req.readyState == 4) {
-            if (req.status == 200) {
-                let json_data = _jsonParse(req.responseText);
-                if (Array.isArray(json_data) && json_data.length > 0) {
-                    utils.WriteTextFile(crb_tags_file, JSON.stringify(json_data, null, 2));
-                    _crbTagsBuckets = null;
-                }
-            }
+    _crbFetchCacheJson(crb_servers[crb_server] + 'json/tags', (body) => {
+        const json_data = _jsonParse(body);
+        if (Array.isArray(json_data) && json_data.length > 0) {
+            utils.WriteTextFile(crb_tags_file, JSON.stringify(json_data, null, 2));
+            _crbTagsBuckets = null;
         }
-    };
-    req.send("");
+    });
 }
 
 function crb_stats_get() {
-    let req = new ActiveXObject("Microsoft.XMLHTTP");
-    let selection = crb_servers[crb_server] + 'json/stats';
-    req.open('GET', selection, true);
-    req.setRequestHeader('User-Agent', "spider_monkey_panel_footuner");
-    req.onreadystatechange = () => {
-        if (req.readyState == 4) {
-            if (req.status == 200) {
-                let json_data = _jsonParse(req.responseText);
-                if (json_data && typeof json_data.stations !== 'undefined') {
-                    utils.WriteTextFile(crb_stats_file, JSON.stringify(json_data, null, 2));
-                    _crbStatsCache = json_data;
-                }
-            }
+    _crbFetchCacheJson(crb_servers[crb_server] + 'json/stats', (body) => {
+        const json_data = _jsonParse(body);
+        if (json_data && typeof json_data.stations !== 'undefined') {
+            utils.WriteTextFile(crb_stats_file, JSON.stringify(json_data, null, 2));
+            _crbStatsCache = json_data;
         }
-    };
-    req.send("");
+    });
 }
 
 function crb2mtag(station) {

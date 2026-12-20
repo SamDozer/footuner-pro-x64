@@ -391,9 +391,11 @@ const FT_PRO = (function () {
     let _catalogCache = null;
     let _catalogStamp = 0;
     let catalogRevision = '';
+    let _sharedFso = null;
     function readCatalogRevision() {
         try {
-            const file = new ActiveXObject('Scripting.FileSystemObject').GetFile(CATALOG_PATH);
+            if (!_sharedFso) _sharedFso = new ActiveXObject('Scripting.FileSystemObject');
+            const file = _sharedFso.GetFile(CATALOG_PATH);
             const changed = new Date(file.DateLastModified).getTime();
             if (isFinite(changed)) return changed + ':' + file.Size;
         } catch (e) {}
