@@ -284,9 +284,16 @@ function httpGetAsync(url, headers, cb) {
             }
         }
         let done = false;
+        const timer = setTimeout(() => {
+            if (done) return;
+            done = true;
+            try { xhr.onreadystatechange = function () {}; xhr.abort(); } catch (e) {}
+            cb(0, '');
+        }, 15000);
         xhr.onreadystatechange = function () {
             if (xhr.readyState === 4 && !done) {
                 done = true;
+                try { clearTimeout(timer); } catch (e) {}
                 let st = 0, txt = '';
                 try { st = xhr.status; txt = xhr.responseText || ''; } catch (e) {}
                 cb(st, txt);
@@ -1068,13 +1075,14 @@ function launchShazamIdentify(streamUrl, token) {
     if (idPollTimer) { clearInterval(idPollTimer); idPollTimer = null; }
     shazamReqId++;
     const myId = shazamReqId;
+    const runResultFile = shazam_result_file.replace(/\.json$/i, '') + '_' + myId + '.json';
     idBusy = true;
     idStatus = 'Shazam listening...';
     invalidateStaticCard();
     window.Repaint();
 
     const pyExe = utils.FileTest('C:\\Windows\\pyw.exe', 'e') ? '"C:\\Windows\\pyw.exe"' : 'py';
-    const cmd = pyExe + ' "' + shazam_script + '" --url "' + cleanUrl + '" --out "' + shazam_result_file + '" --duration 10 --token ' + myId;
+    const cmd = pyExe + ' "' + shazam_script + '" --url "' + cleanUrl + '" --out "' + runResultFile + '" --duration 10 --token ' + myId;
     try {
         const sh = new ActiveXObject('WScript.Shell');
         sh.Run(cmd, 0, false);
@@ -1087,20 +1095,29 @@ function launchShazamIdentify(streamUrl, token) {
         return false;
     }
 
+    function cleanupRunResult() {
+        try {
+            const fso = new ActiveXObject('Scripting.FileSystemObject');
+            if (fso.FileExists(runResultFile)) fso.DeleteFile(runResultFile, true);
+        } catch (e) {}
+    }
+
     let ticks = 0;
     idPollTimer = setInterval(() => {
         ticks++;
         if (token !== reqToken || myId !== shazamReqId) {
             if (idPollTimer) { clearInterval(idPollTimer); idPollTimer = null; }
+            cleanupRunResult();
             return;
         }
-        if (utils.FileTest(shazam_result_file, 'e')) {
+        if (utils.FileTest(runResultFile, 'e')) {
             try {
-                const raw = String(utils.ReadTextFile(shazam_result_file) || '').replace(/^\uFEFF/, '').trim();
+                const raw = String(utils.ReadTextFile(runResultFile) || '').replace(/^\uFEFF/, '').trim();
                 const data = raw ? JSON.parse(raw) : null;
                 if (data && String(data.token || '') === String(myId)) {
                     clearInterval(idPollTimer);
                     idPollTimer = null;
+                    cleanupRunResult();
                     idBusy = false;
                     if (data.status === 'ok' && (data.artist || data.title)) {
                         applyIdentifiedTrack({

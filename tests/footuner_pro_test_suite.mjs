@@ -1154,7 +1154,7 @@ test('27. CRB URL-encodes country/tag queries, emits station paging payload, and
 
   // Simulate Stations overlay selecting country "United States" -> Header URL-encodes query and publishes stations
   env.sandbox.on_notify_data('footuner_crb_ui_action', JSON.stringify({ action: 'search', kind: 'country', value: 'United States' }));
-  const countryReq = env.metrics.httpXhrCalls.find((u) => String(u).includes('country='));
+  const countryReq = env.metrics.httpAsyncCalls.map((r) => String(r.url)).concat(env.metrics.httpXhrCalls.map(String)).find((u) => u.includes('country='));
   assert.ok(countryReq, 'CRB must request country search');
   assert.ok(String(countryReq).includes('country=United%20States'), `CRB must URL-encode country names, got: ${countryReq}`);
   const stNote = env.metrics.notifyCalls.find((n) => n.name === 'footuner_crb_ui_stations');
@@ -1767,7 +1767,7 @@ test('43. Hero ID SONG + AUTO-ID: resolves Radio France API instantly, falls bac
       '[%artist%]': '',
       '[%title%]': 'groove.aac',
     },
-    readFileOverride: (p) => (String(p).endsWith('shazam_result.json') ? shazamPayload : undefined),
+    readFileOverride: (p) => (/shazam_result(?:_\d+)?\.json$/i.test(String(p)) ? shazamPayload : undefined),
   });
   shEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
   shEnv.sandbox.on_size(900, 204);
@@ -2292,7 +2292,7 @@ test('56. YT SEARCH and COPY never use the station name: with no song known they
   const gen = createProSandbox({
     width: 900, height: 204,
     tfMap: { '[%path%]': 'https://radio.example.org/live', '[%artist%]': '', '[%title%]': '' },
-    readFileOverride: (p) => (String(p).endsWith('shazam_result.json') ? shazamPayload : undefined),
+    readFileOverride: (p) => (/shazam_result(?:_\d+)?\.json$/i.test(String(p)) ? shazamPayload : undefined),
   });
   gen.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
   gen.sandbox.on_size(900, 204);
@@ -2351,7 +2351,7 @@ test('58. ID errors read clearly: a network timeout says so and retries once aft
   const env = createProSandbox({
     width: 900, height: 204,
     tfMap: { '[%path%]': 'https://radio.example.org/live', '[%artist%]': '', '[%title%]': '' },
-    readFileOverride: (p) => (String(p).endsWith('shazam_result.json') ? shazamPayload : undefined),
+    readFileOverride: (p) => (/shazam_result(?:_\d+)?\.json$/i.test(String(p)) ? shazamPayload : undefined),
   });
   env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
   env.sandbox.on_size(900, 204);
@@ -4333,4 +4333,74 @@ test('v3.2.0: STOP during scan preserves existing saved song labels and console 
     assert.equal(run("getLiveTrackFor(allStations[0])"), 'Keep Me - Artist', 'STOP mid-scan must preserve existing label');
     const conSrc = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_console.js'), 'utf8');
     assert.equal(conSrc.includes('…'), false, 'footuner_pro_console.js must use \\u2026 escape instead of raw UTF-8 ellipsis');
+});
+
+test('v3.3.0 backend perf: CRB async dedup/timeout, CRB menu cache, overlayEnabled cache, XHR timeout, per-run Shazam output & poll cleanup', () => {
+    // 1) CRB search uses native HTTPRequestAsync, drops stale responses, and handles timeout
+    const crbEnv = createProSandbox({ width: 1480, height: 54, deferAsyncCallbacks: true });
+    crbEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+    crbEnv.sandbox.ensureDirModulesLoaded();
+    crbEnv.sandbox.crb_process_menu('https://de1.api.radio-browser.info/json/stations/search?name=first', 'First');
+    crbEnv.sandbox.crb_process_menu('https://de1.api.radio-browser.info/json/stations/search?name=second', 'Second');
+    const crbReqs = crbEnv.metrics.httpAsyncCalls.filter((r) => String(r.url).includes('radio-browser.info/json/stations/search'));
+    assert.equal(crbReqs.length, 2, 'CRB searches must use native HTTPRequestAsync per request (no shared global xmlhttp)');
+    crbEnv.sandbox.on_http_request_done(crbReqs[0].taskId, true, JSON.stringify([{ name: 'Stale', url: 'https://stale.example/a' }]), 200);
+    const uiStationsAfterStale = crbEnv.metrics.notifyCalls.filter((n) => n.name === 'footuner_crb_ui_stations');
+    assert.equal(uiStationsAfterStale.length, 0, 'Late earlier CRB search response must be ignored');
+    crbEnv.sandbox.on_http_request_done(crbReqs[1].taskId, true, JSON.stringify([{ name: 'Fresh', url: 'https://fresh.example/b' }]), 200);
+    const uiStationsAfterFresh = crbEnv.metrics.notifyCalls.filter((n) => n.name === 'footuner_crb_ui_stations');
+    assert.equal(uiStationsAfterFresh.length, 1, 'Latest CRB search response must update UI');
+    assert.ok(uiStationsAfterFresh[0].info.includes('Fresh'));
+
+    // 2) CRB menu caches JSON reads instead of re-reading unchanged files on every open
+    let crbReads = 0;
+    const stEnv = createProSandbox({
+        width: 340, height: 600,
+        readFileOverride: (p) => {
+            if (/crb_countries\.json$/i.test(String(p))) { crbReads++; return JSON.stringify([{ name: 'France' }]); }
+            if (/crb_tags\.json$/i.test(String(p))) { crbReads++; return JSON.stringify([{ name: 'jazz', stationcount: 10 }]); }
+            if (/crb_stats\.json$/i.test(String(p))) { crbReads++; return JSON.stringify({ stations: 1 }); }
+            return undefined;
+        },
+    });
+    stEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+    vm.runInContext('_crbUiMainItems(); _crbUiMainItems();', stEnv.ctx);
+    assert.equal(crbReads, 3, `Second _crbUiMainItems() must hit memory cache (expected 3 reads total, got ${crbReads})`);
+
+    // 3) FT_MENU.overlayEnabled caches settings.ini read + FT_PROMPT reuses fonts across paints
+    let iniReads = 0, fontCalls = 0;
+    const menuEnv = createProSandbox({ width: 500, height: 240 });
+    menuEnv.sandbox.utils.ReadINI = (f, s, k, d) => { if (s === 'menu' && k === 'overlay') iniReads++; return d; };
+    menuEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+    menuEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_menu.js'));
+    vm.runInContext('FT_MENU.overlayEnabled(); FT_MENU.overlayEnabled(); FT_MENU.overlayEnabled();', menuEnv.ctx);
+    assert.equal(iniReads, 1, `FT_MENU.overlayEnabled() must cache INI read (got ${iniReads})`);
+    vm.runInContext('const _origMake = FT_PRO.makeFont; FT_PRO.makeFont = (...a) => { globalThis._fontCalls = (globalThis._fontCalls || 0) + 1; return _origMake(...a); };', menuEnv.ctx);
+    vm.runInContext('FT_PROMPT.install("stations", true); FT_PROMPT.ask({ title: "T", label: "L" }, () => {});', menuEnv.ctx);
+    const gr = { SetSmoothingMode() {}, FillRoundRect() {}, DrawRoundRect() {}, FillSolidRect() {}, GdiDrawText() {}, CalcTextWidth: () => 10 };
+    menuEnv.sandbox.on_paint(gr);
+    menuEnv.sandbox.on_paint(gr);
+    fontCalls = vm.runInContext('globalThis._fontCalls || 0', menuEnv.ctx);
+    assert.ok(fontCalls <= 2, `FT_PROMPT.paint must reuse cached fonts across repaints (created ${fontCalls} fonts)`);
+
+    // 4) _crbUiClose clears _crbPoll immediately
+    vm.runInContext('_crbUiOpen([{ label: "Close", action: "close" }], "Radio Browser");', stEnv.ctx);
+    assert.ok(vm.runInContext('_crbPoll', stEnv.ctx) !== null, '_crbPoll should start when menu opens');
+    vm.runInContext('_crbUiClose();', stEnv.ctx);
+    assert.equal(vm.runInContext('_crbPoll', stEnv.ctx), null, '_crbUiClose must clear _crbPoll immediately');
+
+    // 5) Hero Shazam uses a per-run result file (prevents orphaned Python process overwriting new run)
+    const heroEnv = createProSandbox({
+        width: 900, height: 190, isPlaying: true,
+        tfMap: { '[%path%]': 'https://ice.example/live', '[%artist%]': '', '[%title%]': '' },
+        fileTestOverride: (p) => (/shazam_id\.py$/i.test(String(p)) ? true : undefined),
+    });
+    heroEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+    vm.runInContext('identifyNowPlaying(true); identifyNowPlaying(true);', heroEnv.ctx);
+    const shazamRuns = heroEnv.metrics.wshRunCalls.filter((c) => String(c).includes('shazam_id.py'));
+    assert.equal(shazamRuns.length, 2, 'Expected 2 Shazam runs');
+    const out1 = /--out "([^"]+)"/.exec(shazamRuns[0]);
+    const out2 = /--out "([^"]+)"/.exec(shazamRuns[1]);
+    assert.ok(out1 && out2 && out1[1] !== out2[1], `Each Shazam run must use a distinct output file (got ${out1 && out1[1]} vs ${out2 && out2[1]})`);
+    heroEnv.sandbox.on_script_unload();
 });

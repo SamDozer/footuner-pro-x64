@@ -461,8 +461,28 @@ function _crbUiOpen(items, title) { if(typeof FT_MENU!=='undefined'&&!FT_MENU.ov
 let _crbPoll=null,_crbInside=false;
 function _crbUiKey(vk){try{return !!utils.IsKeyPressed(vk);}catch(e){return false;}}
 function _crbUiStartPoll(){if(_crbPoll)return;let pe=_crbUiKey(0x1B),pb=_crbUiKey(1)||_crbUiKey(2)||_crbUiKey(4);const tick=function(){_crbPoll=null;if(!_crbUi.open)return;const e=_crbUiKey(0x1B);if(e&&!pe){pe=e;if(_crbUi.levels.length>1){_crbUi.levels.length-=1;window.Repaint();}else{_crbUiClose();return;}}pe=e;const b=_crbUiKey(1)||_crbUiKey(2)||_crbUiKey(4);if(b&&!pb&&!_crbInside){_crbUiClose();return;}pb=b;_crbPoll=setTimeout(tick,40);};_crbPoll=setTimeout(tick,40);}
-function _crbUiClose() { _crbUi.open=false; _crbUi.levels=[]; _crbUi.hover=-1; window.Repaint(); }
-function _crbUiReadArray(path) { try { const a=JSON.parse(utils.ReadTextFile(path)); return Array.isArray(a)?a:[]; } catch(e) { return []; } }
+function _crbUiClose() { _crbUi.open=false; _crbUi.levels=[]; _crbUi.hover=-1; if(_crbPoll){try{clearTimeout(_crbPoll);}catch(e){}_crbPoll=null;} window.Repaint(); }
+const _crbJsonCache = new Map();
+let _crbCacheFso = null;
+function _crbFileSig(path) {
+    try {
+        if (!_crbCacheFso) _crbCacheFso = new ActiveXObject('Scripting.FileSystemObject');
+        if (!_crbCacheFso || !_crbCacheFso.FileExists(path)) return '';
+        const f = _crbCacheFso.GetFile(path);
+        return String(f.DateLastModified) + ':' + f.Size;
+    } catch (e) { return ''; }
+}
+function _crbReadCachedJson(path, fallback) {
+    const sig = _crbFileSig(path);
+    const hit = _crbJsonCache.get(path);
+    if (hit && sig && hit.sig === sig) return hit.data;
+    if (hit && !sig) return hit.data;
+    let data = fallback;
+    try { const parsed = JSON.parse(utils.ReadTextFile(path)); if (parsed !== null && parsed !== undefined) data = parsed; } catch (e) {}
+    _crbJsonCache.set(path, { sig: sig || 'mem', data: data });
+    return data;
+}
+function _crbUiReadArray(path) { const a = _crbReadCachedJson(path, []); return Array.isArray(a) ? a : []; }
 function _crbUiBuckets(list, lower) { const map={}; for(let i=0;i<list.length;i++){const n=String(list[i]&&list[i].name||'');if(!n)continue;const c=lower?n.charAt(0).toLowerCase():n.charAt(0).toUpperCase();(map[c]||(map[c]=[])).push(list[i]);}return map; }
 function _crbUiMainItems() {
     const base=fb.ProfilePath+'themes\\footuner\\';
@@ -475,7 +495,8 @@ function _crbUiMainItems() {
     const servers=['https://de1.api.radio-browser.info/','https://fr1.api.radio-browser.info/','https://nl1.api.radio-browser.info/'];
     let current=0;try{current=Number(utils.ReadINI(FT_PRO.USER_DATA_DIR+'settings.ini','crb','server',window.GetProperty('crb_server',0)))||0;}catch(e){}
     const server=servers.map((v,i)=>_crbUiItem((i===current?'[x] ':'    ')+v,'server',{index:i}));
-    let total=0;try{const st=JSON.parse(utils.ReadTextFile(base+'crb_stats.json'));total=st.stations||0;}catch(e){}
+    const st=_crbReadCachedJson(base+'crb_stats.json',{});
+    const total=(st&&st.stations)||0;
     return [
         _crbUiItem('Search by station name','search_name'),{separator:true},
         _crbUiItem('Recently changed / added','list',{kind:'changed'}),
@@ -1268,6 +1289,10 @@ function on_notify_data(name, info) {
     else if (name === 'footuner_theme_changed') { applyThemePreset(info, false); window.Repaint(); }
 }
 function on_script_unload() {
+    if (_crbPoll) {
+        try { clearTimeout(_crbPoll); } catch (e) {}
+        _crbPoll = null;
+    }
     if (caretTimer) {
         try { window.ClearInterval(caretTimer); } catch (e) {}
         caretTimer = null;
