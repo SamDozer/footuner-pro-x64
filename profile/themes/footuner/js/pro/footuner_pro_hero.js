@@ -50,6 +50,33 @@ let logoBadgeScaled = null;
 const standbyLogoCache = new Map();
 const STANDBY_LOGO_PATH = fb.ProfilePath + 'themes\\footuner\\images\\footuner_logo.png';
 let scaledArtSz = 0;
+let artRect = { x: 0, y: 0, w: 0, h: 0 };
+let heroTip = null;
+let heroTipText = '';
+function setHeroTooltip(txt) {
+    const next = String(txt || '');
+    if (next === heroTipText) return;
+    heroTipText = next;
+    try {
+        if (!heroTip && typeof window.CreateTooltip === 'function') heroTip = window.CreateTooltip();
+        if (!heroTip) return;
+        if (next) {
+            heroTip.Text = next;
+            heroTip.Activate();
+        } else {
+            heroTip.Deactivate();
+        }
+    } catch (e) {}
+}
+function buildHeroLogoTooltip() {
+    if (!curStation) return '';
+    const lines = [curStation.name || 'Radio Station'];
+    const meta = [curStation.genre, curStation.format ? String(curStation.format).toUpperCase() : '', curStation.bitrate ? (curStation.bitrate + ' kbps') : ''].filter(Boolean);
+    if (meta.length) lines.push(meta.join(' \u00B7 '));
+    if (curTrackTitle || curTrackArtist) lines.push([curTrackArtist, curTrackTitle].filter(Boolean).join(' - '));
+    if (curStation.url) lines.push(String(curStation.url).split('?')[0]);
+    return lines.join('\n');
+}
 let accentCol = THEME.accent;
 let reqToken = 0;
 let lastTrackKey = '';
@@ -1500,6 +1527,7 @@ function drawStaticHero(gr) {
     const artSize = Math.max(scalePx(40), Math.min(cardH - scalePx(16), scalePx(162), maxArtByW));
     const artX = cardX + scalePx(12);
     const artY = cardY + Math.floor((cardH - artSize) / 2);
+    artRect = { x: artX, y: artY, w: artSize, h: artSize };
     if (showArt) {
         const activeRaw = coverImg || logoImg;
         const innerArt = Math.max(8, artSize - 6);
@@ -1899,6 +1927,8 @@ function on_mouse_move(x, y) {
     dialHoverEntry = null;
     const nextStar = starAt(x, y);
     const nextBtn = inRetry(x, y) ? 'retry' : (nextStar ? '' : actionAt(x, y));
+    const overArt = artRect.w > 0 && x >= artRect.x && x <= artRect.x + artRect.w && y >= artRect.y && y <= artRect.y + artRect.h;
+    setHeroTooltip(overArt ? buildHeroLogoTooltip() : '');
     if (hadDial || nextStar !== hotStar || nextBtn !== hotBtn) {
         if (nextStar !== hotStar || nextBtn !== hotBtn) invalidateStaticCard();
         hotStar = nextStar;
@@ -1909,6 +1939,7 @@ function on_mouse_move(x, y) {
 }
 
 function on_mouse_leave() {
+    setHeroTooltip('');
     downStar = 0;
     downBtn = '';
     const hadDial = !!(dialHoverEntry || dialDragging);
@@ -2271,7 +2302,21 @@ function on_notify_data(name, info) {
     }
 }
 
+function on_key_down(vkey) {
+    // Ctrl+R flips Artist / Title for streams that broadcast them reversed.
+    if (vkey === 82) {
+        let ctrl = false;
+        try { ctrl = !!utils.IsKeyPressed(0x11); } catch (e) {}
+        if (ctrl) {
+            curReverse = curReverse ? 0 : 1;
+            refreshNowPlaying(true);
+            try { window.NotifyOthers('notify', curReverse ? 'Artist / Title swapped' : 'Artist / Title restored'); } catch (e) {}
+        }
+    }
+}
+
 function on_script_unload() {
+    setHeroTooltip('');
     stationLogoCache.clear();
     cancelReconnect();
     if (tuneTimer !== null) clearTimeout(tuneTimer);

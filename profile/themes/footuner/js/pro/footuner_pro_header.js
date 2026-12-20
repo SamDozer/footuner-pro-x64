@@ -903,6 +903,39 @@ var FT_HEADER = (function () {
         }
     }
 
+    const LAYOUT_FILES = {
+        receiver: 'FooTuner_Pro_x64.fcl',
+        lyrics: 'FooTuner_Pro_x64_Lyrics.fcl',
+        recordings: 'FooTuner_Pro_x64_Recordings.fcl',
+    };
+    function getSavedLayout() {
+        try {
+            const v = String(utils.ReadINI(hdrSettingsFile, 'ui', 'layout', 'receiver') || 'receiver').trim().toLowerCase();
+            return LAYOUT_FILES[v] ? v : 'receiver';
+        } catch (e) { return 'receiver'; }
+    }
+    function switchLayout(key) {
+        const file = LAYOUT_FILES[key];
+        if (!file) return false;
+        const fclPath = fb.ProfilePath + 'layouts\\' + file;
+        if (!utils.FileTest(fclPath, 'e')) {
+            setTempStatus('Layout file missing: ' + file);
+            return false;
+        }
+        try { utils.WriteINI(hdrSettingsFile, 'ui', 'layout', key); } catch (e) {}
+        try {
+            // Non-blocking import only; never runs export-quiet so user-saved layouts are never overwritten.
+            const exe = fb.FoobarPath + 'foobar2000.exe';
+            const cmd = '"' + exe + '" /columnsui:import-quiet "' + fclPath + '"';
+            getShell().Run(cmd, 0, false);
+            setTempStatus('Switching layout: ' + (key === 'lyrics' ? 'Lyrics Focus' : (key === 'recordings' ? 'Recordings View' : 'Receiver')));
+            return true;
+        } catch (e) {
+            setTempStatus('Could not switch layout');
+            return false;
+        }
+    }
+
     function showAppMenu(x, y) {
         try {
             const m = FT_MENU.create();
@@ -935,6 +968,12 @@ var FT_HEADER = (function () {
             extrasSub.AppendMenuItem(0x800, 0, '');
             extrasSub.AppendMenuItem(0, 29, 'Install / Enable Shazam Song ID (shazamio)...');
             extrasSub.AppendTo(m, 0, 'Scrobbling & Song ID');
+            const layoutSub = FT_MENU.create();
+            const curLayout = getSavedLayout();
+            layoutSub.AppendMenuItem(curLayout === 'receiver' ? 8 : 0, 30, 'Receiver (Default)');
+            layoutSub.AppendMenuItem(curLayout === 'lyrics' ? 8 : 0, 31, 'Lyrics Focus');
+            layoutSub.AppendMenuItem(curLayout === 'recordings' ? 8 : 0, 32, 'Recordings View');
+            layoutSub.AppendTo(m, 0, 'Layout');
             m.AppendMenuItem(getThemePreset() === 'warm_tube' ? 8 : 0, 18, 'Theme: Warm Tube (Vintage Night)');
             m.AppendMenuItem(FT_MENU.overlayEnabled() ? 8 : 0, 19, 'Overlay Menus');
             m.AppendMenuItem(0x800, 0, '');
@@ -991,6 +1030,9 @@ var FT_HEADER = (function () {
             else if (idx === 27) runExtrasHelper('pano_link');
             else if (idx === 28) runExtrasHelper('pano_install');
             else if (idx === 29) runExtrasHelper('shazam');
+            else if (idx === 30) switchLayout('receiver');
+            else if (idx === 31) switchLayout('lyrics');
+            else if (idx === 32) switchLayout('recordings');
             // Deferred so the overlay has closed before the modal menu opens.
             else if (idx === 26) setTimeout(() => showFoobarMenu(x, y), 10);
             else if (idx === 3) fb.ShowPreferences();

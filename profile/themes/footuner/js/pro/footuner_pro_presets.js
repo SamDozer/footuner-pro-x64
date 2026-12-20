@@ -243,8 +243,40 @@ function repaintZone(z) {
     else window.Repaint();
 }
 
+let presetTip = null;
+let presetTipText = '';
+function setPresetTooltip(txt) {
+    const next = String(txt || '');
+    if (next === presetTipText) return;
+    presetTipText = next;
+    try {
+        if (!presetTip && typeof window.CreateTooltip === 'function') presetTip = window.CreateTooltip();
+        if (!presetTip) return;
+        if (next) {
+            presetTip.Text = next;
+            presetTip.Activate();
+        } else {
+            presetTip.Deactivate();
+        }
+    } catch (e) {}
+}
+function buildPresetTooltip(z) {
+    if (!z || z.kind !== 'slot') return '';
+    const p = presets[z.slotIndex];
+    if (!p) return 'Slot ' + (z.slotIndex + 1) + ' (empty - right-click to pin playing station)';
+    const st = (typeof findStation === 'function' && p.url) ? findStation({ Path: p.url }) : null;
+    const lines = [String(p.name || 'Radio Station') + '  [#' + (z.slotIndex + 1) + ']'];
+    if (st) {
+        const meta = [st.genre, st.format ? String(st.format).toUpperCase() : '', st.bitrate ? (st.bitrate + ' kbps') : ''].filter(Boolean);
+        if (meta.length) lines.push(meta.join(' \u00B7 '));
+    }
+    if (p.url) lines.push(String(p.url).split('?')[0]);
+    return lines.join('\n');
+}
+
 function on_mouse_move(x, y) {
     const h = hitAt(x, y);
+    setPresetTooltip(buildPresetTooltip(h));
     if (zoneKey(h) !== zoneKey(hotZone)) {
         const prev = hotZone;
         hotZone = h;
@@ -254,6 +286,7 @@ function on_mouse_move(x, y) {
 }
 
 function on_mouse_leave() {
+    setPresetTooltip('');
     downZoneKey = '';
     if (hotZone) {
         const prev = hotZone;
@@ -374,7 +407,7 @@ function on_playback_stop(reason) {
     window.Repaint();
 }
 function on_locations_added(taskId, handles) { handleLocationsAdded(taskId, handles); }
-function on_script_unload() { logoCache.clear(); }
+function on_script_unload() { setPresetTooltip(''); logoCache.clear(); }
 
 loadPresets();
 syncPresetLogos(false);

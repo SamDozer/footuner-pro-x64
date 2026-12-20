@@ -4577,3 +4577,83 @@ test('v3.3.0 backend perf: CRB async dedup/timeout, CRB menu cache, overlayEnabl
     assert.ok(out1 && out2 && out1[1] !== out2[1], `Each Shazam run must use a distinct output file (got ${out1 && out1[1]} vs ${out2 && out2[1]})`);
     heroEnv.sandbox.on_script_unload();
 });
+
+test('Optional native x64 layouts (Lyrics Focus & Recordings View), Header Layout switcher, Ctrl+R swap, and logo tooltips', () => {
+    // 1) Both new FCL files exist with valid Columns UI FCL header GUID bytes
+    const headerHex = 'f3dfaafa1ae58b4ab4a3d209a36ab301'; // 9FAADFF3-E51A-4A8B-B4A3-D209A36AB301 LE
+    for (const [rel, label] of [
+        ['profile/layouts/FooTuner_Pro_x64_Lyrics.fcl', 'Lyrics Focus'],
+        ['profile/layouts/FooTuner_Pro_x64_Recordings.fcl', 'Recordings View'],
+    ]) {
+        const full = path.join(ROOT, rel);
+        assert.ok(fs.existsSync(full), `${rel} must be generated`);
+        const buf = fs.readFileSync(full);
+        assert.ok(buf.length > 4000, `${rel} looks too small (${buf.length} bytes)`);
+        assert.ok(buf.toString('utf8').includes(label), `${rel} must contain layout preset name "${label}"`);
+        assert.equal(buf.subarray(0, 4).readUInt32LE(0), 0x9faadff3, `${rel} must start with official FCL_HEADER GUID`);
+    }
+    assert.ok(headerHex.length > 0);
+
+    // 2) Header Layout menu imports non-blockingly and NEVER calls export-quiet
+    const env = createProSandbox({
+        width: 1480, height: 54,
+        fileTestOverride: (p) => (/FooTuner_Pro_x64_(?:Lyrics|Recordings)\.fcl$/i.test(String(p)) ? true : undefined),
+    });
+    const iniWrites = [];
+    env.sandbox.utils.WriteINI = (f, s, k, v) => { iniWrites.push({ s, k, v }); return true; };
+    const origMenu = env.sandbox.window.CreatePopupMenu;
+    env.sandbox.window.CreatePopupMenu = () => {
+        const items = [];
+        return {
+            AppendMenuItem(f, id, t) { items.push({ f, id, t }); },
+            AppendMenuSeparator() {},
+            AppendTo() {},
+            CheckMenuItem() {},
+            CheckMenuRadioItem() {},
+            TrackPopupMenu() { return 31; }, // Lyrics Focus
+        };
+    };
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+    env.sandbox.on_size(1480, 54);
+    env.sandbox.on_mouse_rbtn_up(100, 20);
+    const importCmd = env.metrics.wshRunCalls.find((c) => String(c).includes('FooTuner_Pro_x64_Lyrics.fcl'));
+    assert.ok(importCmd && String(importCmd).includes('/columnsui:import-quiet'), `Expected import-quiet for Lyrics Focus, got: ${JSON.stringify(env.metrics.wshRunCalls)}`);
+    assert.equal(env.metrics.wshRunCalls.some((c) => String(c).includes('export-quiet')), false, 'Layout switch must NEVER overwrite user layout via export-quiet');
+    assert.ok(iniWrites.some((w) => w.s === 'ui' && w.k === 'layout' && w.v === 'lyrics'));
+    assert.ok(origMenu);
+
+    // 3) Hero Ctrl+R toggles Artist/Title swap and hovering art box sets tooltip
+    let ctrlHeld = false;
+    const tip = { Text: '', active: 0, inactive: 0, Activate() { this.active++; }, Deactivate() { this.inactive++; } };
+    const hero = createProSandbox({ width: 900, height: 204, isPlaying: true });
+    hero.sandbox.window.CreateTooltip = () => tip;
+    hero.sandbox.utils.IsKeyPressed = (k) => (k === 0x11 ? ctrlHeld : false);
+    hero.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+    hero.sandbox.on_size(900, 204);
+    hero.runPaint();
+    const beforeRev = vm.runInContext('curReverse', hero.ctx);
+    ctrlHeld = true;
+    hero.sandbox.on_key_down(82); // Ctrl+R
+    ctrlHeld = false;
+    assert.equal(vm.runInContext('curReverse', hero.ctx), beforeRev ? 0 : 1, 'Ctrl+R must toggle curReverse');
+    vm.runInContext('curStation = { name: "FIP Groove", genre: "Soul", format: "aac", bitrate: "192", url: "https://ice.example/fip?tok=1" };', hero.ctx);
+    const ar = vm.runInContext('artRect', hero.ctx);
+    hero.sandbox.on_mouse_move(ar.x + 10, ar.y + 10);
+    assert.ok(tip.active >= 1 && tip.Text.includes('FIP Groove') && !tip.Text.includes('tok=1'), `Hero logo tooltip must show station info without tokens, got: ${tip.Text}`);
+    hero.sandbox.on_mouse_leave();
+    assert.ok(tip.inactive >= 1, 'Hero tooltip must deactivate on mouse leave');
+
+    // 4) QuickPresets slot hover activates tooltip with slot metadata and deactivates on leave
+    const ptip = { Text: '', active: 0, inactive: 0, Activate() { this.active++; }, Deactivate() { this.inactive++; } };
+    const pr = createProSandbox({ width: 1200, height: 118 });
+    pr.sandbox.window.CreateTooltip = () => ptip;
+    pr.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_presets.js'));
+    pr.sandbox.on_size(1200, 118);
+    pr.runPaint();
+    const z0 = vm.runInContext('slotZones[0]', pr.ctx);
+    vm.runInContext('presets[0] = { name: "Test FM", url: "https://test.example/live?sig=abc" };', pr.ctx);
+    pr.sandbox.on_mouse_move(z0.x + 5, z0.y + 5);
+    assert.ok(ptip.active >= 1 && ptip.Text.includes('Test FM') && !ptip.Text.includes('sig=abc'), `Preset tooltip must show station name without tokens, got: ${ptip.Text}`);
+    pr.sandbox.on_mouse_leave();
+    assert.ok(ptip.inactive >= 1, 'Preset tooltip must deactivate on mouse leave');
+});
