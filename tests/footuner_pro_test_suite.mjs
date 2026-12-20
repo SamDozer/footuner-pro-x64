@@ -833,6 +833,7 @@ test('17. Zero startup ActiveX network storm from directory modules & Icecast du
   const icEnv = createProSandbox({
     width: 1480,
     height: 54,
+    deferAsyncCallbacks: true,
     httpHandler: () => ({ status: 0, responseText: '' }),
     readFileOverride: (p) => (String(p).endsWith('ic_stations.json') ? '[]' : undefined),
   });
@@ -849,9 +850,10 @@ test('17. Zero startup ActiveX network storm from directory modules & Icecast du
   };
   icEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
   icEnv.metrics.httpXhrCalls.length = 0;
+  icEnv.metrics.httpAsyncCalls.length = 0;
   icEnv.sandbox.icecast_main_menu();
   icEnv.sandbox.icecast_main_menu();
-  const ypCalls = icEnv.metrics.httpXhrCalls.filter((u) => String(u).includes('yp.xml'));
+  const ypCalls = icEnv.metrics.httpAsyncCalls.map((r) => String(r.url)).concat(icEnv.metrics.httpXhrCalls.map(String)).filter((u) => u.includes('yp.xml'));
   assert.equal(ypCalls.length, 1, `Repeated Icecast clicks while downloading must not spawn duplicate yp.xml downloads (got ${ypCalls.length})`);
 });
 
@@ -4333,4 +4335,88 @@ test('v3.2.0: STOP during scan preserves existing saved song labels and console 
     assert.equal(run("getLiveTrackFor(allStations[0])"), 'Keep Me - Artist', 'STOP mid-scan must preserve existing label');
     const conSrc = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_console.js'), 'utf8');
     assert.equal(conSrc.includes('…'), false, 'footuner_pro_console.js must use \\u2026 escape instead of raw UTF-8 ellipsis');
+});
+
+test('Icecast uses native async yp.xml parsing, filters empty URLs, times out cleanly, and always opens feedback menu', () => {
+    const shownMenus = [];
+    const env = createProSandbox({
+        width: 1480, height: 54, deferAsyncCallbacks: true,
+        fileTestOverride: (p) => (/(?:xidel\.exe|ypxml2json\.bat)$/i.test(String(p)) ? true : (String(p).endsWith('ic_stations.json') ? false : undefined)),
+    });
+    const origCreateMenu = env.sandbox.window.CreatePopupMenu;
+    env.sandbox.window.CreatePopupMenu = () => {
+        const items = [];
+        return {
+            AppendMenuItem(flags, id, text) { items.push({ flags, id, text }); },
+            AppendMenuSeparator() { items.push({ sep: true }); },
+            AppendTo() {},
+            CheckMenuItem() {},
+            CheckMenuRadioItem() {},
+            TrackPopupMenu() { shownMenus.push(items); return 0; },
+        };
+    };
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+    env.sandbox.on_size(1480, 54);
+
+    // 1) Missing ic_stations.json opens a visible status/retry menu and starts native HTTPRequestAsync (no duplicate)
+    env.sandbox.icecast_main_menu();
+    env.sandbox.icecast_main_menu();
+    assert.ok(shownMenus.length >= 1, 'Missing ic_stations.json must still open a status/retry menu instead of silent no-op');
+    assert.ok(shownMenus[0].some((it) => /download|retry/i.test(String(it.text || ''))), 'Fallback menu must explain status or offer retry');
+    const ypReqs = env.metrics.httpAsyncCalls.filter((r) => String(r.url).includes('dir.xiph.org/yp.xml'));
+    assert.equal(ypReqs.length, 1, 'Must use native HTTPRequestAsync once without duplicate yp.xml requests');
+
+    // 2) Timeout clears downloading flag and records an error so user can retry
+    const timeoutEntry = [...env.metrics.activeTimeouts.values()].find((t) => t.ms === 30000);
+    assert.ok(timeoutEntry, 'Must register a 30s timeout for yp.xml download');
+    timeoutEntry.fn();
+    assert.equal(vm.runInContext('_icecastDownloading', env.ctx), false, 'Timeout must reset _icecastDownloading');
+    assert.ok(/timed out/i.test(String(vm.runInContext('_icecastLastError', env.ctx))), 'Timeout must record human-readable error');
+
+    // 3) Retry succeeds with yp.xml -> always uses pure-JS parser (never xidel/WshShell.Run) and drops empty-URL entries
+    env.metrics.wshRunCalls.length = 0;
+    env.sandbox.icecast_yp_get();
+    const retryReq = env.metrics.httpAsyncCalls.filter((r) => String(r.url).includes('dir.xiph.org/yp.xml')).pop();
+    const sampleXml = '<directory>'
+        + '<entry><server_name>Broken</server_name><listen_url></listen_url><bitrate>96</bitrate><genre>Pop</genre></entry>'
+        + '<entry><server_name>Good Radio &amp; Jazz</server_name><listen_url>https://good.example/live.mp3</listen_url><server_type>audio/mpeg</server_type><bitrate>128</bitrate><genre>Jazz</genre></entry>'
+        + '</directory>';
+    env.sandbox.on_http_request_done(retryReq.taskId, true, sampleXml, 200);
+    assert.equal(env.metrics.wshRunCalls.length, 0, 'Must never spawn xidel.exe / ypxml2json.bat when pure-JS parser handles yp.xml');
+    const savedKey = [...env.writtenFiles.keys()].find((k) => String(k).endsWith('ic_stations.json'));
+    assert.ok(savedKey, 'Must write parsed ic_stations.json');
+    const parsed = JSON.parse(env.writtenFiles.get(savedKey));
+    assert.equal(parsed[0].length, 1, 'Pure-JS parser must drop empty listen_url entries');
+    assert.equal(parsed[0][0].name, 'Good Radio & Jazz');
+
+    // 4) Reading a legacy xidel cache with empty URLs filters them out of Total Stations and search results
+    const legacyEnv = createProSandbox({
+        width: 1480, height: 54,
+        readFileOverride: (p) => (String(p).endsWith('ic_stations.json')
+            ? JSON.stringify([[
+                { name: 'Empty 1', url: '', type: 'audio/aac', bitrate: '96', genre: 'Rock' },
+                { name: 'Playable FM', url: 'https://play.example/stream', type: 'audio/mpeg', bitrate: '192', genre: 'Rock' },
+            ]])
+            : undefined),
+    });
+    const legacyMenus = [];
+    legacyEnv.sandbox.window.CreatePopupMenu = () => {
+        const items = [];
+        return {
+            AppendMenuItem(flags, id, text) { items.push({ flags, id, text }); },
+            AppendMenuSeparator() { items.push({ sep: true }); },
+            AppendTo() {},
+            CheckMenuItem() {},
+            CheckMenuRadioItem() {},
+            TrackPopupMenu() { legacyMenus.push(items); return 0; },
+        };
+    };
+    legacyEnv.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+    legacyEnv.sandbox.on_size(1480, 54);
+    legacyEnv.sandbox.icecast_main_menu();
+    assert.ok(legacyMenus[0].some((it) => String(it.text || '').includes('Total Stations: 1')), `Expected Total Stations: 1, got: ${JSON.stringify(legacyMenus[0])}`);
+    legacyEnv.sandbox.ic_process_menu('Rock', 'Rock', 'g');
+    assert.equal(vm.runInContext('ic_stations_results.length', legacyEnv.ctx), 1, 'Search results must exclude empty-URL entries');
+    assert.equal(vm.runInContext('ic_stations_results[0].url', legacyEnv.ctx), 'https://play.example/stream');
+    assert.ok(origCreateMenu);
 });

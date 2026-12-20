@@ -1246,6 +1246,7 @@ function on_library_items_removed() { ml_dirty = true; window.NotifyOthers('foot
 function on_locations_added(taskId, handles) { FT_PRO.handleLocationsAdded(taskId, handles); }
 function on_http_request_done(taskId, success, responseText, status) {
     if (FT_PRO.handlePlaylistHttpDone(taskId, success, responseText, status)) return;
+    if (typeof handleIcecastHttpDone === 'function' && handleIcecastHttpDone(taskId, success, responseText, status)) return;
     FT_HEADER.on_http_request_done(taskId, success, responseText, status);
 }
 

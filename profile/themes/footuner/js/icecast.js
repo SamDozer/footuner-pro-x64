@@ -10,6 +10,13 @@ let ypxml2json_bat = fb.ProfilePath + "themes\\footuner\\bin\\ypxml2json.bat";
 
 let ic_stations_results = [];
 let _icecastDownloading = false;
+let _icecastTaskId = -1;
+let _icecastTimer = null;
+let _icecastLastError = '';
+let _icecastXhr = null;
+let _icecastEarly = null;
+const ICECAST_YP_URL = 'http://dir.xiph.org/yp.xml';
+const ICECAST_TIMEOUT_MS = 30000;
 
 function _decodeXmlEntities(s) {
     return String(s || '')
@@ -43,56 +50,180 @@ function _parseIcecastYpXml(xmlText) {
     return [out];
 }
 
+function _loadIcecastStations() {
+    if (_isFile(ic_stations) == false) return [];
+    let raw = '';
+    try { raw = utils.ReadTextFile(ic_stations); } catch (e) { return []; }
+    const json_data = _jsonParse(raw);
+    if (!Array.isArray(json_data) || !Array.isArray(json_data[0])) return [];
+    const out = [];
+    for (let i = 0; i < json_data[0].length; i++) {
+        const entry = json_data[0][i];
+        if (!entry || !/^https?:\/\//i.test(String(entry.url || '').trim())) continue;
+        out.push(entry);
+    }
+    return out;
+}
+
+function _clearIcecastTimer() {
+    if (_icecastTimer !== null) {
+        try { clearTimeout(_icecastTimer); } catch (e) {}
+        _icecastTimer = null;
+    }
+}
+
+function _failIcecastDownload(msg) {
+    _clearIcecastTimer();
+    _icecastDownloading = false;
+    _icecastTaskId = -1;
+    if (_icecastXhr) {
+        try { _icecastXhr.onreadystatechange = function () {}; } catch (e) {}
+        try { _icecastXhr.abort(); } catch (e) {}
+        _icecastXhr = null;
+    }
+    _icecastLastError = String(msg || 'Icecast download failed');
+    statustext = _icecastLastError;
+    window.NotifyOthers("tunein", statustext);
+    console.log('FooTuner Icecast:', _icecastLastError);
+}
+
+function _finishIcecastYp(ok, status, body) {
+    _clearIcecastTimer();
+    _icecastDownloading = false;
+    _icecastTaskId = -1;
+    _icecastXhr = null;
+    const text = String(body || '');
+    if (!ok || (status && (status < 200 || status >= 300)) || text.length < 50) {
+        _icecastLastError = 'Icecast directory download failed' + (status ? (' (HTTP ' + status + ')') : '');
+        statustext = _icecastLastError;
+        window.NotifyOthers("tunein", statustext);
+        return false;
+    }
+    // Always use the pure-JS parser so stale xidel.exe output (empty URLs / bad UTF-8 bytes) is never written.
+    const parsed = _parseIcecastYpXml(text);
+    if (!parsed[0].length) {
+        _icecastLastError = 'Icecast directory returned no playable streams';
+        statustext = _icecastLastError;
+        window.NotifyOthers("tunein", statustext);
+        return false;
+    }
+    try {
+        utils.WriteTextFile(ic_stations, JSON.stringify(parsed), false);
+    } catch (e) {
+        _icecastLastError = 'Could not save Icecast directory cache';
+        statustext = _icecastLastError;
+        window.NotifyOthers("tunein", statustext);
+        return false;
+    }
+    _icecastLastError = '';
+    statustext = "Icecast directory ready (" + parsed[0].length + " stations)";
+    window.NotifyOthers("tunein", statustext);
+    return true;
+}
+
+function handleIcecastHttpDone(taskId, success, responseText, status) {
+    if (_icecastEarly && _icecastTaskId < 0) {
+        if (!_icecastEarly.has(taskId)) {
+            _icecastEarly.set(taskId, { ok: !!success, status: success ? (status || 200) : (status || 0), body: String(responseText || '') });
+            return true;
+        }
+    }
+    if (!_icecastDownloading || _icecastTaskId < 0 || taskId !== _icecastTaskId) return false;
+    const st = success ? (status || 200) : (status || 0);
+    _finishIcecastYp(!!success, st, responseText || '');
+    return true;
+}
+
 function icecast_yp_get() {
     if (_icecastDownloading) return;
     _icecastDownloading = true;
+    _icecastLastError = '';
+    _clearIcecastTimer();
+    _icecastTimer = setTimeout(() => {
+        if (_icecastDownloading) _failIcecastDownload('Icecast directory download timed out');
+    }, ICECAST_TIMEOUT_MS);
+
+    statustext = "Icecast directory downloading...";
+    window.NotifyOthers("tunein", statustext);
+
+    if (typeof on_http_request_done === 'function' && typeof utils.HTTPRequestAsync === 'function') {
+        const early = new Map();
+        const prevEarly = _icecastEarly;
+        _icecastEarly = early;
+        let tid = -1;
+        try {
+            const ua = 'FooTunerPro/' + ((typeof FT_PRO !== 'undefined' && FT_PRO.APP_VERSION) ? FT_PRO.APP_VERSION : '3.2.0');
+            tid = utils.HTTPRequestAsync(0, ICECAST_YP_URL, JSON.stringify({ 'User-Agent': ua }));
+        } catch (e) {
+            tid = -1;
+        } finally {
+            _icecastEarly = prevEarly;
+        }
+        if (early.has(tid)) {
+            const res = early.get(tid);
+            _finishIcecastYp(res.ok, res.status, res.body);
+            return;
+        }
+        if (typeof tid === 'number' && tid >= 0) {
+            _icecastTaskId = tid;
+            return;
+        }
+    }
+
     try {
         let request = new ActiveXObject("Microsoft.XMLHTTP");
-        request.open("GET", "http://dir.xiph.org/yp.xml", true);
+        _icecastXhr = request;
+        request.open("GET", ICECAST_YP_URL, true);
         request.onreadystatechange = function () {
             if (request.readyState == 4) {
-                _icecastDownloading = false;
-                if (request.status == 200 && request.responseText && request.responseText.length > 100) {
-                    if (utils.FileTest(xidel_exe, 'e') && utils.FileTest(ypxml2json_bat, 'e')) {
-                        utils.WriteTextFile(icecast_xml, request.responseText);
-                        let cmd = "\"" + ypxml2json_bat + "\"" + " " + "\"" + xidel_exe + "\"" + " " + "\"" + icecast_xml + "\"" + " " + "\"" + ic_stations + "\"";
-                        WshShell.Run(cmd, 0, false);
-                    } else {
-                        // Zero-binary pure-JS yp.xml parser for clean GitHub clones without xidel.exe
-                        const parsed = _parseIcecastYpXml(request.responseText);
-                        if (parsed[0].length > 0) {
-                            utils.WriteTextFile(ic_stations, JSON.stringify(parsed), false);
-                            statustext = "Icecast directory ready (" + parsed[0].length + " stations)";
-                            window.NotifyOthers("tunein", statustext);
-                        }
-                    }
-                }
+                if (!_icecastDownloading || _icecastXhr !== request) return;
+                _finishIcecastYp(request.status == 200, request.status, request.responseText);
             }
         };
         request.send();
     } catch (e) {
-        _icecastDownloading = false;
+        _failIcecastDownload('Icecast download error: ' + (e && e.message ? e.message : String(e)));
     }
 }
 
+function _showIcecastStatusMenu(msg) {
+    let _menu = FT_MENU.create();
+    _menu.AppendMenuItem(MF_GRAYED, 0, "Icecast Main Menu");
+    _menu.AppendMenuSeparator();
+    _menu.AppendMenuItem(MF_GRAYED, 0, _menuEscape(msg));
+    _menu.AppendMenuSeparator();
+    _menu.AppendMenuItem(_icecastDownloading ? MF_GRAYED : MF_STRING, 1, _icecastDownloading ? "Downloading Icecast Directory..." : "Retry / Download Icecast Directory");
+    _menu.AppendMenuSeparator();
+    _menu.AppendMenuItem(MF_STRING, 0, "<< Close Menu >>");
+    window.SetCursor(32649);
+    FT_MENU.show(_menu, (typeof dirMenuX === 'number' ? dirMenuX : 0), bs, 'Icecast', (idx) => {
+        if (idx === 1) {
+            icecast_yp_get();
+        } else {
+            statustext = "Idle.";
+            window.NotifyOthers("tunein", statustext);
+        }
+    });
+}
+
 function icecast_main_menu() {
-    if (_isFile(ic_stations) == false) {
-        statustext = "Icecast directory downloading - try again shortly...";
+    const ic_stations_j = _loadIcecastStations();
+    if (!ic_stations_j.length) {
+        const hadFile = _isFile(ic_stations);
+        const msg = _icecastLastError
+            ? _icecastLastError
+            : (hadFile
+                ? "Icecast directory empty/invalid - downloading now..."
+                : "Icecast directory downloading - try again shortly...");
+        statustext = msg;
         window.NotifyOthers("tunein", statustext);
         try { icecast_yp_get(); } catch (e) {}
+        _showIcecastStatusMenu(_icecastLastError || msg);
         return;
     }
     statustext = "Icecast Main Menu....  ";
     window.NotifyOthers("tunein", statustext);
 
-    let json_data = _jsonParse(utils.ReadTextFile(ic_stations));
-    if (!Array.isArray(json_data) || !Array.isArray(json_data[0]) || !json_data[0].length) {
-        statustext = "Icecast directory empty - downloading now, try again in a moment...";
-        window.NotifyOthers("tunein", statustext);
-        try { icecast_yp_get(); } catch (e) {}
-        return;
-    }
-    let ic_stations_j = json_data[0];
     let items = ic_stations_j.length;
 
     let _menu = FT_MENU.create();
@@ -104,6 +235,8 @@ function icecast_main_menu() {
     _menu.AppendMenuItem(MF_STRING, 2, "Search by Genre");
     _menu.AppendMenuSeparator();
     _menu.AppendMenuItem(MF_STRING, 3, "Add a Random Station");
+    _menu.AppendMenuSeparator();
+    _menu.AppendMenuItem(_icecastDownloading ? MF_GRAYED : MF_STRING, 4, _icecastDownloading ? "Refreshing Icecast Directory..." : "Refresh Icecast Directory");
     _menu.AppendMenuSeparator();
     _menu.AppendMenuItem(MF_GRAYED, 0, "Total Stations: " + items);
     _menu.AppendMenuSeparator();
@@ -144,12 +277,11 @@ function icecast_main_menu() {
         }
         break;
     case idx == 3:
-        let json_data = _jsonParse(utils.ReadTextFile(ic_stations));
-        let ic_stations_j = _jsonParse(JSON.stringify(json_data[0]));
-        let items = ic_stations_j.length;
-
-        ic2mtag(ic_stations_j[Math.floor(Math.random() * (items - 0))]);
-
+        const randList = _loadIcecastStations();
+        if (randList.length) ic2mtag(randList[Math.floor(Math.random() * randList.length)]);
+        break;
+    case idx == 4:
+        icecast_yp_get();
         break;
     default:
         break;
@@ -163,8 +295,7 @@ function ic_process_menu(selection, title, method) {
 
     ic_stations_results = [];
 
-    let json_data = _jsonParse(utils.ReadTextFile(ic_stations));
-    let ic_stations_j = (Array.isArray(json_data) && Array.isArray(json_data[0])) ? json_data[0] : [];
+    const ic_stations_j = _loadIcecastStations();
     let items = ic_stations_j.length;
 
     let counter = 0;
