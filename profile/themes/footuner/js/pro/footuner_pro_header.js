@@ -526,9 +526,7 @@ var FT_HEADER = (function () {
             setTempStatus('URL must start with http:// or https://');
             return;
         }
-        // Zero-binary direct stream registration for clean installs without ffprobe.exe / jq.exe
-        const hasProber = utils.FileTest(ffprobe_exe, 'e') && utils.FileTest(jq_exe, 'e');
-        if (!hasProber) {
+        if (!FT_PRO.useLegacyProbe()) {
             setTempStatus('Adding station...');
             addDirectStation({ url: url }, true, added => {
                 setTempStatus(added ? ('Added & tuning: ' + added.name) : 'Failed to add stream');

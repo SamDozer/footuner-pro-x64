@@ -1079,11 +1079,12 @@ test('25. Hero cursor reset on mouse leave & stray mouseup guard on rating stars
   assert.equal(env.metrics.contextCmdCalls.length, 0, 'Hero must ignore stray lbtn_up on rating stars without matching lbtn_down');
 });
 
-test('26. Header startup lazy-loads legacy directory libs, + Stream passes all 5 url2mtag.bat args, and directory status surfaces in Header UI', () => {
+test('26. Header startup lazy-loads legacy directory libs, opt-in legacy + Stream passes all 5 url2mtag.bat args, and directory status surfaces in Header UI', () => {
   const env = createProSandbox({
     width: 1480,
     height: 54,
     inputBoxHandler: () => 'https://stream.example.com/radio.mp3',
+    properties: {ft_legacy_probe:true},
     fileTestOverride: (p) => (/(?:ffprobe|jq)\.exe$/i.test(String(p)) ? true : undefined),
     readFileOverride: (p) => (String(p).endsWith('ic_stations.json') ? '[' : undefined),
   });
@@ -4075,4 +4076,204 @@ test('TuneIn, Live365 and Icecast adds use the async addDirectStation callback',
         assert.ok(!/=\s*FT_PRO\.addDirectStation\(/.test(src), f + '.js must not use a synchronous return value');
         assert.ok(/FT_PRO\.addDirectStation\([\s\S]*?,\s*(?:true|i === 0),\s*added\s*=>/.test(src), f + '.js must pass a completion callback');
     }
+});
+
+
+test('Radio playlist hints verify paths after edits and avoid repeat disk probes', () => {
+    const {env,run} = scanFixture(['https://stream.example/4999']);
+    let reads = 0, probes = 0;
+    const items = Array.from({length:5000}, (_,i) => ({
+        get Path() { reads++; return 'https://stream.example/' + i; }
+    }));
+    env.playlists.push({name:'Internet Radio', items});
+    env.sandbox.utils.FileTest = () => { probes++; return true; };
+    run("allStations[0].m3u8='local.m3u8'; playStation(allStations[0], true)");
+    assert.equal(reads,5000);
+    reads = 0;
+    run('for (let i=0;i<100;i++) playStation(allStations[0], true)');
+    assert.equal(reads,100);
+    assert.equal(probes,0);
+    items.reverse();
+    run('playStation(allStations[0], true)');
+    assert.equal(env.metrics.execDefaultActionCalls.at(-1).itemIdx,0);
+    items.shift();
+    run('playStation(allStations[0], true)');
+    assert.equal(env.metrics.addLocationsAsyncCalls.length,1);
+    assert.equal(probes,1);
+});
+
+test('Native adds coalesce while pending, ignore reentrant stale callbacks and expire', () => {
+    const {env,run} = scanFixture(['https://a.example/live','https://b.example/live']);
+    const p = env.sandbox, m = env.metrics;
+    let now = 1000, id = 0;
+    p.Date = {now:()=>now};
+    const stale = [{Path:'https://stale.example/live'}];
+    stale.Count = 1;
+    p.fb.AddLocationsAsync = () => {
+        if (id) p.on_locations_added(id,stale);
+        return ++id;
+    };
+    run('playStation(allStations[0])');
+    now += 500;
+    run('playStation(allStations[0])');
+    assert.equal(id,1);
+    run('playStation(allStations[0],true)');
+    assert.equal(id,2);
+    run('for(let i=0;i<2000;i++) playStation(allStations[i%2],true)');
+    assert.equal(m.activeTimeouts.size,1);
+    assert.equal(m.execDefaultActionCalls.length,0);
+    const expiry = [...m.activeTimeouts.values()][0];
+    assert.equal(expiry.ms,30000);
+    expiry.fn();
+    p.on_locations_added(id,stale);
+    assert.equal(m.activeTimeouts.size,0);
+    assert.equal(m.execDefaultActionCalls.length,0);
+    now += 31000;
+    run('playStation(allStations[1])');
+    p.on_playback_stop(0);
+    assert.equal(m.activeTimeouts.size,0);
+});
+
+test('Large station logos keep fitted pixels, not 128 full-size source bitmaps', () => {
+    const {env,run} = scanFixture([]);
+    let loads = 0;
+    env.sandbox.utils.FileTest = () => true;
+    env.sandbox.gdi.Image = () => {
+        loads++;
+        return {Width:2048,Height:2048,Resize:(w,h)=>({Width:w,Height:h})};
+    };
+    run("for(let i=0;i<1000;i++) FT_PRO.getCachedLogo(logoCache,'img'+i,48,48)");
+    assert.equal(run('logoCache.size'),128);
+    assert.equal(run('Array.from(logoCache.values()).filter(r=>r.raw).length'),0);
+    assert.equal(run("FT_PRO.getCachedLogo(logoCache,'img999',48,48).bmp.Width"),48);
+    assert.equal(loads,1000);
+    assert.equal(run("FT_PRO.getCachedLogo(logoCache,'img999',96,96).bmp.Width"),96);
+    assert.equal(loads,1001);
+});
+
+test('Failed probes refresh progress without rebuilding station rows or retaining callbacks', () => {
+    // Measure in an isolated Node process so the rest of the suite and its
+    // mock call histories do not affect the heap samples. Never recurse.
+    if (!global.gc && !process.env.FT_PROBE_CHILD) {
+        const env = {...process.env, FT_PROBE_CHILD:'1'};
+        delete env.NODE_TEST_CONTEXT;
+        const output = execFileSync(process.execPath, [
+            '--expose-gc', '--test', '--test-reporter=tap',
+            '--test-name-pattern=^Failed probes refresh', fileURLToPath(import.meta.url)
+        ], {env, encoding:'utf8', timeout:60000});
+        const sample = output.split('\n').find(line=>line.includes('Scan heap KiB'));
+        assert.ok(sample, 'expected post-GC heap samples from the scan soak');
+        console.log(sample);
+        return;
+    }
+    const heap = [];
+    const {env,run} = scanFixture(Array.from({length:24},(_,i)=>'https://s'+i+'.example/live'));
+    const p = env.sandbox, m = env.metrics;
+    const requests = [];
+    p.ActiveXObject = function () {
+        const req = {open(){},send(){},abort(){}};
+        requests.push(req);
+        return req;
+    };
+    run('let layouts=0; const originalFilter=applyFilter; applyFilter=()=>{layouts++; originalFilter()}');
+    const scan = new vm.Script('scanLiveDial()'), stop = new vm.Script('stopScan(false)');
+    for (let i=0;i<2000;i++) {
+        scan.runInContext(env.ctx);
+        if (i%2) stop.runInContext(env.ctx);
+        for (const req of requests) {
+            const handler = req.onreadystatechange;
+            Object.assign(req,{readyState:4,status:503,responseText:''});
+            handler();
+            if (!(i%2)) assert.notEqual(req.onreadystatechange,handler);
+            const tick = [...m.activeTimeouts].find(([,v])=>v.ms===100);
+            if (tick) {
+                m.activeTimeouts.delete(tick[0]);
+                tick[1].fn();
+            }
+        }
+        assert.equal(m.activeTimeouts.size,0);
+        requests.length = m.notifyCalls.length = m.repaintRectCalls.length = 0;
+        if ((i+1)%200===0) {
+            global.gc();
+            heap.push(Math.round(process.memoryUsage().heapUsed/1024));
+        }
+    }
+    console.log('Scan heap KiB after GC every 200 cycles', heap.join(', '));
+    assert.equal(run('layouts'),4000);
+    assert.equal(run('scanRequests.size + pendingScanHttp.size + scanPending'),0);
+});
+
+test('Console burst layout matches a full rebuild after folds, filters, trim and resize', () => {
+    const env = createProSandbox({width:600,height:400});
+    env.sandbox.include(path.join(ROOT,'profile/themes/footuner/js/pro/footuner_pro_console.js'));
+    const run = code=>vm.runInContext(code,env.ctx);
+    env.sandbox.on_size(600,400);
+    run("clearLog(); for(let i=0;i<900;i++) clog('info','test','line '+i)");
+    env.runPaint();
+    run("const oldWrap=wrapCols; let wraps=0; wrapCols=(...args)=>{wraps++; return oldWrap(...args)}; clog('warn','test','lost')");
+    env.runPaint();
+    assert.equal(run('wraps'),2);
+    const verify = () => {
+        env.runPaint();
+        assert.equal(run('(()=>{const before=JSON.stringify(rows); rowsDirty=true; rebuildRows(); return before===JSON.stringify(rows)})()'),true);
+    };
+    run("clog('warn','test','lost')");
+    verify();
+    run("levelFilter='error'; clog('info','test','hidden')");
+    verify();
+    run("for(let i=0;i<5000;i++) clog('error','test','failure '+i); clog('error','test','x'.repeat(100000))");
+    verify();
+    assert.ok(run('entries.length<=1000 && entries[entries.length-1].msg.length<=2049'));
+    env.sandbox.on_size(320,400);
+    verify();
+});
+
+test('Bundled tools do not trigger the legacy processing UI by default', async () => {
+    const env = createProSandbox({
+        inputBoxHandler: () => 'https://url.example/radio',
+        fileTestOverride: p => /(?:ffprobe|jq)\.exe$/i.test(String(p)) ? true : undefined,
+        httpHandler: url => ({status:200, responseText: url.endsWith('/pick') ?
+            JSON.stringify({body:[{playlist_type:'pls',url:'https://radio.example/playlist'}]}) :
+            '[playlist]\nFile1=https://radio.example/main?channel=2\nFile2=https://radio.example/main?channel=2\nFile3=https://radio.example/other'})
+    });
+    const p = env.sandbox, m = env.metrics;
+    p.include(path.join(ROOT,'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+    p.on_size(1480,54);
+    env.runPaint();
+    const btn = p.FT_HEADER.getLayoutDebug().hitZones.find(z=>z.id==='dir_url');
+    p.on_mouse_lbtn_down(btn.x+5,btn.y+5);
+    p.on_mouse_lbtn_up(btn.x+5,btn.y+5);
+    p.ensureDirModulesLoaded();
+    p.crb2mtag({name:'CRB',url:'https://crb.example/live'});
+    p.live3652mtag({name:'Live',url:'https://live.example/live'});
+    p.ic2mtag({name:'Ice',url:'https://ice.example/live'});
+    p.process_tune('https://radio.example/pick','Tune','','s123','station');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(m.addLocationsAsyncCalls.length,5);
+    assert.equal(m.wshRunCalls.length,0);
+    const urls = vm.runInContext('FT_PRO.loadCatalog(false).map(s=>s.url)',env.ctx);
+    assert.equal(urls.filter(url=>url==='https://radio.example/main?channel=2').length,1);
+    assert.ok(urls.includes('https://radio.example/other'));
+    for (const file of ['crb','live365','icecast','tunein']) {
+        const src = fs.readFileSync(path.join(ROOT,'profile/themes/footuner/js',file+'.js'),'utf8');
+        assert.doesNotMatch(src,/taskkill\.exe|WshShell\.Run\(cmd,\s*0,\s*true\)/i);
+    }
+});
+
+test('A delayed TuneIn response cannot steal a newer selection', () => {
+    const env = createProSandbox(), p = env.sandbox;
+    p.include(path.join(ROOT,'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+    p.ensureDirModulesLoaded();
+    let xhr, aborted = 0;
+    p.ActiveXObject = function() {
+        xhr = {open(){},send(){},abort(){aborted++}};
+        return xhr;
+    };
+    p.process_tune('https://tune.example/pick','Slow','','s123','station');
+    const late = xhr.onreadystatechange;
+    p.on_notify_data('footuner_play_intent','1');
+    assert.equal(aborted,1);
+    Object.assign(xhr,{readyState:4,status:200,responseText:'{"body":[{"url":"https://slow.example/live","is_direct":true}]}'});
+    late();
+    assert.equal(env.metrics.addLocationsAsyncCalls.length,0);
 });
