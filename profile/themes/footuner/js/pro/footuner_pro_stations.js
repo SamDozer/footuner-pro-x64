@@ -232,7 +232,7 @@ function scanLiveDial(full = false) {
     }
     const requests = Array.from(groups.entries());
     const mySeq = ++scanSeq;
-    for (const job of queue) forgetLive(job.key);
+    // Keep existing song labels until a fresh probe returns a new track, so STOP or transient errors never blank them out.
     scanTotal = queue.length;
     scanCompleted = 0;
     scanPending = requests.length;
@@ -1253,6 +1253,7 @@ function on_playback_stop(reason) {
 }
 function on_locations_added(taskId, handles) { handleLocationsAdded(taskId, handles); }
 function on_http_request_done(taskId, success, responseText, status) {
+    if (FT_PRO.handlePlaylistHttpDone(taskId, success, responseText, status)) return;
     const st = success ? (status || 200) : (status || 0);
     if (activeSyncScanCb) { activeSyncScanCb(st, responseText || ''); return; }
     const cb = pendingScanHttp.get(taskId);

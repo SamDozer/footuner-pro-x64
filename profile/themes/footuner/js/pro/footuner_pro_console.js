@@ -187,7 +187,7 @@ function clog(level, src, msg, key) {
     const lvl = (LEVEL_RANK.hasOwnProperty(level) || level === 'cmd' || level === 'out') ? level : 'info';
     // Bound a single provider/error payload as well as the number of entries.
     const raw = String(msg == null ? '' : msg);
-    const text = (raw.length > 2048 ? raw.slice(0, 2048) + '…' : raw).replace(/\t/g, '    ');
+    const text = (raw.length > 2048 ? raw.slice(0, 2048) + '\u2026' : raw).replace(/\t/g, '    ');
     src = String(src || '').slice(0, 64);
     const parts = text.split(/\r?\n/);
     for (let i = 0; i < parts.length; i++) addOne(lvl, i === 0 ? src : '', parts[i], key);

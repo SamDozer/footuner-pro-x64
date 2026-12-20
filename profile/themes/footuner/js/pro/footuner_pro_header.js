@@ -1244,7 +1244,10 @@ function on_playback_dynamic_info_track() { FT_HEADER.refreshStreamBadge(true); 
 function on_library_items_added() { ml_dirty = true; window.NotifyOthers('footuner_reload_stations', '1'); }
 function on_library_items_removed() { ml_dirty = true; window.NotifyOthers('footuner_reload_stations', '1'); }
 function on_locations_added(taskId, handles) { FT_PRO.handleLocationsAdded(taskId, handles); }
-function on_http_request_done(taskId, success, responseText, status) { FT_HEADER.on_http_request_done(taskId, success, responseText, status); }
+function on_http_request_done(taskId, success, responseText, status) {
+    if (FT_PRO.handlePlaylistHttpDone(taskId, success, responseText, status)) return;
+    FT_HEADER.on_http_request_done(taskId, success, responseText, status);
+}
 
 function _ftHandleCrbUiAction(info) {
     // The custom Stations-panel menu can be opened before the legacy directory

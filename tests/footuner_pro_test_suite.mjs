@@ -3315,13 +3315,13 @@ test('82. v2.50 Broadcast Log Today-in-Numbers stats, Time-Jump filter, and TOP 
   assert.match(txt, /Black Sabbath/);
 });
 
-test('83. v3.1.1 release hygiene: version 3.1.1 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
+test('83. v3.2.0 release hygiene: version 3.2.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
   const themeJs = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'), 'utf8');
-  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.1\.1'/);
+  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.2\.0'/);
   const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
-  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.1\.1'/);
+  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.2\.0'/);
   const manifest = fs.readFileSync(path.join(ROOT, 'tools/setup_launcher.manifest'), 'utf8');
-  assert.match(manifest, /version="3\.1\.1\.0"/);
+  assert.match(manifest, /version="3\.2\.0\.0"/);
 
   // Every Pro JS panel must stay pure ASCII (using \uXXXX escapes) to prevent JSplitter CP1252 mojibake
   const proDir = path.join(ROOT, 'profile/themes/footuner/js/pro');
@@ -3706,7 +3706,8 @@ test('SCAN toggles STOP, preserves partial results and rejects late callbacks af
     assert.equal(env.metrics.activeTimeouts.size, 0);
     click();
     reply(1, { artist: 'Late', title: 'Ignored' });
-    assert.equal(run('liveNowPlaying.size'), 0);
+    assert.equal(run('liveNowPlaying.size'), 1);
+    assert.equal(run('getLiveTrackFor(allStations[0])'), 'Tool - Schism');
     assert.equal(env.metrics.httpAsyncCalls.length, 9);
     env.sandbox.on_script_unload();
     assert.equal(env.metrics.activeTimeouts.size, 0);
@@ -3726,7 +3727,7 @@ test('One Icecast request serves two mounts and refreshes an active song filter'
     assert.equal(run('filteredStations[0].url'), 'https://radio.example/a');
     assert.equal(run('scanActive'), false);
     click();
-    assert.equal(run('filteredStations.length'), 0);
+    assert.equal(run('filteredStations.length'), 1);
     [...env.metrics.activeTimeouts.values()].find(t => t.ms === 10000).fn();
     assert.equal(run('scanActive'), false);
     assert.equal(run('pendingScanHttp.size'), 0);
@@ -3799,16 +3800,31 @@ test('Station scrollbar drag and page clicks never play a station', () => {
 
 test('Station logo assignment, propagation to a pinned preset and removal', () => {
     const file = 'C:\\Radio\\logo.png';
-    const env = createProSandbox({ inputBoxHandler: () => '"' + file + '"', fileTestOverride: p => p === file ? true : undefined });
+    const catJson = stubCatalogJson();
+    const firstSt = JSON.parse(catJson).stations[0];
+    const presetJson = JSON.stringify([{ name: firstSt.name, url: firstSt.url, m3u8: '', logo: firstSt.logo }]);
+    const env = createProSandbox({
+        inputBoxHandler: () => '"' + file + '"',
+        fileTestOverride: p => (p === file || /stations_catalog\.json$/i.test(String(p))) ? true : undefined,
+        readFileOverride: p => (/stations_catalog\.json$/i.test(String(p)) ? catJson : undefined),
+    });
     env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
     const run = s => vm.runInContext(s, env.ctx);
     run('editStationLogo(allStations[0], false)');
     assert.equal(run('allStations[0].logo'), file);
-    const bank = createProSandbox();
+    let bankCatalog = catJson;
+    const bank = createProSandbox({
+        fileTestOverride: p => (/stations_catalog\.json|quickpresets_pro\.json$/i.test(String(p)) ? true : undefined),
+        readFileOverride: p => {
+            if (/quickpresets_pro\.json$/i.test(String(p))) return presetJson;
+            if (/stations_catalog\.json$/i.test(String(p))) return bankCatalog;
+            return undefined;
+        },
+    });
     bank.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_presets.js'));
     const sync = () => {
         const catalog = run('FT_PRO.CATALOG_PATH');
-        bank.writtenFiles.set(catalog, env.writtenFiles.get(catalog));
+        bankCatalog = env.writtenFiles.get(catalog);
         bank.sandbox.on_notify_data('footuner_reload_stations', '1');
         return vm.runInContext('presets[0].logo', bank.ctx);
     };
@@ -4035,16 +4051,10 @@ test('Light mode bounds concurrency and quality ranking never changes the origin
 test('Slow playlist resolution can save the station but cannot steal newer playback', () => {
     const {env,run} = scanFixture(['https://fast.example/live']);
     const p = env.sandbox;
-    let xhr;
-    const original = p.ActiveXObject;
-    p.ActiveXObject = function(id) {
-        if (!id.includes('XMLHTTP')) return new original(id);
-        xhr = {open(){}, send(){}};
-        return xhr;
-    };
     run("FT_PRO.addDirectStation({url:'https://slow.example/list.pls'},true); playStation(allStations[0])");
-    Object.assign(xhr,{readyState:4,status:200,responseText:'File1=https://slow.example/stream'});
-    xhr.onreadystatechange();
+    const req = env.metrics.httpAsyncCalls.find(r => r.url === 'https://slow.example/list.pls');
+    assert.ok(req, 'uses native HTTPRequestAsync for playlist resolution');
+    p.on_http_request_done(req.taskId, true, 'File1=https://slow.example/stream', 200);
     assert.equal(env.metrics.addLocationsAsyncCalls.length,1);
     assert.equal(env.metrics.addLocationsAsyncCalls[0].paths[0],'https://fast.example/live');
 });
@@ -4261,19 +4271,66 @@ test('Bundled tools do not trigger the legacy processing UI by default', async (
 });
 
 test('A delayed TuneIn response cannot steal a newer selection', () => {
-    const env = createProSandbox(), p = env.sandbox;
+    // 1) Native utils.HTTPRequestAsync path (JSplitter primary path)
+    const env = createProSandbox({ deferAsyncCallbacks: true }), p = env.sandbox;
     p.include(path.join(ROOT,'profile/themes/footuner/js/pro/footuner_pro_header.js'));
     p.ensureDirModulesLoaded();
+    p.process_tune('https://tune.example/pick','Slow','','s123','station');
+    assert.equal(env.metrics.httpAsyncCalls.length, 1);
+    const req = env.metrics.httpAsyncCalls[0];
+    p.on_notify_data('footuner_play_intent','1');
+    p.on_http_request_done(req.taskId, true, '{"body":[{"url":"https://slow.example/live","is_direct":true}]}', 200);
+    assert.equal(env.metrics.addLocationsAsyncCalls.length, 0);
+
+    // 2) ServerXMLHTTP fallback path when utils.HTTPRequestAsync is absent
+    const fb = createProSandbox(), fp = fb.sandbox;
+    delete fp.utils.HTTPRequestAsync;
+    fp.include(path.join(ROOT,'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+    fp.ensureDirModulesLoaded();
     let xhr, aborted = 0;
-    p.ActiveXObject = function() {
+    fp.ActiveXObject = function() {
         xhr = {open(){},send(){},abort(){aborted++}};
         return xhr;
     };
-    p.process_tune('https://tune.example/pick','Slow','','s123','station');
+    fp.process_tune('https://tune.example/pick','Slow','','s123','station');
     const late = xhr.onreadystatechange;
-    p.on_notify_data('footuner_play_intent','1');
+    fp.on_notify_data('footuner_play_intent','1');
     assert.equal(aborted,1);
     Object.assign(xhr,{readyState:4,status:200,responseText:'{"body":[{"url":"https://slow.example/live","is_direct":true}]}'});
     late();
-    assert.equal(env.metrics.addLocationsAsyncCalls.length,0);
+    assert.equal(fb.metrics.addLocationsAsyncCalls.length,0);
+});
+
+test('Header shows BUFFERING during stream startup and clears on track open or stop', () => {
+    const env = createProSandbox({ width: 1480, height: 54 });
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+    env.sandbox.on_size(1480, 54);
+    env.sandbox.on_playback_starting(0, false);
+    env.drawnTexts.length = 0;
+    env.runPaint();
+    assert.ok(env.drawnTexts.some((t) => t.includes('BUFFERING')), `Expected BUFFERING badge, got: ${JSON.stringify(env.drawnTexts)}`);
+    env.sandbox.on_playback_new_track({});
+    env.drawnTexts.length = 0;
+    env.runPaint();
+    assert.equal(env.drawnTexts.some((t) => t.includes('BUFFERING')), false, 'BUFFERING must clear once track opens');
+    env.sandbox.on_playback_starting(0, false);
+    env.sandbox.on_playback_stop(0);
+    env.drawnTexts.length = 0;
+    env.runPaint();
+    assert.equal(env.drawnTexts.some((t) => t.includes('BUFFERING')), false, 'BUFFERING must clear on manual stop');
+});
+
+test('v3.2.0: STOP during scan preserves existing saved song labels and console uses ASCII \\u2026', () => {
+    const { env, run } = scanFixture(['https://ice.example/live']);
+    const p = env.sandbox;
+    let cb = null;
+    p.utils.HTTPRequestAsync = () => { return 55; };
+    run("rememberLive(liveKeyFor('https://ice.example/live'), 'Keep Me - Artist', Date.now());");
+    assert.equal(run("getLiveTrackFor(allStations[0])"), 'Keep Me - Artist');
+    run('scanLiveDial()');
+    assert.equal(run("getLiveTrackFor(allStations[0])"), 'Keep Me - Artist', 'Starting scan must NOT wipe existing label');
+    run('stopScan(false)');
+    assert.equal(run("getLiveTrackFor(allStations[0])"), 'Keep Me - Artist', 'STOP mid-scan must preserve existing label');
+    const conSrc = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_console.js'), 'utf8');
+    assert.equal(conSrc.includes('…'), false, 'footuner_pro_console.js must use \\u2026 escape instead of raw UTF-8 ellipsis');
 });

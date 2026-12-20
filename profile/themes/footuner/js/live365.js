@@ -339,7 +339,7 @@ function live3652mtag(station) {
             } catch (err) {
                 if (counter == 15) {
                     clearInterval(timer);
-                    // Never terminate other applications’ FFprobe processes.
+                    // Never terminate other applications' FFprobe processes.
                     if (utils.FileExists(tempfilename))
                         fso.DeleteFile(tempfilename);
                     statustext = "Process Failed... " + station.url + "\n";

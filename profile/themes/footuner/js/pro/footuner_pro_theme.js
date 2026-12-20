@@ -234,7 +234,7 @@ const FT_PRO = (function () {
     const _fbRootLow = String(fb.FoobarPath || '').toLowerCase();
     const _profLow = String(fb.ProfilePath || '').toLowerCase();
     const IS_PORTABLE_LAYOUT = !!(_fbRootLow && _profLow.indexOf(_fbRootLow) === 0);
-    const APP_VERSION = '3.1.1';
+    const APP_VERSION = '3.2.0';
     const GITHUB_REPO = 'SamDozer/footuner-pro-x64';
     const USER_DATA_DIR = IS_PORTABLE_LAYOUT ? (fb.FoobarPath + 'user-data\\') : (fb.ProfilePath + 'user-data\\');
     const SETTINGS_INI_PATH = USER_DATA_DIR + 'settings.ini';
@@ -1033,15 +1033,33 @@ const FT_PRO = (function () {
     }
 
     // Direct streams complete immediately. Playlist requests finish through the callback.
+    // Prefer native utils.HTTPRequestAsync (reliable in JSplitter); fall back to ServerXMLHTTP when unavailable.
     function noopRequest() {}
     const pendingPlaylists = new Set();
+    const pendingPlaylistHttp = new Map();
+    let activePlaylistEarly = null;
     function cancelPlaylists() {
         for (const cancel of pendingPlaylists) cancel();
     }
 
+    function handlePlaylistHttpDone(taskId, success, responseText, status) {
+        if (activePlaylistEarly && !pendingPlaylistHttp.has(taskId)) {
+            if (!activePlaylistEarly.has(taskId)) {
+                activePlaylistEarly.set(taskId, { ok: !!success, status: status || 0, body: String(responseText || '') });
+                return true;
+            }
+        }
+        const finish = pendingPlaylistHttp.get(taskId);
+        if (!finish) return false;
+        pendingPlaylistHttp.delete(taskId);
+        const ok = (success !== false) && (status === undefined || status === 0 || (status >= 200 && status < 300));
+        finish(ok ? String(responseText || '') : '');
+        return true;
+    }
+
     function getPlaylistText(u, complete) {
         if (!/^https?:\/\//i.test(u)) return complete('');
-        let xhr, done = false;
+        let xhr = null, taskId = -1, done = false;
         const cancel = () => finish('', true);
         const timer = setTimeout(() => finish(''), 10000);
         pendingPlaylists.add(cancel);
@@ -1050,6 +1068,7 @@ const FT_PRO = (function () {
             done = true;
             clearTimeout(timer);
             pendingPlaylists.delete(cancel);
+            if (taskId >= 0 && pendingPlaylistHttp.get(taskId) === finish) pendingPlaylistHttp.delete(taskId);
             if (xhr) {
                 try { xhr.onreadystatechange = noopRequest; } catch (e) {}
                 if (!body) { try { xhr.abort(); } catch (e) {} }
@@ -1058,10 +1077,32 @@ const FT_PRO = (function () {
             if (cancelled) return;
             complete(body);
         }
+        if (typeof on_http_request_done === 'function' && typeof utils.HTTPRequestAsync === 'function') {
+            const previous = activePlaylistEarly;
+            const early = new Map();
+            activePlaylistEarly = early;
+            try {
+                taskId = utils.HTTPRequestAsync(0, u, JSON.stringify({ 'User-Agent': 'FooTunerPro/' + APP_VERSION }));
+            } catch (e) {
+                taskId = -1;
+            } finally {
+                activePlaylistEarly = previous;
+            }
+            if (early.has(taskId)) {
+                const res = early.get(taskId);
+                const ok = res.ok && (res.status === 0 || (res.status >= 200 && res.status < 300));
+                finish(ok ? res.body : '');
+                return cancel;
+            }
+            if (typeof taskId === 'number' && taskId >= 0) {
+                pendingPlaylistHttp.set(taskId, finish);
+                return cancel;
+            }
+        }
         try {
             xhr = new ActiveXObject('MSXML2.ServerXMLHTTP.6.0');
             xhr.open('GET', u, true);
-            try { xhr.setRequestHeader('User-Agent', 'spider_monkey_panel_footuner'); } catch (e) {}
+            try { xhr.setRequestHeader('User-Agent', 'FooTunerPro/' + APP_VERSION); } catch (e) {}
             xhr.onreadystatechange = function () {
                 if (done || xhr.readyState !== 4) return;
                 let body = '';
@@ -1938,7 +1979,7 @@ const FT_PRO = (function () {
         loadCatalog, saveCatalog, findStation, shortUrlHash, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, spotifySearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
-        useLegacyProbe, requestDirectoryTune, getPlaylistText, addDirectStation, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
+        useLegacyProbe, requestDirectoryTune, getPlaylistText, handlePlaylistHttpDone, addDirectStation, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
         readStationPack, countPackStations, countMissingPackStations, addStationPack, removeStationPack, applyStationPackRequest,
         classifyRadioMeta, isMissingTrackMeta, isStationNameArtist, resolveLiveMetaAdapter, parseLiveMetaPayload,
         buildStationProbePlan, parseIcecastStatusText,

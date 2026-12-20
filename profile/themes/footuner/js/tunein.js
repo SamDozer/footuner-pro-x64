@@ -576,7 +576,7 @@ function tunein2mtag(i, url, name, logo, guideid, item) {
                 } catch (err) {
                     if (counter == 15) {
                         clearInterval(timer);
-                        // Never terminate other applications’ FFprobe processes.
+                        // Never terminate other applications' FFprobe processes.
                         if (utils.FileExists(tempfilename))
                             fso.DeleteFile(tempfilename);
                         statustext = "Process Failed... " + url + "\n";

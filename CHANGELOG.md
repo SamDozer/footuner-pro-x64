@@ -2,6 +2,29 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v3.2.0] - 2026-12-20
+
+Performance, reliability and polish release merging **PR #9**, **PR #10**, and the remaining **PR #8** review follow-ups.
+
+### Added
+- **Live `BUFFERING` status in the Header (PR #9):** Switching stations now shows an amber `BUFFERING` readout on the header status bar during stream startup until the track opens or playback stops.
+
+### Fixed
+- **Async playlist links now use native `utils.HTTPRequestAsync` first (PR #8 follow-up):** `getPlaylistText()` prefers JSplitter's native async HTTP API (with re-entrancy handling, cancellation cleanup, and `on_http_request_done` routing in both the Header and Stations panels), falling back to async `ServerXMLHTTP` only when unavailable.
+- **`STOP` or restarting a scan preserves existing saved song labels (PR #8 follow-up):** `scanLiveDial()` no longer clears the current batch's cached song labels up front, so stopping mid-scan or hitting transient errors keeps previously found tracks visible until replaced or expired.
+- **No more process-wide `ffprobe.exe` termination (PR #10):** Removed `taskkill.exe /F /IM ffprobe.exe` so cancelling a directory action never kills unrelated `ffprobe` processes on your PC.
+- **Console truncation encoding safety (PR #8 follow-up):** Replaced a raw UTF-8 ellipsis in `footuner_pro_console.js` with pure ASCII `\u2026` to prevent CP1252 mojibake under JSplitter. Replaced curly apostrophes in directory script comments with ASCII.
+- **Isolated station-logo test (PR #8 follow-up):** The station logo propagation test now runs cleanly inside real checkouts that already have a populated `user-data/stations/stations_catalog.json`.
+
+### Changed & Improved
+- **Direct station registration is now the default across all 4 directories + `+ Stream` (PR #10):** Radio Browser, Icecast, Live365, TuneIn, and `+ Stream` register streams directly without spawning external `ffprobe`/`jq` by default. Set the panel property `ft_legacy_probe` to `true` to opt back into legacy external probing.
+- **Faster Station Directory startup, search & logo lookup (PR #9):** Restores cached song labels before the initial layout, skips URL normalization when the cache is empty, short-circuits text search, and reuses `findStation` lookups for logos.
+- **Async TuneIn playlist fetching & verified pending adds (PR #10):** TuneIn resolves playlist links asynchronously with stale-response cancellation, playlist position hints re-verify paths after edits, and pending native adds coalesce with 30s/120s expiry.
+- **Lower memory usage & smoother scans/logs (PR #10):** Oversized station logos (`> 256×256`) drop their full-size source bitmaps after scaling; Console updates its tail incrementally with a 2,048-char per-message bound; failed scan probes refresh progress only when no song labels changed.
+
+### Tests
+- Expanded automated test suite to **142 passing tests** (0 failed, 0 skipped), including native `HTTPRequestAsync` playlist resolution, `BUFFERING` header state, scan label preservation on `STOP`, and ASCII encoding checks.
+
 ## [v3.1.1] - 2026-12-18
 
 ### Changed
