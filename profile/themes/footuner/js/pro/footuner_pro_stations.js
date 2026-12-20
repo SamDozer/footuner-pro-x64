@@ -67,7 +67,7 @@ function liveKeyFor(url) {
 }
 
 function getLiveTrackFor(station) {
-    if (!station || !station.url) return '';
+    if (!liveNowPlaying.size || !station || !station.url) return '';
     const key = liveKeyFor(station.url);
     if (liveSeen.has(key) && Date.now() - liveSeen.get(key) >= LIVE_TTL) forgetLive(key);
     return liveNowPlaying.get(key) || '';
@@ -119,7 +119,6 @@ function restoreRecentTracks() {
                 rememberLive(keys.get(hash), label, time);
             }
         }
-        applyFilter();
     } catch (e) {}
 }
 
@@ -340,11 +339,17 @@ function setSearchFocus(focused) {
     window.Repaint();
 }
 
+let restoreLiveOnStartup = true;
 function reloadStations(force) {
     if (scanActive) stopScan(true);
     scanOffset = 0;
     scanPlan = planSource = null;
     allStations = loadCatalog(!!force);
+    // Restore cached labels once, before the first layout pass.
+    if (restoreLiveOnStartup) {
+        restoreLiveOnStartup = false;
+        restoreRecentTracks();
+    }
     applyFilter();
 }
 
@@ -355,10 +360,10 @@ function applyFilter() {
         filteredStations = allStations.slice();
     } else {
         filteredStations = allStations.filter((s) => {
+            if ((s.name && s.name.toLowerCase().indexOf(q) !== -1) ||
+                (s.genre && s.genre.toLowerCase().indexOf(q) !== -1)) return true;
             const liveTxt = getLiveTrackFor(s);
-            return (s.name && s.name.toLowerCase().indexOf(q) !== -1) ||
-                (s.genre && s.genre.toLowerCase().indexOf(q) !== -1) ||
-                (liveTxt && liveTxt.toLowerCase().indexOf(q) !== -1);
+            return liveTxt && liveTxt.toLowerCase().indexOf(q) !== -1;
         });
     }
     rebuildDisplayRows();
@@ -386,6 +391,7 @@ function syncActiveUrl() {
     const np = fb.GetNowPlaying();
     const st = findStation(np);
     activeUrl = st ? st.url.toLowerCase() : (np ? String(np.Path || '').toLowerCase() : '');
+    return st;
 }
 
 
@@ -1218,8 +1224,8 @@ function on_focus(is_focused) {
 }
 
 function on_playback_new_track() {
-    syncActiveUrl();
-    fetchStationLogo(findStation(fb.GetNowPlaying()), false);
+    const station = syncActiveUrl();
+    fetchStationLogo(station, false);
     window.Repaint();
 }
 function on_playback_stop(reason) {
@@ -1256,7 +1262,6 @@ function on_script_unload() {
 
 applyStationPackRequest();   // setup asked for the recommended stations
 reloadStations(true);
-restoreRecentTracks();
 syncActiveUrl();
 
 // Overlay popup menus (see footuner_pro_menu.js)
