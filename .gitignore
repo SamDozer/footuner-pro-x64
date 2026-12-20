@@ -35,6 +35,8 @@
 /profile/layouts/*
 !/profile/layouts/FooTuner_Pro_x64.fcl
 !/profile/layouts/FooTuner_Pro_x64_ESLyric.fcl
+!/profile/layouts/FooTuner_Pro_x64_Lyrics.fcl
+!/profile/layouts/FooTuner_Pro_x64_Recordings.fcl
 !/profile/layouts/FooTuner_Colors_Slate.fcl
 !/profile/layouts/FooTuner_Colors_WarmTube.fcl
 

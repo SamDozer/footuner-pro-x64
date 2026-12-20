@@ -12,6 +12,9 @@ const ROOT = process.argv[2] || 'd:/foobar2000 Radio';
 const OUT_FCL = path.join(ROOT, 'profile/layouts/FooTuner_Pro_x64.fcl');
 // Same layout with the ESLyric panel in the LYRICS tab (setup's optional ESLyric choice)
 const OUT_FCL_ESLYRIC = path.join(ROOT, 'profile/layouts/FooTuner_Pro_x64_ESLyric.fcl');
+// Optional native x64 layout presets (switchable from Header -> Layout, zero extra components)
+const OUT_FCL_LYRICS = path.join(ROOT, 'profile/layouts/FooTuner_Pro_x64_Lyrics.fcl');
+const OUT_FCL_RECORDINGS = path.join(ROOT, 'profile/layouts/FooTuner_Pro_x64_Recordings.fcl');
 // Colour-only FCLs imported via /columnsui:import-quiet when switching Classic Slate <-> Warm Tube (zero layout reload)
 const OUT_FCL_COLORS_SLATE = path.join(ROOT, 'profile/layouts/FooTuner_Colors_Slate.fcl');
 const OUT_FCL_COLORS_WARMTUBE = path.join(ROOT, 'profile/layouts/FooTuner_Colors_WarmTube.fcl');
@@ -234,7 +237,7 @@ function buildColorsOnlyFcl(preset = 'slate') {
     ]);
 }
 
-function buildLayoutDatasetPayload(withESLyric) {
+function buildLayoutDatasetPayload(withESLyric, layoutMode = 'receiver') {
     const headerData = buildJSplitterPanelData(
         'A1000001-4F54-4750-9A01-000000000001',
         'FooTuner Pro Header',
@@ -276,25 +279,71 @@ function buildLayoutDatasetPayload(withESLyric) {
         'themes\\footuner\\js\\pro\\footuner_pro_presets.js'
     );
 
-    const centerStage = buildFlatSplitter([
-        { guid: GUIDS.JSPLITTER, size: 204, locked: true, data: heroData, title: 'Now Playing' },
-        { guid: GUIDS.NG_PLAYLIST, size: 400, locked: false, data: Buffer.alloc(0), title: 'Playlist' },
-    ]);
+    const lyricsTab = withESLyric
+        ? { guid: GUIDS.ESLYRIC, data: Buffer.alloc(0), title: 'LYRICS' }
+        : { guid: GUIDS.JSPLITTER, data: lyricsData, title: 'LYRICS' };
 
-    const rightInspector = buildTabStack([
-        withESLyric
-            ? { guid: GUIDS.ESLYRIC, data: Buffer.alloc(0), title: 'LYRICS' }
-            : { guid: GUIDS.JSPLITTER, data: lyricsData, title: 'LYRICS' },
-        { guid: GUIDS.JSPLITTER, data: artistData, title: 'ARTIST' },
-        { guid: GUIDS.JSPLITTER, data: historyData, title: 'HISTORY' },
-        { guid: GUIDS.JSPLITTER, data: consoleData, title: 'CONSOLE' },
-    ], 0);
+    let middleWorkspace;
+    let presetName = 'FooTuner Pro x64 (Dark)';
+    if (layoutMode === 'lyrics') {
+        presetName = 'FooTuner Pro x64 (Lyrics Focus)';
+        const leftTabs = buildTabStack([
+            { guid: GUIDS.NG_PLAYLIST, data: Buffer.alloc(0), title: 'PLAYLIST' },
+            { guid: GUIDS.JSPLITTER, data: stationsData, title: 'STATIONS' },
+        ], 0);
+        const leftStage = buildFlatSplitter([
+            { guid: GUIDS.JSPLITTER, size: 204, locked: true, data: heroData, title: 'Now Playing' },
+            { guid: GUIDS.TAB_STACK, size: 336, locked: false, data: leftTabs, title: 'Streams' },
+        ]);
+        const wideInspector = buildTabStack([
+            lyricsTab,
+            { guid: GUIDS.JSPLITTER, data: artistData, title: 'ARTIST' },
+            { guid: GUIDS.JSPLITTER, data: historyData, title: 'HISTORY' },
+            { guid: GUIDS.JSPLITTER, data: consoleData, title: 'CONSOLE' },
+        ], 0);
+        middleWorkspace = buildFlatSplitter([
+            { guid: GUIDS.VSPLITTER, size: 680, locked: false, data: leftStage, title: 'Main' },
+            { guid: GUIDS.TAB_STACK, size: 640, locked: false, data: wideInspector, title: 'Reading Pane' },
+        ]);
+    } else if (layoutMode === 'recordings') {
+        presetName = 'FooTuner Pro x64 (Recordings View)';
+        const leftBrowser = buildTabStack([
+            { guid: GUIDS.JSPLITTER, data: historyData, title: 'HISTORY' },
+            { guid: GUIDS.JSPLITTER, data: stationsData, title: 'STATIONS' },
+        ], 0);
+        const centerStage = buildFlatSplitter([
+            { guid: GUIDS.JSPLITTER, size: 204, locked: true, data: heroData, title: 'Now Playing' },
+            { guid: GUIDS.NG_PLAYLIST, size: 400, locked: false, data: Buffer.alloc(0), title: 'Playlist' },
+        ]);
+        const rightTabs = buildTabStack([
+            { guid: GUIDS.JSPLITTER, data: consoleData, title: 'CONSOLE' },
+            { guid: GUIDS.JSPLITTER, data: artistData, title: 'ARTIST' },
+            lyricsTab,
+        ], 0);
+        middleWorkspace = buildFlatSplitter([
+            { guid: GUIDS.TAB_STACK, size: 300, locked: false, data: leftBrowser, title: 'Library' },
+            { guid: GUIDS.VSPLITTER, size: 680, locked: false, data: centerStage, title: 'Main' },
+            { guid: GUIDS.TAB_STACK, size: 340, locked: false, data: rightTabs, title: 'Inspector' },
+        ]);
+    } else {
+        const centerStage = buildFlatSplitter([
+            { guid: GUIDS.JSPLITTER, size: 204, locked: true, data: heroData, title: 'Now Playing' },
+            { guid: GUIDS.NG_PLAYLIST, size: 400, locked: false, data: Buffer.alloc(0), title: 'Playlist' },
+        ]);
 
-    const middleWorkspace = buildFlatSplitter([
-        { guid: GUIDS.JSPLITTER, size: 330, locked: false, data: stationsData, title: 'Stations' },
-        { guid: GUIDS.VSPLITTER, size: 650, locked: false, data: centerStage, title: 'Main' },
-        { guid: GUIDS.TAB_STACK, size: 340, locked: false, data: rightInspector, title: 'Inspector' },
-    ]);
+        const rightInspector = buildTabStack([
+            lyricsTab,
+            { guid: GUIDS.JSPLITTER, data: artistData, title: 'ARTIST' },
+            { guid: GUIDS.JSPLITTER, data: historyData, title: 'HISTORY' },
+            { guid: GUIDS.JSPLITTER, data: consoleData, title: 'CONSOLE' },
+        ], 0);
+
+        middleWorkspace = buildFlatSplitter([
+            { guid: GUIDS.JSPLITTER, size: 330, locked: false, data: stationsData, title: 'Stations' },
+            { guid: GUIDS.VSPLITTER, size: 650, locked: false, data: centerStage, title: 'Main' },
+            { guid: GUIDS.TAB_STACK, size: 340, locked: false, data: rightInspector, title: 'Inspector' },
+        ]);
+    }
 
     const rootTree = buildFlatSplitter([
         { guid: GUIDS.JSPLITTER, size: 60, locked: true, data: headerData, title: 'Header' },
@@ -309,7 +358,7 @@ function buildLayoutDatasetPayload(withESLyric) {
         u32(0),
         u32(1),
         guidToBuf(GUIDS.VSPLITTER),
-        lpStr('FooTuner Pro x64 (Dark)'),
+        lpStr(presetName),
         u32(rootTree.length),
         rootTree,
         u32(presetExtra.length),
@@ -329,7 +378,7 @@ function buildToolbarsDatasetPayload() {
     ]);
 }
 
-function buildFclFile(withESLyric = false) {
+function buildFclFile(withESLyric = false, layoutMode = 'receiver') {
     const requiredPanels = [
         [GUIDS.VSPLITTER, 'Vertical splitter'],
         [GUIDS.HSPLITTER, 'Horizontal splitter'],
@@ -346,7 +395,7 @@ function buildFclFile(withESLyric = false) {
     }
 
     const coloursData = buildColoursDatasetPayload();
-    const layoutData = buildLayoutDatasetPayload(withESLyric);
+    const layoutData = buildLayoutDatasetPayload(withESLyric, layoutMode);
     const toolbarsData = buildToolbarsDatasetPayload();
 
     const datasets = [
@@ -392,3 +441,9 @@ console.log(`Generated Slate colours-only FCL: ${OUT_FCL_COLORS_SLATE} (${slateC
 const warmColorsBuf = buildColorsOnlyFcl('warm_tube');
 fs.writeFileSync(OUT_FCL_COLORS_WARMTUBE, warmColorsBuf);
 console.log(`Generated Warm Tube colours-only FCL: ${OUT_FCL_COLORS_WARMTUBE} (${warmColorsBuf.length} bytes)`);
+const lyricsFclBuf = buildFclFile(false, 'lyrics');
+fs.writeFileSync(OUT_FCL_LYRICS, lyricsFclBuf);
+console.log(`Generated Lyrics Focus FCL: ${OUT_FCL_LYRICS} (${lyricsFclBuf.length} bytes)`);
+const recFclBuf = buildFclFile(false, 'recordings');
+fs.writeFileSync(OUT_FCL_RECORDINGS, recFclBuf);
+console.log(`Generated Recordings View FCL: ${OUT_FCL_RECORDINGS} (${recFclBuf.length} bytes)`);
