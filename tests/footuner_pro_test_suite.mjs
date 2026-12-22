@@ -4860,3 +4860,15 @@ test('The add-a-stream button stays visible in a narrow header', () => {
         env.sandbox.on_script_unload();
     }
 });
+
+test('The installer copies every layout and colour file the app can open', () => {
+    const js = ['header', 'theme'].map(n => fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_' + n + '.js'), 'utf8')).join('\n');
+    const installer = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+    const copied = installer.match(/foreach \(\$fclName in ([^)]*)\)/)[1];
+    const used = new Set(js.match(/FooTuner_\w+\.fcl/g));
+    assert.ok(used.size >= 5);
+    for (const f of used) {
+        assert.ok(copied.includes("'" + f + "'"), 'install.ps1 does not copy ' + f);
+        assert.ok(fs.existsSync(path.join(ROOT, 'profile/layouts', f)), 'missing ' + f);
+    }
+});

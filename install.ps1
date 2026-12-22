@@ -344,7 +344,7 @@ if ((Test-Path $srcTheme) -and ([IO.Path]::GetFullPath($srcTheme).TrimEnd('\') -
 
 $dstLayouts = Join-Path $profileDir 'layouts'
 $dstFcl = Join-Path $dstLayouts 'FooTuner_Pro_x64.fcl'
-foreach ($fclName in 'FooTuner_Pro_x64.fcl', 'FooTuner_Pro_x64_ESLyric.fcl', 'FooTuner_Colors_Slate.fcl', 'FooTuner_Colors_WarmTube.fcl') {
+foreach ($fclName in 'FooTuner_Pro_x64.fcl', 'FooTuner_Pro_x64_ESLyric.fcl', 'FooTuner_Pro_x64_Lyrics.fcl', 'FooTuner_Pro_x64_Recordings.fcl', 'FooTuner_Colors_Slate.fcl', 'FooTuner_Colors_WarmTube.fcl') {
     $srcFcl = Join-Path $SourceRoot "profile\layouts\$fclName"
     $outFcl = Join-Path $dstLayouts $fclName
     if ((Test-Path $srcFcl) -and ([IO.Path]::GetFullPath($srcFcl) -ine [IO.Path]::GetFullPath($outFcl))) {

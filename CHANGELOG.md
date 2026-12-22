@@ -38,7 +38,7 @@ Faster drawing, safer station and preset files, better handling of dead stations
 - foobar2000 still opens its own "Playback error" window for a dead station.
 
 ### Tests
-- 157 automated tests. Dead stations, damaged files, NTS mixtapes and layout switching were also checked in a running foobar2000.
+- 158 automated tests. Dead stations, damaged files, NTS mixtapes and layout switching were also checked in a running foobar2000.
 
 ## [v3.3.0] - 2026-12-20
 
