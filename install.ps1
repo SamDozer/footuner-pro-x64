@@ -437,10 +437,12 @@ if ((Test-Path $smtcSrc) -and (Test-Path $cscExe) -and (Test-Path $winMedia) -an
     }
 }
 
-# Optional: migrate existing classic FooTuner mtags if present and Node.js is installed
+# Optional: migrate existing classic FooTuner mtags if present and Node.js is installed.
+# First install only: the sync rebuilds the whole list, which would drop stations added since.
 $mtagsDir = Join-Path $userDataDir 'mtags'
 $syncScript = Join-Path $SourceRoot 'tools\sync_station_catalog.mjs'
-if ((Test-Path $mtagsDir) -and (Test-Path $syncScript) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+$catalogFile = Join-Path $userDataDir 'stations\stations_catalog.json'
+if (-not (Test-Path $catalogFile) -and (Test-Path $mtagsDir) -and (Test-Path $syncScript) -and (Get-Command node -ErrorAction SilentlyContinue)) {
     Write-Host "[..] Syncing existing stations from user-data\mtags..." -ForegroundColor Cyan
     node $syncScript $fbDir
 }

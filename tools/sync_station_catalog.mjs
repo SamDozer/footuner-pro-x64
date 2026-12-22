@@ -125,8 +125,10 @@ const clean = [...byName.values()].sort((a, b) => {
     return a.name.localeCompare(b.name);
 });
 
+const catalogPath = path.join(stationsDir, 'stations_catalog.json');
+if (fs.existsSync(catalogPath)) fs.copyFileSync(catalogPath, catalogPath + '.bak');
 fs.writeFileSync(
-    path.join(stationsDir, 'stations_catalog.json'),
+    catalogPath,
     JSON.stringify({ version: 2, updatedAt: new Date().toISOString(), count: clean.length, stations: clean }, null, 2),
     'utf8'
 );

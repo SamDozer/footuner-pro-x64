@@ -26,6 +26,7 @@ Faster drawing, safer station and preset files, better handling of dead stations
 
 ### Fixed
 - **A damaged file could wipe your stations or presets.** Stations, presets, the broadcast log and the watchlist are now written to a temporary file first and keep a `.bak` copy. A damaged file is restored from that copy and kept as `.damaged-<time>`. A file that cannot be read is never saved over.
+- **Running Setup again could replace your station list.** If you had classic FooTuner stations and Node.js installed, Setup rebuilt the list from the old ones and dropped stations added since. It now does this only when there is no station list yet.
 - **Dead stations** now show "Connection failed" with RETRY. foobar2000 used to move on to the next station in the playlist, or FooTuner kept retrying.
 - **NTS mixtapes** no longer show the NTS 1 live show.
 - **Station names** replace raw file names such as `fippop-hifi.aac` in the receiver.
@@ -38,7 +39,7 @@ Faster drawing, safer station and preset files, better handling of dead stations
 - foobar2000 still opens its own "Playback error" window for a dead station.
 
 ### Tests
-- 158 automated tests. Dead stations, damaged files, NTS mixtapes and layout switching were also checked in a running foobar2000.
+- 159 automated tests. Dead stations, damaged files, NTS mixtapes and layout switching were also checked in a running foobar2000.
 
 ## [v3.3.0] - 2026-12-20
 

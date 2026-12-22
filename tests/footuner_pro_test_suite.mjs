@@ -4872,3 +4872,18 @@ test('The installer copies every layout and colour file the app can open', () =>
         assert.ok(fs.existsSync(path.join(ROOT, 'profile/layouts', f)), 'missing ' + f);
     }
 });
+
+test('Setup never rebuilds an existing station list, and the sync tool keeps a backup', () => {
+    const installer = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+    assert.match(installer, /if \(-not \(Test-Path \$catalogFile\) -and \(Test-Path \$mtagsDir\)/);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-sync-'));
+    try {
+        const stations = path.join(dir, 'user-data', 'stations');
+        fs.mkdirSync(stations, { recursive: true });
+        fs.writeFileSync(path.join(stations, 'stations_catalog.json'), '{"version":2,"stations":[{"name":"Mine"}]}');
+        execFileSync(process.execPath, [path.join(ROOT, 'tools/sync_station_catalog.mjs'), dir]);
+        assert.match(fs.readFileSync(path.join(stations, 'stations_catalog.json.bak'), 'utf8'), /"Mine"/);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
