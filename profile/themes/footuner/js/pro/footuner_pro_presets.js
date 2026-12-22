@@ -6,7 +6,7 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 const {
     DT_LEFT, DT_CENTER, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
     IDC_ARROW, IDC_HAND, THEME, withAlpha, scalePx, makeFont, makeMonoFont, drawBevelButton, applyThemePreset,
-    getCachedLogo, drawBitmapFit, evalTF, ensureDir, STATIONS_DIR,
+    getCachedLogo, drawBitmapFit, createPaintCache, saveJsonFile, loadJsonFile, evalTF, ensureDir, STATIONS_DIR,
     loadCatalog, findStation, playStation, handleLocationsAdded, urlsMatch, initialsFromName, colorFromString,
 } = FT_PRO;
 
@@ -32,18 +32,26 @@ const fLabelBold = makeFont(11, true);
 const fInit = makeMonoFont(18, true);
 const fPlus = makeMonoFont(18, false);
 
+// All cards without hover; the hovered card or button is drawn on top
+const baseCache = createPaintCache((gr) => paintBase(gr));
+function repaintAll() {
+    baseCache.invalidate();
+    window.Repaint();
+}
+
+let presetsUnreadable = false;
 function loadPresets() {
     let loaded = false;
     try {
-        if (utils.FileTest(PRESETS_PATH, 'e')) {
-            const raw = String(utils.ReadTextFile(PRESETS_PATH) || '').replace(/^\uFEFF/, '');
-            const arr = JSON.parse(raw);
-            if (Array.isArray(arr)) {
-                for (let i = 0; i < TOTAL_SLOTS; i++) presets[i] = arr[i] || null;
-                loaded = true;
-            }
+        const arr = loadJsonFile(PRESETS_PATH, Array.isArray);
+        if (arr) {
+            for (let i = 0; i < TOTAL_SLOTS; i++) presets[i] = arr[i] || null;
+            loaded = true;
         }
-    } catch (e) {}
+    } catch (e) {
+        presetsUnreadable = true; // the file is there: never replace it with the starter presets
+        return;
+    }
 
     // Seed first bank with top stations from catalog if completely empty
     if (!loaded || !presets.some(Boolean)) {
@@ -61,9 +69,10 @@ function loadPresets() {
 }
 
 function savePresets() {
+    if (presetsUnreadable) return;
     try {
         ensureDir(STATIONS_DIR);
-        utils.WriteTextFile(PRESETS_PATH, JSON.stringify(presets, null, 2), false);
+        saveJsonFile(PRESETS_PATH, JSON.stringify(presets, null, 2));
     } catch (e) {}
 }
 
@@ -132,6 +141,13 @@ function on_size(w, h) {
 }
 
 function on_paint(gr) {
+    baseCache.paint(gr, ww, wh);
+    if (!hotZone || ww < 180 || wh < 32) return;
+    if (hotZone.kind === 'slot') drawSlot(gr, hotZone, true);
+    else drawBankButton(gr, hotZone, true);
+}
+
+function paintBase(gr) {
     gr.FillSolidRect(0, 0, ww, wh, THEME.surface1);
     gr.FillSolidRect(0, 0, ww, 1, THEME.borderSoft);
     if (ww < 180 || wh < 32) return;
@@ -141,72 +157,75 @@ function on_paint(gr) {
     gr.SetSmoothingMode(0);
     for (let i = 0; i < bankZones.length; i++) {
         const z = bankZones[i];
-        const isHot = hotZone && hotZone.kind === z.kind;
         if (z.kind === 'bank_label') {
             gr.FillSolidRect(z.x, z.y, z.w, z.h, THEME.canvas);
             gr.DrawRect(z.x, z.y, z.w - 1, z.h - 1, 1, THEME.border);
             gr.GdiDrawText(z.label, fBank, THEME.amber, z.x, z.y, z.w, z.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         } else {
-            drawBevelButton(gr, z.x, z.y, z.w, z.h, isHot ? THEME.surface3 : THEME.surface2, isHot ? THEME.textMuted : THEME.border, false, null);
-            gr.GdiDrawText(z.label, fBank, isHot ? THEME.textPrimary : THEME.textSecondary, z.x, z.y, z.w, z.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            drawBankButton(gr, z, false);
         }
     }
 
     // 2. Vintage numbered receiver preset push-buttons (large logos + engraved slot number + top LED bar)
-    for (let i = 0; i < slotZones.length; i++) {
-        const z = slotZones[i];
-        const p = presets[z.slotIndex];
-        const isHot = hotZone && hotZone.kind === 'slot' && hotZone.slotIndex === z.slotIndex;
-        const isActive = !!(p && activeUrl && p.url && urlsMatch(p.url, activeUrl));
+    for (let i = 0; i < slotZones.length; i++) drawSlot(gr, slotZones[i], false);
+}
 
-        const bg = isActive ? THEME.surfaceActive : (isHot ? THEME.surface3 : (p ? THEME.surface2 : THEME.canvas));
-        const bd = isActive ? THEME.accent : (isHot ? THEME.textMuted : (p ? THEME.border : THEME.borderSoft));
-        drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, bd, !!isActive, isActive ? THEME.accent : null);
+function drawBankButton(gr, z, isHot) {
+    drawBevelButton(gr, z.x, z.y, z.w, z.h, isHot ? THEME.surface3 : THEME.surface2, isHot ? THEME.textMuted : THEME.border, false, null);
+    gr.GdiDrawText(z.label, fBank, isHot ? THEME.textPrimary : THEME.textSecondary, z.x, z.y, z.w, z.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
 
-        const numStr = String(z.slotIndex + 1).padStart(2, '0');
-        if (!p) {
-            if (z.w >= scalePx(54) && z.h >= scalePx(48)) {
-                gr.GdiDrawText(numStr, fSlotNum, THEME.textMuted, z.x + scalePx(5), z.y + scalePx(4), scalePx(22), scalePx(14), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            }
-            gr.GdiDrawText('+', fPlus, isHot ? THEME.amber : THEME.textMuted, z.x, z.y, z.w, z.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            continue;
-        }
+function drawSlot(gr, z, isHot) {
+    const p = presets[z.slotIndex];
+    const isActive = !!(p && activeUrl && p.url && urlsMatch(p.url, activeUrl));
 
-        const showLabel = z.h >= scalePx(48) && z.w >= scalePx(54);
-        const labelH = showLabel ? scalePx(22) : 0;
-        const iconSz = Math.max(16, Math.min(scalePx(58), z.h - labelH - scalePx(14), z.w - scalePx(14)));
-        const ix = z.x + Math.floor((z.w - iconSz) / 2);
-        const iy = showLabel ? z.y + scalePx(7) : z.y + Math.floor((z.h - iconSz) / 2);
-        const innerSz = Math.max(8, iconSz - 4);
-        const logoEntry = getCachedLogo(logoCache, p.logo, innerSz, innerSz);
+    const bg = isActive ? THEME.surfaceActive : (isHot ? THEME.surface3 : (p ? THEME.surface2 : THEME.canvas));
+    const bd = isActive ? THEME.accent : (isHot ? THEME.textMuted : (p ? THEME.border : THEME.borderSoft));
+    drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, bd, !!isActive, isActive ? THEME.accent : null);
 
-        if (logoEntry) {
-            gr.FillSolidRect(ix - 1, iy - 1, iconSz + 2, iconSz + 2, THEME.canvas);
-            gr.DrawRect(ix - 1, iy - 1, iconSz + 1, iconSz + 1, 1, isActive ? THEME.accent : THEME.border);
-            drawBitmapFit(gr, logoEntry, ix + 2, iy + 2, innerSz, innerSz);
-        } else {
-            const c = colorFromString(p.name);
-            gr.FillSolidRect(ix, iy, iconSz, iconSz, THEME.canvas);
-            gr.DrawRect(ix, iy, iconSz - 1, iconSz - 1, 1, withAlpha(c, 150));
-            gr.GdiDrawText(initialsFromName(p.name), fInit, c, ix, iy, iconSz, iconSz, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-
-        // Draw slot number cleanly after logo: open margin when wide, crisp dark corner tag when compact (never clipped)
+    const numStr = String(z.slotIndex + 1).padStart(2, '0');
+    if (!p) {
         if (z.w >= scalePx(54) && z.h >= scalePx(48)) {
-            const tagW = scalePx(20), tagH = scalePx(14);
-            if (ix < z.x + scalePx(26)) {
-                gr.FillSolidRect(z.x + 3, z.y + 4, tagW, tagH, THEME.canvas);
-                gr.DrawRect(z.x + 3, z.y + 4, tagW - 1, tagH - 1, 1, isActive ? THEME.accent : THEME.border);
-                gr.GdiDrawText(numStr, fSlotNum, isActive ? THEME.accent : THEME.textSecondary, z.x + 3, z.y + 4, tagW, tagH, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            } else {
-                gr.GdiDrawText(numStr, fSlotNum, isActive ? THEME.accent : THEME.textSecondary, z.x + scalePx(5), z.y + scalePx(4), scalePx(22), tagH, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            }
+            gr.GdiDrawText(numStr, fSlotNum, THEME.textMuted, z.x + scalePx(5), z.y + scalePx(4), scalePx(22), scalePx(14), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         }
+        gr.GdiDrawText('+', fPlus, isHot ? THEME.amber : THEME.textMuted, z.x, z.y, z.w, z.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        return;
+    }
 
-        if (showLabel) {
-            gr.GdiDrawText(p.name, isActive || isHot ? fLabelBold : fLabel, isActive ? THEME.accent : (isHot ? THEME.textPrimary : THEME.textSecondary),
-                z.x + 4, iy + iconSz + 3, z.w - 8, Math.max(12, z.h - (iconSz + 11)), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    const showLabel = z.h >= scalePx(48) && z.w >= scalePx(54);
+    const labelH = showLabel ? scalePx(22) : 0;
+    const iconSz = Math.max(16, Math.min(scalePx(58), z.h - labelH - scalePx(14), z.w - scalePx(14)));
+    const ix = z.x + Math.floor((z.w - iconSz) / 2);
+    const iy = showLabel ? z.y + scalePx(7) : z.y + Math.floor((z.h - iconSz) / 2);
+    const innerSz = Math.max(8, iconSz - 4);
+    const logoEntry = getCachedLogo(logoCache, p.logo, innerSz, innerSz);
+
+    if (logoEntry) {
+        gr.FillSolidRect(ix - 1, iy - 1, iconSz + 2, iconSz + 2, THEME.canvas);
+        gr.DrawRect(ix - 1, iy - 1, iconSz + 1, iconSz + 1, 1, isActive ? THEME.accent : THEME.border);
+        drawBitmapFit(gr, logoEntry, ix + 2, iy + 2, innerSz, innerSz);
+    } else {
+        const c = colorFromString(p.name);
+        gr.FillSolidRect(ix, iy, iconSz, iconSz, THEME.canvas);
+        gr.DrawRect(ix, iy, iconSz - 1, iconSz - 1, 1, withAlpha(c, 150));
+        gr.GdiDrawText(initialsFromName(p.name), fInit, c, ix, iy, iconSz, iconSz, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    // Draw slot number cleanly after logo: open margin when wide, crisp dark corner tag when compact (never clipped)
+    if (z.w >= scalePx(54) && z.h >= scalePx(48)) {
+        const tagW = scalePx(20), tagH = scalePx(14);
+        if (ix < z.x + scalePx(26)) {
+            gr.FillSolidRect(z.x + 3, z.y + 4, tagW, tagH, THEME.canvas);
+            gr.DrawRect(z.x + 3, z.y + 4, tagW - 1, tagH - 1, 1, isActive ? THEME.accent : THEME.border);
+            gr.GdiDrawText(numStr, fSlotNum, isActive ? THEME.accent : THEME.textSecondary, z.x + 3, z.y + 4, tagW, tagH, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        } else {
+            gr.GdiDrawText(numStr, fSlotNum, isActive ? THEME.accent : THEME.textSecondary, z.x + scalePx(5), z.y + scalePx(4), scalePx(22), tagH, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         }
+    }
+
+    if (showLabel) {
+        gr.GdiDrawText(p.name, isActive || isHot ? fLabelBold : fLabel, isActive ? THEME.accent : (isHot ? THEME.textPrimary : THEME.textSecondary),
+            z.x + 4, iy + iconSz + 3, z.w - 8, Math.max(12, z.h - (iconSz + 11)), DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
 }
 
@@ -234,7 +253,7 @@ function pinCurrentToSlot(slotIndex) {
         presets[slotIndex] = { name: name, url: url, m3u8: '', logo: '' };
     }
     savePresets();
-    window.Repaint();
+    repaintAll();
 }
 
 function repaintZone(z) {
@@ -276,8 +295,8 @@ function buildPresetTooltip(z) {
 
 function on_mouse_move(x, y) {
     const h = hitAt(x, y);
-    setPresetTooltip(buildPresetTooltip(h));
     if (zoneKey(h) !== zoneKey(hotZone)) {
+        setPresetTooltip(buildPresetTooltip(h));
         const prev = hotZone;
         hotZone = h;
         window.SetCursor(h ? IDC_HAND : IDC_ARROW);
@@ -310,14 +329,14 @@ function on_mouse_lbtn_up(x, y, mask) {
         const maxPages = Math.max(1, Math.ceil(TOTAL_SLOTS / pageSize));
         bankIdx = (bankIdx + maxPages - 1) % maxPages;
         computeLayout();
-        window.Repaint();
+        repaintAll();
         return;
     }
     if (z.kind === 'next_bank') {
         const maxPages = Math.max(1, Math.ceil(TOTAL_SLOTS / pageSize));
         bankIdx = (bankIdx + 1) % maxPages;
         computeLayout();
-        window.Repaint();
+        repaintAll();
         return;
     }
     if (z.kind === 'slot') {
@@ -348,12 +367,12 @@ function on_mouse_rbtn_up(x, y) {
     else if (c === 2 && z && presets[z.slotIndex]) {
         try {
             const nm = utils.InputBox(window.ID, 'Preset label:', 'Rename Preset', presets[z.slotIndex].name, true);
-            if (nm && nm.trim()) { presets[z.slotIndex].name = nm.trim(); savePresets(); window.Repaint(); }
+            if (nm && nm.trim()) { presets[z.slotIndex].name = nm.trim(); savePresets(); repaintAll(); }
         } catch (e) {}
     } else if (c === 3 && z) {
         presets[z.slotIndex] = null;
         savePresets();
-        window.Repaint();
+        repaintAll();
     } else if (c === 4) {
         window.ShowConfigure();
     }
@@ -379,12 +398,12 @@ function on_notify_data(name, info) {
     if (name === 'footuner_reload_stations') {
         syncPresetLogos(true);
         logoCache.clear();
-        window.Repaint();
+        repaintAll();
         return;
     }
     if (name === 'footuner_theme_changed') {
         applyThemePreset(info, false);
-        window.Repaint();
+        repaintAll();
         return;
     }
     if (name === 'footuner_pin_preset' && info) {
@@ -394,17 +413,17 @@ function on_notify_data(name, info) {
             if (target < 0) target = 0;
             presets[target] = { name: st.name, url: st.url, m3u8: st.m3u8, logo: st.logo };
             savePresets();
-            window.Repaint();
+            repaintAll();
         } catch (e) {}
     }
 }
 
-function on_playback_new_track() { syncActive(); window.Repaint(); }
+function on_playback_new_track() { syncActive(); repaintAll(); }
 function on_playback_stop(reason) {
     if (reason === 0 || reason === 3) FT_PRO.supersedePlayback();
     if (reason === 2) return;
     syncActive();
-    window.Repaint();
+    repaintAll();
 }
 function on_locations_added(taskId, handles) { handleLocationsAdded(taskId, handles); }
 function on_script_unload() { setPresetTooltip(''); logoCache.clear(); }

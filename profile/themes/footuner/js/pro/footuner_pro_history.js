@@ -6,7 +6,7 @@ include(fb.ProfilePath + 'themes\\footuner\\js\\pro\\footuner_pro_theme.js');
 const {
     DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
     IDC_ARROW, IDC_HAND, THEME, scalePx, makeFont, makeMonoFont, drawBevelButton, applyThemePreset,
-    safePushClip, safePopClip, evalTF,
+    safePushClip, safePopClip, createPaintCache, saveJsonFile, loadJsonFile, evalTF,
     findStation, ensureDir, openUrlExternal, youtubeSearchUrl, openSpotifySearch, splitIcyArtistTitle, isStationNameArtist, classifyRadioMeta,
     loadWatchlist, addWatchEntry, removeWatchEntry, matchWatchlist, STATIONS_DIR,
 } = FT_PRO;
@@ -50,6 +50,13 @@ let exportRect = { x: 0, y: scalePx(10), w: scalePx(58), h: scalePx(24) };
 let watchRect = { x: 0, y: scalePx(10), w: scalePx(54), h: scalePx(24) };
 let chartsRect = { x: 0, y: scalePx(10), w: scalePx(40), h: scalePx(24) };
 
+// Everything without hover states; the hovered row and buttons are drawn on top
+const baseCache = createPaintCache((gr) => paintBase(gr));
+function repaintAll() {
+    baseCache.invalidate();
+    window.Repaint();
+}
+
 function parseHHMMToMin(s) {
     const m = String(s || '').trim().match(/^(\d{1,2}):(\d{2})$/);
     if (!m) return -1;
@@ -70,14 +77,14 @@ function setTimeFilter(hhmm) {
     }
     scrollY = 0;
     clampScroll();
-    window.Repaint();
+    repaintAll();
 }
 
 function toggleChartsMode() {
     chartsMode = !chartsMode;
     scrollY = 0;
     clampScroll();
-    window.Repaint();
+    repaintAll();
 }
 
 function rebuildPlayCounts() {
@@ -148,21 +155,22 @@ function getVisibleEntries() {
     return list;
 }
 
+let historyUnreadable = false;
 function loadHistory() {
     try {
-        if (utils.FileTest(HISTORY_FILE, 'e')) {
-            const raw = String(utils.ReadTextFile(HISTORY_FILE) || '').replace(/^\uFEFF/, '');
-            const arr = JSON.parse(raw);
-            if (Array.isArray(arr)) entries = arr.slice(0, MAX_HISTORY_ENTRIES);
-        }
-    } catch (e) {}
+        const arr = loadJsonFile(HISTORY_FILE, Array.isArray);
+        if (arr) entries = arr.slice(0, MAX_HISTORY_ENTRIES);
+    } catch (e) {
+        historyUnreadable = true; // the file is there: never save over it
+    }
     rebuildPlayCounts();
 }
 
 function saveHistory() {
+    if (historyUnreadable) return;
     try {
         ensureDir(STATIONS_DIR);
-        utils.WriteTextFile(HISTORY_FILE, JSON.stringify(entries.slice(0, MAX_HISTORY_ENTRIES), null, 2), false);
+        saveJsonFile(HISTORY_FILE, JSON.stringify(entries.slice(0, MAX_HISTORY_ENTRIES), null, 2));
     } catch (e) {}
 }
 
@@ -233,7 +241,7 @@ function recordTrackEntry(effArtist, effTitle, stationName) {
     if (entries.length > MAX_HISTORY_ENTRIES) entries.length = MAX_HISTORY_ENTRIES;
     rebuildPlayCounts();
     saveHistory();
-    window.Repaint();
+    repaintAll();
     return true;
 }
 
@@ -331,58 +339,88 @@ function getRowMetrics(i, visCount) {
 
 const panelScroll = FT_PRO.createScrollbar(value => {
     scrollY = value;
+    baseCache.invalidate();
 });
 
 function on_paint(gr) {
+    baseCache.paint(gr, ww, wh);
     panelScroll.reset();
+    if (ww < 60 || wh < 60) return;
+    drawHeaderButtons(gr, true);
+
+    const viewH = wh - LIST_TOP;
+    if (viewH <= 10) return;
+    const rows = chartsMode ? buildChartRows() : getVisibleEntries();
+    if (!rows.length) return;
+    const totalH = rows.length * (chartsMode ? CHART_ROW_H : ROW_H);
+    if (rows[hotIdx]) {
+        const clipped = safePushClip(gr, 0, LIST_TOP, ww, viewH);
+        try {
+            if (chartsMode) drawChartRow(gr, rows, hotIdx, true);
+            else drawEntry(gr, rows, hotIdx, true);
+        } finally {
+            safePopClip(gr, clipped);
+        }
+    }
+    if (totalH > viewH) panelScroll.draw(gr, ww, LIST_TOP, viewH, viewH, totalH, scrollY);
+}
+
+// The title and the TOP, WATCH and EXPORT buttons. hotOnly draws just the hovered button.
+function drawHeaderButtons(gr, hotOnly) {
+    const watchCount = loadWatchlist(false).length;
+    const showExport = ww >= scalePx(190);
+    const showWatch = ww >= scalePx(245);
+    const showCharts = ww >= scalePx(295);
+    if (!hotOnly) {
+        const titleRight = showCharts ? (chartsRect.x - 8) : (showWatch ? (watchRect.x - 8) : (showExport ? (exportRect.x - 8) : (ww - 10)));
+        const titleW = Math.max(20, titleRight - 14);
+        const hdrLabel = chartsMode ? 'AIRPLAY CHARTS' : (filterText ? ('LOG: ' + filterText) : (timeFilterLabel ? ('AT ~' + timeFilterLabel) : 'BROADCAST LOG'));
+        gr.GdiDrawText(hdrLabel, fSec, (chartsMode || filterText || timeFilterLabel) ? THEME.amber : THEME.textSecondary, 12, scalePx(10), titleW, scalePx(24), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+    if (showCharts && (!hotOnly || hotCharts)) {
+        drawBevelButton(
+            gr,
+            chartsRect.x, chartsRect.y, chartsRect.w, chartsRect.h,
+            chartsMode ? THEME.surfaceActive : (hotOnly ? THEME.surface3 : THEME.surface2),
+            chartsMode ? THEME.accent : (hotOnly ? THEME.textSecondary : THEME.border),
+            chartsMode,
+            chartsMode ? THEME.accent : null
+        );
+        gr.GdiDrawText('TOP', fBtn, chartsMode ? THEME.accent : (hotOnly ? THEME.textPrimary : THEME.textSecondary), chartsRect.x, chartsRect.y, chartsRect.w, chartsRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    if (showWatch && (!hotOnly || hotWatch)) {
+        drawBevelButton(
+            gr,
+            watchRect.x, watchRect.y, watchRect.w, watchRect.h,
+            hotOnly ? THEME.surface3 : (watchCount ? THEME.surfaceActive : THEME.surface2),
+            watchCount ? THEME.amber : (hotOnly ? THEME.textSecondary : THEME.border),
+            false,
+            watchCount ? THEME.amber : null
+        );
+        gr.GdiDrawText(watchCount ? ('\u2605 ' + watchCount) : 'WATCH', fBtn, watchCount ? THEME.amber : (hotOnly ? THEME.textPrimary : THEME.textSecondary), watchRect.x, watchRect.y, watchRect.w, watchRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    if (showExport && (!hotOnly || hotExport)) {
+        drawBevelButton(
+            gr,
+            exportRect.x, exportRect.y, exportRect.w, exportRect.h,
+            hotOnly ? THEME.surface3 : THEME.surface2,
+            hotOnly ? THEME.textSecondary : THEME.border,
+            false,
+            null
+        );
+        gr.GdiDrawText('EXPORT', fBtn, hotOnly ? THEME.textPrimary : THEME.textSecondary, exportRect.x, exportRect.y, exportRect.w, exportRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+}
+
+function paintBase(gr) {
     gr.FillSolidRect(0, 0, ww, wh, THEME.surface1);
     if (ww < 60 || wh < 60) return;
 
     const vis = getVisibleEntries();
-    const watchCount = loadWatchlist(false).length;
 
     // 1. Header drawn ONCE cleanly (Title + TOP + WATCH + EXPORT buttons)
     gr.SetSmoothingMode(0);
-    const showExport = ww >= scalePx(190);
-    const showWatch = ww >= scalePx(245);
-    const showCharts = ww >= scalePx(295);
-    const titleRight = showCharts ? (chartsRect.x - 8) : (showWatch ? (watchRect.x - 8) : (showExport ? (exportRect.x - 8) : (ww - 10)));
-    const titleW = Math.max(20, titleRight - 14);
-    const hdrLabel = chartsMode ? 'AIRPLAY CHARTS' : (filterText ? ('LOG: ' + filterText) : (timeFilterLabel ? ('AT ~' + timeFilterLabel) : 'BROADCAST LOG'));
-    gr.GdiDrawText(hdrLabel, fSec, (chartsMode || filterText || timeFilterLabel) ? THEME.amber : THEME.textSecondary, 12, scalePx(10), titleW, scalePx(24), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    if (showCharts) {
-        drawBevelButton(
-            gr,
-            chartsRect.x, chartsRect.y, chartsRect.w, chartsRect.h,
-            chartsMode ? THEME.surfaceActive : (hotCharts ? THEME.surface3 : THEME.surface2),
-            chartsMode ? THEME.accent : (hotCharts ? THEME.textSecondary : THEME.border),
-            chartsMode,
-            chartsMode ? THEME.accent : null
-        );
-        gr.GdiDrawText('TOP', fBtn, chartsMode ? THEME.accent : (hotCharts ? THEME.textPrimary : THEME.textSecondary), chartsRect.x, chartsRect.y, chartsRect.w, chartsRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    }
-    if (showWatch) {
-        drawBevelButton(
-            gr,
-            watchRect.x, watchRect.y, watchRect.w, watchRect.h,
-            hotWatch ? THEME.surface3 : (watchCount ? THEME.surfaceActive : THEME.surface2),
-            watchCount ? THEME.amber : (hotWatch ? THEME.textSecondary : THEME.border),
-            false,
-            watchCount ? THEME.amber : null
-        );
-        gr.GdiDrawText(watchCount ? ('\u2605 ' + watchCount) : 'WATCH', fBtn, watchCount ? THEME.amber : (hotWatch ? THEME.textPrimary : THEME.textSecondary), watchRect.x, watchRect.y, watchRect.w, watchRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    }
-    if (showExport) {
-        drawBevelButton(
-            gr,
-            exportRect.x, exportRect.y, exportRect.w, exportRect.h,
-            hotExport ? THEME.surface3 : THEME.surface2,
-            hotExport ? THEME.textSecondary : THEME.border,
-            false,
-            null
-        );
-        gr.GdiDrawText('EXPORT', fBtn, hotExport ? THEME.textPrimary : THEME.textSecondary, exportRect.x, exportRect.y, exportRect.w, exportRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    }
+    drawHeaderButtons(gr, false);
     gr.FillSolidRect(0, HEADER_H - 1, ww, 1, THEME.borderSoft);
 
     // 2. Slim "Today in Numbers" Stats Strip
@@ -401,35 +439,11 @@ function on_paint(gr) {
             gr.GdiDrawText('Listen to radio tracks to build local Top 10 charts', fSub, THEME.textSecondary, 12, LIST_TOP + scalePx(24), Math.max(20, ww - 24), scalePx(24), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             return;
         }
-        const totalCH = cRows.length * CHART_ROW_H;
-        const hasCScroll = totalCH > viewH;
-        const barMaxW = Math.max(40, ww - (hasCScroll ? 28 : 20));
         const clippedC = safePushClip(gr, 0, LIST_TOP, ww, viewH);
         try {
-            for (let i = 0; i < cRows.length; i++) {
-                const r = cRows[i];
-                const ry = LIST_TOP + i * CHART_ROW_H - scrollY;
-                if (ry + CHART_ROW_H < LIST_TOP || ry > wh) continue;
-                if (r.kind === 'sec') {
-                    gr.GdiDrawText(r.label, fSec, THEME.amber, 12, ry + 4, barMaxW, CHART_ROW_H - 8, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                } else {
-                    const isHot = (i === hotIdx);
-                    const bx = 10, bw = barMaxW, bh = CHART_ROW_H - 6, by = ry + 3;
-                    gr.FillSolidRect(bx, by, bw, bh, isHot ? THEME.surface2 : THEME.surface1);
-                    gr.DrawRect(bx, by, bw - 1, bh - 1, 1, isHot ? THEME.textMuted : THEME.borderSoft);
-                    const fillW = Math.max(4, Math.round((bw - 4) * r.ratio));
-                    gr.FillSolidRect(bx + 2, by + bh - 4, fillW, 2, r.kind === 'song' ? THEME.accent : THEME.amber);
-                    const cntStr = '\u00D7' + r.count;
-                    const cntW = scalePx(32);
-                    gr.GdiDrawText(r.rank + '. ' + r.label, fSub, THEME.textPrimary, bx + 8, by, Math.max(20, bw - cntW - 14), bh - 3, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-                    gr.GdiDrawText(cntStr, fBtn, r.kind === 'song' ? THEME.accent : THEME.amber, bx + bw - cntW - 6, by, cntW, bh - 3, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-                }
-            }
+            for (let i = 0; i < cRows.length; i++) drawChartRow(gr, cRows, i, false);
         } finally {
             safePopClip(gr, clippedC);
-        }
-        if (hasCScroll) {
-            panelScroll.draw(gr, ww, LIST_TOP, viewH, viewH, totalCH, scrollY);
         }
         return;
     }
@@ -442,58 +456,74 @@ function on_paint(gr) {
 
     const start = Math.max(0, Math.floor(scrollY / ROW_H));
     const end = Math.min(vis.length - 1, Math.ceil((scrollY + viewH) / ROW_H));
-    const hasScroll = vis.length * ROW_H > viewH;
 
     // 3. Clipped scrollable list
     const clipped = safePushClip(gr, 0, LIST_TOP, ww, viewH);
     try {
-        for (let i = start; i <= end; i++) {
-            const e = vis[i];
-            const rm = getRowMetrics(i, vis.length);
-            if (rm.ry + ROW_H < LIST_TOP || rm.ry > wh) continue;
-            const { cx, cy, cw, ch, showYt, ytW, ytRect } = rm;
-            const isTop = (i === 0 && !filterText && !timeFilterLabel);
-            const isHot = (i === hotIdx);
-            const isWatched = !!matchWatchlist(e.artist, e.title);
-            const plays = getPlayCount(e.artist, e.title);
-            gr.SetSmoothingMode(0);
-            gr.FillSolidRect(cx, cy, cw, ch, isTop ? THEME.surfaceActive : (isHot ? THEME.surface2 : THEME.surface1));
-            gr.DrawRect(cx, cy, cw - 1, ch - 1, 1, isWatched ? THEME.amber : (isTop ? THEME.accent : (isHot ? THEME.textMuted : THEME.borderSoft)));
-            if (isWatched) gr.FillSolidRect(cx, cy, 3, ch, THEME.amber);
-            else if (isTop) gr.FillSolidRect(cx, cy, 3, ch, THEME.accent);
-
-            const timeW = scalePx(40);
-            const cntLabel = plays > 1 ? ('\u00D7' + plays) : '';
-            const cntW = cntLabel ? scalePx(26) : 0;
-            const rightMetaW = (cw >= 80 ? (timeW + cntW + 4) : 0) + (showYt ? (ytW + 6) : 0);
-            const rowTitleW = Math.max(16, cw - rightMetaW - 18);
-
-            const displayTitle = isWatched ? ('\u2605 ' + e.title) : e.title;
-            gr.GdiDrawText(displayTitle, fTitle, isWatched ? THEME.amber : (isTop ? THEME.accent : THEME.textPrimary), cx + 10, cy + scalePx(6), rowTitleW, scalePx(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-            if (cw >= 80) {
-                const timeX = showYt ? (cx + cw - ytW - timeW - 10) : (cx + cw - timeW - 8);
-                gr.GdiDrawText(e.time, fTime, THEME.textMuted, timeX, cy + scalePx(6), timeW, scalePx(20), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-                if (cntLabel) {
-                    gr.GdiDrawText(cntLabel, fBtn, THEME.amber, timeX - cntW - 2, cy + scalePx(6), cntW, scalePx(20), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-                }
-            }
-            if (ytRect) {
-                const ytHot = (hotYtIdx === i);
-                drawBevelButton(gr, ytRect.x, ytRect.y, ytRect.w, ytRect.h, ytHot ? THEME.surface3 : THEME.surface2, ytHot ? THEME.danger : THEME.border, false, null);
-                gr.GdiDrawText('YT', fBtn, ytHot ? THEME.textPrimary : THEME.textSecondary, ytRect.x, ytRect.y, ytRect.w, ytRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            }
-
-            const subW = Math.max(16, cw - (showYt ? (ytW + 22) : 20));
-            gr.GdiDrawText(e.artist + '  \u00B7  ' + e.station, fSub, THEME.textSecondary, cx + 10, cy + scalePx(29), subW, scalePx(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-        }
+        for (let i = start; i <= end; i++) drawEntry(gr, vis, i, false);
     } finally {
         safePopClip(gr, clipped);
     }
+}
 
-    if (hasScroll) {
-        const totalH = vis.length * ROW_H;
-        panelScroll.draw(gr, ww, LIST_TOP, viewH, viewH, totalH, scrollY);
+function drawChartRow(gr, rows, i, isHot) {
+    const r = rows[i];
+    const hasScroll = rows.length * CHART_ROW_H > wh - LIST_TOP;
+    const barMaxW = Math.max(40, ww - (hasScroll ? 28 : 20));
+    const ry = LIST_TOP + i * CHART_ROW_H - scrollY;
+    if (ry + CHART_ROW_H < LIST_TOP || ry > wh) return;
+    if (r.kind === 'sec') {
+        gr.GdiDrawText(r.label, fSec, THEME.amber, 12, ry + 4, barMaxW, CHART_ROW_H - 8, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    } else {
+        const bx = 10, bw = barMaxW, bh = CHART_ROW_H - 6, by = ry + 3;
+        gr.FillSolidRect(bx, by, bw, bh, isHot ? THEME.surface2 : THEME.surface1);
+        gr.DrawRect(bx, by, bw - 1, bh - 1, 1, isHot ? THEME.textMuted : THEME.borderSoft);
+        const fillW = Math.max(4, Math.round((bw - 4) * r.ratio));
+        gr.FillSolidRect(bx + 2, by + bh - 4, fillW, 2, r.kind === 'song' ? THEME.accent : THEME.amber);
+        const cntStr = '\u00D7' + r.count;
+        const cntW = scalePx(32);
+        gr.GdiDrawText(r.rank + '. ' + r.label, fSub, THEME.textPrimary, bx + 8, by, Math.max(20, bw - cntW - 14), bh - 3, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        gr.GdiDrawText(cntStr, fBtn, r.kind === 'song' ? THEME.accent : THEME.amber, bx + bw - cntW - 6, by, cntW, bh - 3, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     }
+}
+
+function drawEntry(gr, vis, i, isHot) {
+    const e = vis[i];
+    const rm = getRowMetrics(i, vis.length);
+    if (rm.ry + ROW_H < LIST_TOP || rm.ry > wh) return;
+    const { cx, cy, cw, ch, showYt, ytW, ytRect } = rm;
+    const isTop = (i === 0 && !filterText && !timeFilterLabel);
+    const isWatched = !!matchWatchlist(e.artist, e.title);
+    const plays = getPlayCount(e.artist, e.title);
+    gr.SetSmoothingMode(0);
+    gr.FillSolidRect(cx, cy, cw, ch, isTop ? THEME.surfaceActive : (isHot ? THEME.surface2 : THEME.surface1));
+    gr.DrawRect(cx, cy, cw - 1, ch - 1, 1, isWatched ? THEME.amber : (isTop ? THEME.accent : (isHot ? THEME.textMuted : THEME.borderSoft)));
+    if (isWatched) gr.FillSolidRect(cx, cy, 3, ch, THEME.amber);
+    else if (isTop) gr.FillSolidRect(cx, cy, 3, ch, THEME.accent);
+
+    const timeW = scalePx(40);
+    const cntLabel = plays > 1 ? ('\u00D7' + plays) : '';
+    const cntW = cntLabel ? scalePx(26) : 0;
+    const rightMetaW = (cw >= 80 ? (timeW + cntW + 4) : 0) + (showYt ? (ytW + 6) : 0);
+    const rowTitleW = Math.max(16, cw - rightMetaW - 18);
+
+    const displayTitle = isWatched ? ('\u2605 ' + e.title) : e.title;
+    gr.GdiDrawText(displayTitle, fTitle, isWatched ? THEME.amber : (isTop ? THEME.accent : THEME.textPrimary), cx + 10, cy + scalePx(6), rowTitleW, scalePx(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    if (cw >= 80) {
+        const timeX = showYt ? (cx + cw - ytW - timeW - 10) : (cx + cw - timeW - 8);
+        gr.GdiDrawText(e.time, fTime, THEME.textMuted, timeX, cy + scalePx(6), timeW, scalePx(20), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        if (cntLabel) {
+            gr.GdiDrawText(cntLabel, fBtn, THEME.amber, timeX - cntW - 2, cy + scalePx(6), cntW, scalePx(20), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        }
+    }
+    if (ytRect) {
+        const ytHot = isHot && hotYtIdx === i;
+        drawBevelButton(gr, ytRect.x, ytRect.y, ytRect.w, ytRect.h, ytHot ? THEME.surface3 : THEME.surface2, ytHot ? THEME.danger : THEME.border, false, null);
+        gr.GdiDrawText('YT', fBtn, ytHot ? THEME.textPrimary : THEME.textSecondary, ytRect.x, ytRect.y, ytRect.w, ytRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    const subW = Math.max(16, cw - (showYt ? (ytW + 22) : 20));
+    gr.GdiDrawText(e.artist + '  \u00B7  ' + e.station, fSub, THEME.textSecondary, cx + 10, cy + scalePx(29), subW, scalePx(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 }
 
 function rowAt(y) {
@@ -545,13 +575,13 @@ function showWatchlistMenu(x, y) {
             const term = utils.InputBox(window.ID, 'Artist or song title to alert when it airs on any station:', 'FooTuner Pro - Watchlist Alert', '', true);
             if (term && String(term).trim()) {
                 if (addWatchEntry(term)) window.NotifyOthers('notify', 'Watching: ' + String(term).trim());
-                window.Repaint();
+                repaintAll();
             }
         } else if (c >= 100 && c < 100 + list.length) {
             const rem = list[c - 100];
             removeWatchEntry(rem);
             window.NotifyOthers('notify', 'Removed watch: ' + rem);
-            window.Repaint();
+            repaintAll();
         }
     
         });} catch (e) {}
@@ -652,7 +682,7 @@ function on_mouse_lbtn_up(x, y) {
             chartsMode = false;
             scrollY = 0;
             clampScroll();
-            window.Repaint();
+            repaintAll();
         }
         return;
     }
@@ -667,13 +697,15 @@ function on_mouse_lbtn_up(x, y) {
 }
 
 function on_mouse_wheel(step) {
+    const before = scrollY;
     scrollY -= step * ROW_H;
     clampScroll();
+    if (scrollY === before) return;
     if (lastMouseY >= 0) {
         hotIdx = rowAt(lastMouseY);
         hotYtIdx = ytIdxAt(lastMouseX, lastMouseY);
     }
-    window.Repaint();
+    repaintAll();
 }
 
 function on_mouse_rbtn_up(x, y) {
@@ -708,14 +740,14 @@ function on_mouse_rbtn_up(x, y) {
         lookupHistorySpotify(idx);
     } else if (c === 7 && row) {
         if (addWatchEntry(row.artist)) window.NotifyOthers('notify', 'Watching artist: ' + row.artist);
-        window.Repaint();
+        repaintAll();
     } else if (c === 8) {
         try {
             const q = utils.InputBox(window.ID, 'Filter broadcast log by artist, title, or station (blank to clear):', 'FooTuner Pro - Filter History', filterText, true);
             filterText = String(q || '').trim();
             scrollY = 0;
             clampScroll();
-            window.Repaint();
+            repaintAll();
         } catch (e) {}
     } else if (c === 12) {
         toggleChartsMode();
@@ -738,7 +770,7 @@ function on_mouse_rbtn_up(x, y) {
         rebuildPlayCounts();
         lastKey = '';
         saveHistory();
-        window.Repaint();
+        repaintAll();
     } else if (c === 3) {
         window.ShowConfigure();
     }
@@ -751,12 +783,12 @@ function on_playback_dynamic_info_track() { recordCurrentTrack(); }
 
 function on_notify_data(name, info) {
     if (name === 'footuner_watchlist_changed') {
-        window.Repaint();
+        repaintAll();
         return;
     }
     if (name === 'footuner_theme_changed') {
         applyThemePreset(info, false);
-        window.Repaint();
+        repaintAll();
         return;
     }
     if (name !== 'footuner_identified_track' || !info) return;

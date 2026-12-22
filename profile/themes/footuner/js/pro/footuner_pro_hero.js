@@ -8,10 +8,10 @@ const {
     DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
     IDC_ARROW, IDC_HAND, THEME, RGBA, blendCol, withAlpha, scalePx, makeFont, makeMonoFont,
     extractAccentColor, drawBevelButton, stationFrequency, applyThemePreset,
-    createFittedBitmap, getCachedLogo, drawBitmapFit, evalTF,
+    createFittedBitmap, getCachedLogo, drawBitmapFit, createPaintCache, steadyBitrate, evalTF,
     loadCatalog, findStation, playStation, handleLocationsAdded, initialsFromName, ensureDir, sanitizeFilename, cleanRadioMeta,
     openUrlExternal, youtubeSearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate,
-    isMissingTrackMeta, resolveLiveMetaAdapter, parseLiveMetaPayload,
+    isMissingTrackMeta, isFileNameTitle, resolveLiveMetaAdapter, parseLiveMetaPayload,
     md5Hex, signLastFmParams, formatCompactCount,
     matchWatchlist, addWatchEntry, removeWatchEntry,
     USER_DATA_DIR, STATIONS_DIR, LYRICS_DIR,
@@ -179,10 +179,8 @@ let actionRects = [];
 let lyricsRect = null;
 let lyricsPath = '';
 let downLyrics = false;
-let staticCardBmp = null;
-let staticCardDirty = true;
-let staticCardW = 0;
-let staticCardH = 0;
+// Faceplate without hover states; the hovered star, button and dial are drawn on top
+const cardCache = createPaintCache((gr) => drawStaticHero(gr));
 let staticCardIsLive = false;
 
 // Native async request tracking maps (keeps COM STA off the UI thread)
@@ -226,7 +224,7 @@ function getLastFmKey() {
 }
 
 function invalidateStaticCard() {
-    staticCardDirty = true;
+    cardCache.invalidate();
 }
 
 function pruneMap(m, maxSize) {
@@ -1306,13 +1304,14 @@ function refreshNowPlaying(force) {
     const stKey = nextStation ? String(nextStation.url || nextStation.name || '').toLowerCase() : String(np.Path || '').toLowerCase();
     const newTrackKey = (stKey + '|' + rawA + '|' + rawT + '|' + curReverse).toLowerCase();
     const nextCodec = (evalTF('[%codec%]') || (nextStation && nextStation.format) || '').toUpperCase();
-    const nextBitrate = evalTF('[%bitrate%]') || (nextStation && nextStation.bitrate) || '';
+    let nextBitrate = evalTF('[%bitrate%]') || (nextStation && nextStation.bitrate) || '';
     const nextSampleRate = formatSampleRate(evalTF('[%samplerate%]'));
     const rawCh = evalTF('[%channels%]').trim();
     const nextChannels = rawCh ? (rawCh === '2' ? 'Stereo' : (rawCh === '1' ? 'Mono' : rawCh)) : '';
     const nextRating = parseInt(evalTF('[%rating%]', np) || '0', 10) || 0;
 
     if (!force && newTrackKey === lastTrackKey) {
+        nextBitrate = steadyBitrate(curBitrate, nextBitrate);
         if (nextCodec !== curCodec || nextBitrate !== curBitrate || nextSampleRate !== curSampleRate || nextChannels !== curChannels || nextRating !== curRating) {
             curCodec = nextCodec;
             curBitrate = nextBitrate;
@@ -1332,7 +1331,7 @@ function refreshNowPlaying(force) {
     lastStationUrl = stKey;
 
     curArtist = rawA || (curStation ? curStation.genre : '');
-    curTitle = rawT || (curStation ? curStation.name : 'Live Stream');
+    curTitle = (rawT && !(curStation && isFileNameTitle(rawT, np.Path))) ? rawT : (curStation ? curStation.name : 'Live Stream');
     curTrackArtist = rawA;
     curTrackTitle = rawT;
     curCodec = nextCodec;
@@ -1506,6 +1505,21 @@ function drawFmTunerDial(gr, x, y, w, h, isLive, hover) {
     }
 }
 
+function drawStars(gr, count) {
+    for (const r of starRects) {
+        const filled = r.idx <= count;
+        gr.GdiDrawText(filled ? '\u2605' : '\u2606', fStar, filled ? THEME.amber : THEME.textMuted, r.x, r.y, r.w, r.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+}
+
+function drawActionButton(gr, btn, isHot) {
+    const bg = btn.active ? THEME.surfaceActive : (isHot ? THEME.surface3 : THEME.surface2);
+    const bd = btn.active ? btn.activeCol : (isHot ? THEME.textSecondary : THEME.border);
+    const fg = btn.active || isHot ? THEME.textPrimary : THEME.textSecondary;
+    drawBevelButton(gr, btn.x, btn.y, btn.w, btn.h, bg, bd, btn.active, btn.active ? btn.activeCol : null);
+    gr.GdiDrawText(btn.label, fBtn, fg, btn.x, btn.y, btn.w, btn.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+}
+
 function drawStaticHero(gr) {
     gr.FillSolidRect(0, 0, ww, wh, THEME.canvas);
     if (ww < 120 || wh < 60) return;
@@ -1648,12 +1662,10 @@ function drawStaticHero(gr) {
         const starW = veryTight ? scalePx(17) : (tightRow ? scalePx(18) : scalePx(22));
         let sx = infoX;
         for (let s = 1; s <= 5 && infoW >= scalePx(370); s++) {
-            const r = { idx: s, x: sx, y: rowY, w: starW, h: rowH };
-            starRects.push(r);
-            const filled = (hotStar > 0 ? s <= hotStar : s <= curRating);
-            gr.GdiDrawText(filled ? '\u2605' : '\u2606', fStar, filled ? THEME.amber : THEME.textMuted, r.x, r.y, r.w, r.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            starRects.push({ idx: s, x: sx, y: rowY, w: starW, h: rowH });
             sx += starW;
         }
+        drawStars(gr, curRating);
 
         if (starRects.length) sx += tightRow ? scalePx(6) : scalePx(10);
         const buttons = [
@@ -1687,14 +1699,9 @@ function drawStaticHero(gr) {
             const btn = buttons[b];
             const bw = Math.ceil(gr.CalcTextWidth(btn.label, fBtn)) + btnPad;
             if (sx + bw > infoX + infoW) break;
-            const rect = { id: btn.id, x: sx, y: rowY, w: bw, h: rowH };
+            const rect = { ...btn, x: sx, y: rowY, w: bw, h: rowH };
             actionRects.push(rect);
-            const isHot = (hotBtn === btn.id);
-            const bg = btn.active ? THEME.surfaceActive : (isHot ? THEME.surface3 : THEME.surface2);
-            const bd = btn.active ? btn.activeCol : (isHot ? THEME.textSecondary : THEME.border);
-            const fg = btn.active || isHot ? THEME.textPrimary : THEME.textSecondary;
-            drawBevelButton(gr, rect.x, rect.y, rect.w, rect.h, bg, bd, btn.active, btn.active ? btn.activeCol : null);
-            gr.GdiDrawText(btn.label, fBtn, fg, rect.x, rect.y, rect.w, rect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            drawActionButton(gr, rect, false);
             sx += bw + btnGap;
         }
 
@@ -1721,40 +1728,17 @@ function on_paint(gr) {
     const isLiveNow = !!(fb.IsPlaying && !fb.IsPaused);
     if (staticCardIsLive !== isLiveNow) {
         staticCardIsLive = isLiveNow;
-        staticCardDirty = true;
+        invalidateStaticCard();
     }
-
-    if (typeof gdi.CreateImage === 'function') {
-        if (!staticCardBmp || staticCardDirty || staticCardW !== ww || staticCardH !== wh) {
-            try {
-                const bmp = gdi.CreateImage(ww, wh);
-                if (bmp && typeof bmp.GetGraphics === 'function') {
-                    const sg = bmp.GetGraphics();
-                    try {
-                        drawStaticHero(sg);
-                    } finally {
-                        bmp.ReleaseGraphics(sg);
-                    }
-                    staticCardBmp = bmp;
-                    staticCardW = ww;
-                    staticCardH = wh;
-                    staticCardDirty = false;
-                } else {
-                    staticCardBmp = null;
-                }
-            } catch (e) {
-                staticCardBmp = null;
-            }
-        }
+    cardCache.paint(gr, ww, wh);
+    // Draw the interactive parts independently of the cached faceplate.
+    if (hotStar > 0 && starRects.length) {
+        const first = starRects[0], last = starRects[starRects.length - 1];
+        gr.FillSolidRect(first.x, first.y, last.x + last.w - first.x, first.h, THEME.surface1);
+        drawStars(gr, hotStar);
     }
-
-    if (staticCardBmp) {
-        gr.SetInterpolationMode(0);
-        gr.DrawImage(staticCardBmp, 0, 0, ww, wh, 0, 0, ww, wh);
-    } else {
-        drawStaticHero(gr);
-    }
-    // Draw the interactive dial independently of the cached faceplate.
+    const hotAction = hotBtn && actionRects.find((r) => r.id === hotBtn);
+    if (hotAction) drawActionButton(gr, hotAction, true);
     drawTuneStatus(gr);
     if (dialRect && dialHoverEntry) drawFmTunerDial(gr, dialRect.x, dialRect.y, dialRect.w, dialRect.h, isLiveNow, dialHoverEntry);
 }
@@ -1914,7 +1898,6 @@ function on_mouse_move(x, y) {
     if (dialDragging || inDialRect(x, y)) {
         const nextEntry = nearestDialStationAtX(x);
         if (nextEntry !== dialHoverEntry || hotStar || hotBtn) {
-            if (hotStar || hotBtn) invalidateStaticCard();
             dialHoverEntry = nextEntry;
             hotStar = 0;
             hotBtn = '';
@@ -1930,7 +1913,6 @@ function on_mouse_move(x, y) {
     const overArt = artRect.w > 0 && x >= artRect.x && x <= artRect.x + artRect.w && y >= artRect.y && y <= artRect.y + artRect.h;
     setHeroTooltip(overArt ? buildHeroLogoTooltip() : '');
     if (hadDial || nextStar !== hotStar || nextBtn !== hotBtn) {
-        if (nextStar !== hotStar || nextBtn !== hotBtn) invalidateStaticCard();
         hotStar = nextStar;
         hotBtn = nextBtn;
         window.SetCursor((hotStar || hotBtn || lyricsAt(x, y)) ? IDC_HAND : IDC_ARROW);
@@ -1949,7 +1931,6 @@ function on_mouse_leave() {
         hotStar = 0;
         hotBtn = '';
         window.SetCursor(IDC_ARROW);
-        invalidateStaticCard();
         window.Repaint();
     }
 }
@@ -2134,6 +2115,29 @@ function scheduleReconnect(station) {
 
 let tune = null, tuneTimer = null, retryRect = null, retryDown = null;
 
+// foobar2000 reports a new track before the stream is connected. If the connection then fails it plays the next
+// playlist item, which is another station. So until sound has really played, hold "stop after current" and
+// remember the station, to show the failure with RETRY instead.
+let pendingStation = null, pendingRetry = false, heldStop = false;
+
+function holdPlaylist(on) {
+    try {
+        if (on) {
+            if (heldStop || fb.StopAfterCurrent) return;
+            fb.StopAfterCurrent = true;
+            heldStop = true;
+        } else if (heldStop) {
+            heldStop = false;
+            fb.StopAfterCurrent = false;
+        }
+    } catch (e) {}
+}
+
+function showTuneFailed(station) {
+    clearTuneStatus();
+    tune = { id: '', name: station.name || 'Radio', key: '', station, state: 'Connection failed', retry: true };
+}
+
 function clearTuneStatus() {
     if (tuneTimer !== null) clearTimeout(tuneTimer);
     tuneTimer = null;
@@ -2195,18 +2199,29 @@ function retryTune() {
 
 function on_playback_starting() {
     cancelReconnect();
+    pendingStation = null;
+    holdPlaylist(false);
     if (!tune || tune.retry) return;
     tune.state = 'Buffering';
     window.Repaint();
 }
 
+function on_playback_time(time) {
+    if (!pendingStation || time < 2) return; // a failed connection can still report the first second
+    pendingStation = null;
+    holdPlaylist(false);
+}
+
 function on_playback_new_track() {
     cancelReconnect();
+    pendingRetry = reconnecting;
     reconnecting = false;
     connectedAt = Date.now();
     if (tune) clearTuneStatus();
     curReverse = 0;
     refreshNowPlaying(false);
+    pendingStation = liveRadioTrack ? curStation : null;
+    holdPlaylist(!!pendingStation);
 }
 
 function on_playback_dynamic_info_track() {
@@ -2217,7 +2232,7 @@ function on_playback_dynamic_info() {
     const np = fb.GetNowPlaying();
     if (!np) return;
     const nextCodec = (evalTF('[%codec%]') || curCodec).toUpperCase();
-    const nextBitrate = evalTF('[%bitrate%]') || curBitrate;
+    const nextBitrate = steadyBitrate(curBitrate, evalTF('[%bitrate%]') || curBitrate);
     const nextSampleRate = formatSampleRate(evalTF('[%samplerate%]')) || curSampleRate;
     const rawCh = evalTF('[%channels%]').trim();
     const nextChannels = rawCh ? (rawCh === '2' ? 'Stereo' : (rawCh === '1' ? 'Mono' : rawCh)) : curChannels;
@@ -2240,14 +2255,19 @@ function on_playback_pause() {
 function on_playback_stop(reason) {
     if (reason === 0 || reason === 3) FT_PRO.supersedePlayback();
     cancelReconnect();
+    const failed = reason === 1 ? pendingStation : null;
+    pendingStation = null;
+    holdPlaylist(false);
     if (reason === 0 || reason === 3) {
         reconnectAttempts = 0;
         reconnecting = false;
         if (tune) clearTuneStatus();
     }
-    if (reason === 1 && liveRadioTrack) scheduleReconnect(curStation);
+    // A station that never connected gets RETRY; only one that was playing is reconnected automatically.
+    if (reason === 1 && liveRadioTrack && (!failed || pendingRetry)) scheduleReconnect(curStation);
     if (reason === 2) return; // starting another track -> avoid STANDBY flash
     refreshNowPlaying(false);
+    if (failed && reconnectTimer === null) showTuneFailed(failed);
 }
 
 // The lyrics and artist panels ask for the current state when they load
@@ -2316,6 +2336,7 @@ function on_key_down(vkey) {
 }
 
 function on_script_unload() {
+    holdPlaylist(false);
     setHeroTooltip('');
     stationLogoCache.clear();
     cancelReconnect();
@@ -2323,8 +2344,7 @@ function on_script_unload() {
     if (initRetryTimer) { clearTimeout(initRetryTimer); initRetryTimer = null; }
     if (lfmAuthTimer) { clearInterval(lfmAuthTimer); lfmAuthTimer = null; }
     clearIdentifyTimers();
-    staticCardBmp = null;
-    staticCardDirty = true;
+    cardCache.clear();
     pendingHttp.clear();
     pendingDownloads.clear();
     pendingImageLoads.clear();

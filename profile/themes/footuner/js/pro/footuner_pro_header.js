@@ -283,7 +283,7 @@ var FT_HEADER = (function () {
         DT_NOPREFIX: H_NOPREFIX, DT_END_ELLIPSIS: H_ELLIPSIS,
         IDC_ARROW: H_ARROW, IDC_HAND: H_HAND,
         THEME, RGBA, blendCol, withAlpha, scalePx, makeFont, makeMonoFont, drawBevelButton, getThemePreset, applyThemePreset,
-        getCachedLogo, drawBitmapFit,
+        getCachedLogo, drawBitmapFit, createPaintCache, steadyBitrate, restoreThemeColours,
         evalTF, APP_VERSION, GITHUB_REPO, compareSemver, openUrlExternal,
         addPlaylistFileNative, addDirectStation, formatSampleRate,
         exportCatalogToM3u, exportCatalogToCsv, importStationsFromFile,
@@ -307,7 +307,17 @@ var FT_HEADER = (function () {
     let sleepEndMs = 0;
     let sleepTimer = null;
     let updateBootTimer = null;
+    let coloursTimer = null;
     let recordingActive = false;
+    let badgeBitrate = '';
+    // Everything except the volume slider and the hovered or pressed button, which are drawn on top
+    const baseCache = createPaintCache((gr) => paintBase(gr));
+    let basePlaying = false;
+    let baseMuted = false;
+    function repaintAll() {
+        baseCache.invalidate();
+        window.Repaint();
+    }
     let cachedStreamBadge = 'STANDBY';
     // IsPlaying becomes true before the decoder opens a network stream.
     let buffering = false;
@@ -370,7 +380,7 @@ var FT_HEADER = (function () {
                         updateInfo.available = true;
                         updateInfo.latestTag = cachedTag;
                         layoutZones();
-                        window.Repaint();
+                        repaintAll();
                     }
                     return false;
                 }
@@ -474,7 +484,7 @@ var FT_HEADER = (function () {
         if (!fb.IsPlaying) return sleepPrefix + 'STANDBY';
         if (fb.IsPaused) return sleepPrefix + 'PAUSED';
         const codec = evalTF('[%codec%]');
-        const br = evalTF('[%bitrate%]');
+        const br = badgeBitrate = steadyBitrate(badgeBitrate, evalTF('[%bitrate%]'));
         const sr = formatSampleRate(evalTF('[%samplerate%]'));
         const parts = ['ON AIR'];
         if (codec && br) parts.push(codec.toUpperCase() + ' ' + br + 'K');
@@ -484,11 +494,11 @@ var FT_HEADER = (function () {
     }
 
     function refreshStreamBadge(repaintIfChanged, pending) {
-        if (pending !== undefined) buffering = pending;
+        if (pending !== undefined) { buffering = pending; badgeBitrate = ''; }
         const next = computeStreamBadge();
         if (next !== cachedStreamBadge) {
             cachedStreamBadge = next;
-            if (repaintIfChanged) window.Repaint();
+            if (repaintIfChanged) repaintAll();
             return true;
         }
         return false;
@@ -502,11 +512,11 @@ var FT_HEADER = (function () {
                 statusTimer = null;
                 statusNote = '';
                 cachedStreamBadge = computeStreamBadge();
-                window.Repaint();
+                repaintAll();
             }, 4500);
         }
         cachedStreamBadge = computeStreamBadge();
-        window.Repaint();
+        repaintAll();
     }
 
     function getShell() {
@@ -741,9 +751,12 @@ var FT_HEADER = (function () {
         // 4. Directory buttons strictly to the left of transport (zero overlap guaranteed)
         let lx = brandEndX;
         const dirMaxRight = cx - 10;
+        // When space is short, keep the "add a stream" button and drop a directory instead
+        const addBtn = dirs[dirs.length - 1];
         for (let i = 0; i < dirs.length; i++) {
             const d = dirs[i];
-            if (lx + d.w <= dirMaxRight) {
+            const reserve = d === addBtn ? 0 : addBtn.w + 5;
+            if (lx + d.w + reserve <= dirMaxRight) {
                 hitZones.push({ id: d.id, x: lx, y: pillY, w: d.w, h: pillH, label: d.label, kind: 'dir', tip: d.tip });
                 lx += d.w + 5;
             }
@@ -838,7 +851,7 @@ var FT_HEADER = (function () {
             if (typeof window.RepaintRect === 'function') {
                 window.RepaintRect(Math.max(0, volRect.x - 8), 0, volRect.w + 16, wh);
             } else {
-                window.Repaint();
+                repaintAll();
             }
         }
     }
@@ -1020,7 +1033,7 @@ var FT_HEADER = (function () {
                 const nextTheme = (getThemePreset() === 'warm_tube') ? 'slate' : 'warm_tube';
                 applyThemePreset(nextTheme, true);
                 setTempStatus(nextTheme === 'warm_tube' ? 'Theme: Warm Tube' : 'Theme: Classic Slate');
-                window.Repaint();
+                repaintAll();
             }
             else if (idx === 19) {
                 const on = !FT_MENU.overlayEnabled();
@@ -1042,7 +1055,130 @@ var FT_HEADER = (function () {
 } catch (e) {}
     }
 
+    function paintBase(gr) {
+        gr.SetSmoothingMode(0);
+        gr.FillSolidRect(0, 0, ww, wh, THEME.surface1);
+        gr.FillSolidRect(0, 0, ww, 1, RGBA(255, 255, 255, 14));
+        gr.FillSolidRect(0, wh - 1, ww, 1, THEME.border);
+        if (ww < 80 || wh < 20) return;
+        if (!hitZones.length) layoutZones();
+
+        const cy = Math.floor(wh / 2);
+
+        // Engraved vintage receiver silkscreen nameplate + FooTuner vector badge & power LED jewel
+        const isPlaying = basePlaying;
+        const logoSz = scalePx(26);
+        const brandLogo = getCachedLogo(brandLogoCache, BRAND_LOGO_PATH, logoSz, logoSz);
+        if (brandLogo) {
+            const lx = scalePx(8);
+            const ly = Math.floor((wh - logoSz) / 2);
+            drawBitmapFit(gr, brandLogo, lx, ly, logoSz, logoSz);
+            // Live power status jewel at bottom-right corner of badge
+            const jx = lx + logoSz - scalePx(6);
+            const jy = ly + logoSz - scalePx(6);
+            gr.FillSolidRect(jx - 1, jy - 1, scalePx(7), scalePx(7), THEME.canvas);
+            gr.FillSolidRect(jx, jy, scalePx(5), scalePx(5), isPlaying ? THEME.accent : THEME.textMuted);
+        } else {
+            gr.FillSolidRect(12, cy - 4, 8, 8, THEME.canvas);
+            gr.FillSolidRect(13, cy - 3, 6, 6, isPlaying ? THEME.accent : THEME.textMuted);
+            gr.DrawRect(12, cy - 4, 7, 7, 1, THEME.border);
+        }
+        if (ww >= scalePx(900)) {
+            const txBrand = brandLogo ? scalePx(39) : scalePx(26);
+            gr.GdiDrawText('FOO-TUNER', fBrand, THEME.textPrimary, txBrand, 0, scalePx(80), wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
+            gr.GdiDrawText('FM', fBadge, THEME.amber, txBrand + scalePx(77), 0, scalePx(22), wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
+            gr.FillSolidRect(scalePx(140), 12, 1, wh - 24, THEME.borderSoft);
+        }
+
+        for (let i = 0; i < hitZones.length; i++) drawZone(gr, hitZones[i], false, false);
+
+        // Recessed VFD monospace status display window (zero TitleFormat allocation in on_paint)
+        let trRight = 0;
+        let volLeft = ww;
+        for (let i = 0; i < hitZones.length; i++) {
+            const z = hitZones[i];
+            if (z.id === 'tr_rec' || z.id === 'tr_next') trRight = Math.max(trRight, z.x + z.w);
+            if (z.id === 'act_mute' || z.id === 'act_update' || z.id === 'act_menu') volLeft = Math.min(volLeft, z.x);
+        }
+        if (volRect.w > 0) volLeft = Math.min(volLeft, volRect.x);
+        const avail = volLeft - trRight - 24;
+        if (avail > 100 && wh >= 34) {
+            const badgeTxt = cachedStreamBadge;
+            const bw = Math.min(avail, Math.max(96, Math.ceil(gr.CalcTextWidth(badgeTxt, fSmall)) + 22));
+            const bx = trRight + Math.floor((volLeft - trRight - bw) / 2);
+            const bh = Math.min(28, wh - 14);
+            const by = cy - Math.floor(bh / 2);
+            const highlightBadge = buffering || getSleepRemainingMin() > 0;
+            gr.SetSmoothingMode(0);
+            gr.FillSolidRect(bx, by, bw, bh, THEME.canvas);
+            gr.DrawRect(bx, by, bw - 1, bh - 1, 1, highlightBadge ? THEME.amber : (isPlaying ? withAlpha(THEME.accent, 140) : THEME.border));
+            gr.GdiDrawText(badgeTxt, fSmall, highlightBadge ? THEME.amber : (isPlaying ? THEME.accent : THEME.textSecondary), bx + 8, by, bw - 16, bh, H_CENTER | H_VCENTER | H_SINGLE | H_ELLIPSIS | H_NOPREFIX);
+        }
+    }
+
+    function drawZone(gr, z, isHot, isDown) {
+        const isPlaying = basePlaying;
+        const recActive = recordingActive;
+        if (z.kind === 'dir') {
+            const bg = isDown ? THEME.canvas : (isHot ? THEME.surface3 : THEME.surface2);
+            const bd = isHot ? THEME.textMuted : THEME.border;
+            const fg = isHot ? THEME.textPrimary : THEME.textSecondary;
+            drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, bd, isDown, null);
+            gr.GdiDrawText(z.label, isHot ? fBtnBold : fBtn, fg, z.x + 2, z.y, z.w - 4, z.h, H_CENTER | H_VCENTER | H_SINGLE | H_ELLIPSIS | H_NOPREFIX);
+        } else if (z.kind === 'play') {
+            const bg = isDown ? THEME.canvas : (isHot ? THEME.surface3 : THEME.surface2);
+            const bd = isPlaying ? THEME.accent : (isHot ? THEME.textMuted : THEME.border);
+            drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, bd, isDown, isPlaying ? THEME.accent : null);
+            const iconName = isPlaying ? 'pause' : 'play';
+            drawVectorIcon(gr, iconName, z.x, z.y + 1, z.w, z.h, isPlaying ? THEME.accent : THEME.textPrimary);
+        } else if (z.kind === 'rec') {
+            const bg = recActive ? THEME.surfaceActive : (isHot ? THEME.surface3 : THEME.surface2);
+            const bd = recActive ? THEME.danger : (isHot ? THEME.danger : THEME.border);
+            const fg = recActive ? THEME.danger : (isHot ? THEME.textPrimary : THEME.textSecondary);
+            drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, bd, isDown || recActive, recActive ? THEME.danger : null);
+            gr.FillSolidRect(z.x + 7, z.y + Math.floor(z.h / 2) - 2, 5, 5, recActive ? THEME.danger : THEME.textMuted);
+            gr.GdiDrawText('REC', fBadge, fg, z.x + 15, z.y, z.w - 18, z.h, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
+        } else if (z.kind === 'update') {
+            const bg = isDown ? THEME.canvas : (isHot ? THEME.surface3 : THEME.surfaceActive);
+            drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, THEME.amber, isDown, THEME.amber);
+            gr.GdiDrawText(z.label, fBadge, THEME.amber, z.x + 2, z.y, z.w - 4, z.h, H_CENTER | H_VCENTER | H_SINGLE | H_ELLIPSIS | H_NOPREFIX);
+        } else if (z.kind === 'icon') {
+            const bg = isDown ? THEME.canvas : (isHot ? THEME.surface3 : THEME.surface2);
+            drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, isHot ? THEME.textMuted : THEME.border, isDown, null);
+            drawVectorIcon(gr, z.icon, z.x, z.y, z.w, z.h, isHot ? THEME.textPrimary : THEME.textSecondary);
+        }
+    }
+
+    function drawVolume(gr) {
+        const cy = Math.floor(wh / 2);
+        // Vintage linear attenuator fader slider with scale tick marks
+        if (volRect.w > 20) {
+            gr.SetSmoothingMode(0);
+            const norm = volToNorm(fb.Volume);
+            const trackY = cy - 2;
+            gr.FillSolidRect(volRect.x, trackY, volRect.w, 4, THEME.canvas);
+            gr.DrawRect(volRect.x, trackY, volRect.w - 1, 3, 1, THEME.border);
+            const fillW = Math.max(0, Math.round((volRect.w - 2) * norm));
+            if (fillW > 0) {
+                gr.FillSolidRect(volRect.x + 1, trackY + 1, fillW, 2, dragVol ? THEME.amber : THEME.accent);
+            }
+            for (let t = 0; t <= 8; t++) {
+                const tx = volRect.x + Math.round((t / 8) * (volRect.w - 1));
+                gr.FillSolidRect(tx, cy + 5, 1, (t % 4 === 0) ? 4 : 2, THEME.border);
+            }
+            const capW = 9;
+            const capH = 14;
+            const capX = volRect.x + Math.max(0, Math.min(volRect.w - capW, Math.round(volRect.w * norm) - Math.floor(capW / 2)));
+            drawBevelButton(gr, capX, cy - Math.floor(capH / 2), capW, capH, THEME.surface3, THEME.textMuted, dragVol, null);
+            gr.FillSolidRect(capX + 4, cy - 3, 1, 6, dragVol ? THEME.amber : THEME.textPrimary);
+        }
+    }
+
     refreshStreamBadge(false);
+    coloursTimer = setTimeout(() => {
+        coloursTimer = null;
+        restoreThemeColours();
+    }, 1000);
     // Delayed non-blocking startup update check (respects 24h cache & user toggle)
     if (isAutoUpdateEnabled()) {
         updateBootTimer = setTimeout(() => {
@@ -1054,6 +1190,7 @@ var FT_HEADER = (function () {
     return {
         setTempStatus,
         refreshStreamBadge,
+        repaintAll,
         setSleepTimer,
         getSleepRemainingMin,
         runExtrasHelper,
@@ -1073,6 +1210,7 @@ var FT_HEADER = (function () {
         unload() {
             if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
             if (updateBootTimer) { clearTimeout(updateBootTimer); updateBootTimer = null; }
+            if (coloursTimer) { clearTimeout(coloursTimer); coloursTimer = null; }
             pendingHdrHttp.clear();
             brandLogoCache.clear();
             clearSleepTimer();
@@ -1085,119 +1223,20 @@ var FT_HEADER = (function () {
             layoutZones();
         },
         on_paint(gr) {
-            gr.SetSmoothingMode(0);
-            gr.FillSolidRect(0, 0, ww, wh, THEME.surface1);
-            gr.FillSolidRect(0, 0, ww, 1, RGBA(255, 255, 255, 14));
-            gr.FillSolidRect(0, wh - 1, ww, 1, THEME.border);
-            if (ww < 80 || wh < 20) return;
-            if (!hitZones.length) layoutZones();
-
-            const cy = Math.floor(wh / 2);
-
-            // Engraved vintage receiver silkscreen nameplate + FooTuner vector badge & power LED jewel
             const isPlaying = fb.IsPlaying && !fb.IsPaused;
-            const logoSz = scalePx(26);
-            const brandLogo = getCachedLogo(brandLogoCache, BRAND_LOGO_PATH, logoSz, logoSz);
-            if (brandLogo) {
-                const lx = scalePx(8);
-                const ly = Math.floor((wh - logoSz) / 2);
-                drawBitmapFit(gr, brandLogo, lx, ly, logoSz, logoSz);
-                // Live power status jewel at bottom-right corner of badge
-                const jx = lx + logoSz - scalePx(6);
-                const jy = ly + logoSz - scalePx(6);
-                gr.FillSolidRect(jx - 1, jy - 1, scalePx(7), scalePx(7), THEME.canvas);
-                gr.FillSolidRect(jx, jy, scalePx(5), scalePx(5), isPlaying ? THEME.accent : THEME.textMuted);
-            } else {
-                gr.FillSolidRect(12, cy - 4, 8, 8, THEME.canvas);
-                gr.FillSolidRect(13, cy - 3, 6, 6, isPlaying ? THEME.accent : THEME.textMuted);
-                gr.DrawRect(12, cy - 4, 7, 7, 1, THEME.border);
+            const muted = fb.Volume <= -99;
+            if (isPlaying !== basePlaying || muted !== baseMuted) {
+                basePlaying = isPlaying;
+                baseMuted = muted;
+                baseCache.invalidate();
             }
-            if (ww >= scalePx(900)) {
-                const txBrand = brandLogo ? scalePx(39) : scalePx(26);
-                gr.GdiDrawText('FOO-TUNER', fBrand, THEME.textPrimary, txBrand, 0, scalePx(80), wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
-                gr.GdiDrawText('FM', fBadge, THEME.amber, txBrand + scalePx(77), 0, scalePx(22), wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
-                gr.FillSolidRect(scalePx(140), 12, 1, wh - 24, THEME.borderSoft);
-            }
-
-            const recActive = recordingActive;
+            baseCache.paint(gr, ww, wh);
+            if (ww < 80 || wh < 20) return;
             for (let i = 0; i < hitZones.length; i++) {
                 const z = hitZones[i];
-                const isHot = (hotId === z.id);
-                const isDown = (downId === z.id);
-                if (z.kind === 'dir') {
-                    const bg = isDown ? THEME.canvas : (isHot ? THEME.surface3 : THEME.surface2);
-                    const bd = isHot ? THEME.textMuted : THEME.border;
-                    const fg = isHot ? THEME.textPrimary : THEME.textSecondary;
-                    drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, bd, isDown, null);
-                    gr.GdiDrawText(z.label, isHot ? fBtnBold : fBtn, fg, z.x + 2, z.y, z.w - 4, z.h, H_CENTER | H_VCENTER | H_SINGLE | H_ELLIPSIS | H_NOPREFIX);
-                } else if (z.kind === 'play') {
-                    const bg = isDown ? THEME.canvas : (isHot ? THEME.surface3 : THEME.surface2);
-                    const bd = isPlaying ? THEME.accent : (isHot ? THEME.textMuted : THEME.border);
-                    drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, bd, isDown, isPlaying ? THEME.accent : null);
-                    const iconName = isPlaying ? 'pause' : 'play';
-                    drawVectorIcon(gr, iconName, z.x, z.y + 1, z.w, z.h, isPlaying ? THEME.accent : THEME.textPrimary);
-                } else if (z.kind === 'rec') {
-                    const bg = recActive ? THEME.surfaceActive : (isHot ? THEME.surface3 : THEME.surface2);
-                    const bd = recActive ? THEME.danger : (isHot ? THEME.danger : THEME.border);
-                    const fg = recActive ? THEME.danger : (isHot ? THEME.textPrimary : THEME.textSecondary);
-                    drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, bd, isDown || recActive, recActive ? THEME.danger : null);
-                    gr.FillSolidRect(z.x + 7, z.y + Math.floor(z.h / 2) - 2, 5, 5, recActive ? THEME.danger : THEME.textMuted);
-                    gr.GdiDrawText('REC', fBadge, fg, z.x + 15, z.y, z.w - 18, z.h, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
-                } else if (z.kind === 'update') {
-                    const bg = isDown ? THEME.canvas : (isHot ? THEME.surface3 : THEME.surfaceActive);
-                    drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, THEME.amber, isDown, THEME.amber);
-                    gr.GdiDrawText(z.label, fBadge, THEME.amber, z.x + 2, z.y, z.w - 4, z.h, H_CENTER | H_VCENTER | H_SINGLE | H_ELLIPSIS | H_NOPREFIX);
-                } else if (z.kind === 'icon') {
-                    const bg = isDown ? THEME.canvas : (isHot ? THEME.surface3 : THEME.surface2);
-                    drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, isHot ? THEME.textMuted : THEME.border, isDown, null);
-                    drawVectorIcon(gr, z.icon, z.x, z.y, z.w, z.h, isHot ? THEME.textPrimary : THEME.textSecondary);
-                }
+                if (z.id === hotId || z.id === downId) drawZone(gr, z, z.id === hotId, z.id === downId);
             }
-
-            // Recessed VFD monospace status display window (zero TitleFormat allocation in on_paint)
-            let trRight = 0;
-            let volLeft = ww;
-            for (let i = 0; i < hitZones.length; i++) {
-                const z = hitZones[i];
-                if (z.id === 'tr_rec' || z.id === 'tr_next') trRight = Math.max(trRight, z.x + z.w);
-                if (z.id === 'act_mute' || z.id === 'act_update' || z.id === 'act_menu') volLeft = Math.min(volLeft, z.x);
-            }
-            if (volRect.w > 0) volLeft = Math.min(volLeft, volRect.x);
-            const avail = volLeft - trRight - 24;
-            if (avail > 100 && wh >= 34) {
-                const badgeTxt = cachedStreamBadge;
-                const bw = Math.min(avail, Math.max(96, Math.ceil(gr.CalcTextWidth(badgeTxt, fSmall)) + 22));
-                const bx = trRight + Math.floor((volLeft - trRight - bw) / 2);
-                const bh = Math.min(28, wh - 14);
-                const by = cy - Math.floor(bh / 2);
-                const highlightBadge = buffering || getSleepRemainingMin() > 0;
-                gr.SetSmoothingMode(0);
-                gr.FillSolidRect(bx, by, bw, bh, THEME.canvas);
-                gr.DrawRect(bx, by, bw - 1, bh - 1, 1, highlightBadge ? THEME.amber : (isPlaying ? withAlpha(THEME.accent, 140) : THEME.border));
-                gr.GdiDrawText(badgeTxt, fSmall, highlightBadge ? THEME.amber : (isPlaying ? THEME.accent : THEME.textSecondary), bx + 8, by, bw - 16, bh, H_CENTER | H_VCENTER | H_SINGLE | H_ELLIPSIS | H_NOPREFIX);
-            }
-
-            // Vintage linear attenuator fader slider with scale tick marks
-            if (volRect.w > 20) {
-                gr.SetSmoothingMode(0);
-                const norm = volToNorm(fb.Volume);
-                const trackY = cy - 2;
-                gr.FillSolidRect(volRect.x, trackY, volRect.w, 4, THEME.canvas);
-                gr.DrawRect(volRect.x, trackY, volRect.w - 1, 3, 1, THEME.border);
-                const fillW = Math.max(0, Math.round((volRect.w - 2) * norm));
-                if (fillW > 0) {
-                    gr.FillSolidRect(volRect.x + 1, trackY + 1, fillW, 2, dragVol ? THEME.amber : THEME.accent);
-                }
-                for (let t = 0; t <= 8; t++) {
-                    const tx = volRect.x + Math.round((t / 8) * (volRect.w - 1));
-                    gr.FillSolidRect(tx, cy + 5, 1, (t % 4 === 0) ? 4 : 2, THEME.border);
-                }
-                const capW = 9;
-                const capH = 14;
-                const capX = volRect.x + Math.max(0, Math.min(volRect.w - capW, Math.round(volRect.w * norm) - Math.floor(capW / 2)));
-                drawBevelButton(gr, capX, cy - Math.floor(capH / 2), capW, capH, THEME.surface3, THEME.textMuted, dragVol, null);
-                gr.FillSolidRect(capX + 4, cy - 3, 1, 6, dragVol ? THEME.amber : THEME.textPrimary);
-            }
+            drawVolume(gr);
         },
         on_mouse_move(x, y, mask) {
             if (dragVol) {
@@ -1290,14 +1329,14 @@ function on_mouse_lbtn_up(x, y) { FT_HEADER.on_mouse_lbtn_up(x, y); }
 function on_mouse_rbtn_up(x, y) { return FT_HEADER.on_mouse_rbtn_up(x, y); }
 function on_mouse_wheel(step) { FT_HEADER.on_mouse_wheel(step); }
 function on_volume_change() { window.Repaint(); }
-function on_playback_starting() { FT_HEADER.refreshStreamBadge(false, true); window.Repaint(); }
-function on_playback_new_track() { FT_HEADER.refreshStreamBadge(false, false); window.Repaint(); }
-function on_playback_pause() { FT_HEADER.refreshStreamBadge(false); window.Repaint(); }
+function on_playback_starting() { FT_HEADER.refreshStreamBadge(false, true); FT_HEADER.repaintAll(); }
+function on_playback_new_track() { FT_HEADER.refreshStreamBadge(false, false); FT_HEADER.repaintAll(); }
+function on_playback_pause() { FT_HEADER.refreshStreamBadge(false); FT_HEADER.repaintAll(); }
 function on_playback_stop(reason) {
     if (reason === 0 || reason === 3) FT_PRO.supersedePlayback();
     if (reason === 2) return; // starting another track -> avoid Idle flash
     FT_HEADER.refreshStreamBadge(false, false);
-    window.Repaint();
+    FT_HEADER.repaintAll();
 }
 function on_playback_dynamic_info() { FT_HEADER.refreshStreamBadge(true); }
 function on_playback_dynamic_info_track() { FT_HEADER.refreshStreamBadge(true); }
@@ -1366,7 +1405,7 @@ function on_notify_data(name, info) {
     if (FT_MENU.onNotify(name, info)) return;
     if (name === 'footuner_crb_ui_action') _ftHandleCrbUiAction(info);
     else if ((name === 'notify' || name === 'tunein') && info) FT_HEADER.setTempStatus(String(info));
-    else if (name === 'footuner_theme_changed') { FT_PRO.applyThemePreset(info, false); window.Repaint(); }
+    else if (name === 'footuner_theme_changed') { FT_PRO.applyThemePreset(info, false); FT_HEADER.repaintAll(); }
 }
 function _headerScriptUnload() {
     FT_PRO.cancelPlaylists();

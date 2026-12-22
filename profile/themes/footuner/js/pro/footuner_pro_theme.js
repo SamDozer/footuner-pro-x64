@@ -210,6 +210,57 @@ const FT_PRO = (function () {
         }
     }
 
+    // Keeps the finished picture of a panel and copies it with a native GDI blit (0.03 ms, a GDI+ DrawImage of the
+    // same size takes 1.2 ms). drawBase must cover the whole panel and must not draw hover states: those go on top.
+    function createPaintCache(drawBase) {
+        let raw = null, w = 0, h = 0, dirty = true;
+        let usable = typeof gdi.CreateImage === 'function';
+        function render() {
+            try {
+                const bmp = gdi.CreateImage(w, h);
+                const g = bmp.GetGraphics();
+                try { drawBase(g); } finally { bmp.ReleaseGraphics(g); }
+                return bmp.CreateRawBitmap();
+            } catch (e) {
+                usable = false;
+                return null;
+            }
+        }
+        return {
+            invalidate() { dirty = true; },
+            clear() { raw = null; dirty = true; },
+            paint(gr, nw, nh) {
+                if (!raw || dirty || nw !== w || nh !== h) {
+                    w = nw;
+                    h = nh;
+                    dirty = false;
+                    raw = usable ? render() : null;
+                }
+                if (raw) {
+                    try {
+                        gr.GdiDrawBitmap(raw, 0, 0, w, h, 0, 0, w, h);
+                        return;
+                    } catch (e) {
+                        raw = null;
+                        usable = false;
+                    }
+                }
+                drawBase(gr);
+            },
+        };
+    }
+
+    function repaintArea(x, y, w, h) {
+        if (typeof window.RepaintRect === 'function') window.RepaintRect(Math.max(0, x), Math.max(0, y), w, h);
+        else window.Repaint();
+    }
+
+    // Variable-rate streams report a new bitrate several times a minute. Keep the shown value until it really changes.
+    function steadyBitrate(shown, next) {
+        const a = parseInt(shown, 10), b = parseInt(next, 10);
+        return a > 0 && b > 0 && Math.abs(a - b) <= Math.max(8, a * 0.1) ? shown : next;
+    }
+
     // Cached fb.TitleFormat compiler (zero native object churn in on_paint & hot callbacks)
     const _tfCache = new Map();
     function getTF(expr) {
@@ -234,7 +285,7 @@ const FT_PRO = (function () {
     const _fbRootLow = String(fb.FoobarPath || '').toLowerCase();
     const _profLow = String(fb.ProfilePath || '').toLowerCase();
     const IS_PORTABLE_LAYOUT = !!(_fbRootLow && _profLow.indexOf(_fbRootLow) === 0);
-    const APP_VERSION = '3.3.0';
+    const APP_VERSION = '3.4.0';
     const GITHUB_REPO = 'SamDozer/footuner-pro-x64';
     const USER_DATA_DIR = IS_PORTABLE_LAYOUT ? (fb.FoobarPath + 'user-data\\') : (fb.ProfilePath + 'user-data\\');
     const SETTINGS_INI_PATH = USER_DATA_DIR + 'settings.ini';
@@ -258,16 +309,28 @@ const FT_PRO = (function () {
         if (persist) {
             try { utils.WriteINI(SETTINGS_INI_PATH, 'ui', 'theme', key); } catch (e) {}
             try { window.NotifyOthers('footuner_theme_changed', key); } catch (e) {}
-            try {
-                const fclName = (key === 'warm_tube') ? 'FooTuner_Colors_WarmTube.fcl' : 'FooTuner_Colors_Slate.fcl';
-                const fclPath = fb.ProfilePath + 'layouts\\' + fclName;
-                if (utils.FileTest(fclPath, 'e')) {
-                    const WshShell = new ActiveXObject('WScript.Shell');
-                    WshShell.Run('"' + fb.FoobarPath + 'foobar2000.exe" /columnsui:import-quiet "' + fclPath + '"', 0, false);
-                }
-            } catch (e) {}
+            importThemeColours(key);
         }
         return true;
+    }
+
+    // The playlist, tabs and menu bar take their colours from Columns UI, not from THEME
+    function importThemeColours(key) {
+        try {
+            const fclName = (key === 'warm_tube') ? 'FooTuner_Colors_WarmTube.fcl' : 'FooTuner_Colors_Slate.fcl';
+            const fclPath = fb.ProfilePath + 'layouts\\' + fclName;
+            if (utils.FileTest(fclPath, 'e')) {
+                const WshShell = new ActiveXObject('WScript.Shell');
+                WshShell.Run('"' + fb.FoobarPath + 'foobar2000.exe" /columnsui:import-quiet "' + fclPath + '"', 0, false);
+            }
+        } catch (e) {}
+    }
+
+    // Layout files carry the Slate colours, so switching layout or reinstalling turns a Warm Tube playlist blue
+    function restoreThemeColours() {
+        if (_activeThemePreset !== 'warm_tube' || typeof window.GetColourCUI !== 'function') return;
+        const background = window.GetColourCUI(3) & 0xffffff;
+        if (background === 0x0d1017) importThemeColours('warm_tube');
     }
 
     // Restore persisted theme preset once on startup (zero I/O during paint)
@@ -307,10 +370,9 @@ const FT_PRO = (function () {
         const now = Date.now();
         if (!force && _watchCache && (now - _watchStamp) < 15000) return _watchCache;
         try {
-            if (utils.FileTest(WISHLIST_PATH, 'e')) {
-                const raw = String(utils.ReadTextFile(WISHLIST_PATH) || '').replace(/^\uFEFF/, '');
-                const parsed = JSON.parse(raw);
-                const list = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.items) ? parsed.items : []);
+            const parsed = loadJsonFile(WISHLIST_PATH, (d) => Array.isArray(d) || !!(d && Array.isArray(d.items)));
+            if (parsed) {
+                const list = Array.isArray(parsed) ? parsed : parsed.items;
                 _watchCache = list.map((x) => String(x || '').trim()).filter(Boolean);
                 _watchStamp = now;
                 return _watchCache;
@@ -334,11 +396,11 @@ const FT_PRO = (function () {
         }
         try {
             ensureDir(STATIONS_DIR);
-            utils.WriteTextFile(WISHLIST_PATH, JSON.stringify({
+            saveJsonFile(WISHLIST_PATH, JSON.stringify({
                 version: 1,
                 updatedAt: new Date().toISOString(),
                 items: clean,
-            }, null, 2), false);
+            }, null, 2));
             _watchCache = clean;
             _watchStamp = Date.now();
             try { window.NotifyOthers('footuner_watchlist_changed', '1'); } catch (e) {}
@@ -388,14 +450,77 @@ const FT_PRO = (function () {
         return '';
     }
 
+    let _sharedFso = null;
+    function sharedFso() {
+        if (!_sharedFso) _sharedFso = new ActiveXObject('Scripting.FileSystemObject');
+        return _sharedFso;
+    }
+
+    // Saves through a temporary file and keeps the previous version as .bak, so a crash or power cut during a
+    // save cannot destroy the only copy.
+    function saveJsonFile(filePath, text) {
+        const tmp = filePath + '.tmp';
+        try {
+            const fso = sharedFso();
+            utils.WriteTextFile(tmp, text, false);
+            if (fso.FileExists(tmp) && fso.GetFile(tmp).Size > 0) {
+                if (fso.FileExists(filePath)) {
+                    fso.CopyFile(filePath, filePath + '.bak', true);
+                    fso.DeleteFile(filePath, true);
+                }
+                fso.MoveFile(tmp, filePath);
+                return true;
+            }
+        } catch (e) {}
+        return utils.WriteTextFile(filePath, text, false) !== false;
+    }
+
+    function parseJsonFile(filePath, isValid) {
+        const raw = String(utils.ReadTextFile(filePath) || '').replace(/^\uFEFF/, '');
+        try {
+            const data = JSON.parse(raw);
+            return isValid(data) ? data : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // Returns the parsed file, or null when there is nothing to load. A damaged file is replaced by its .bak copy;
+    // without one it is set aside as .damaged-<time> so the next save cannot overwrite it.
+    // Throws when the file exists but cannot be read right now: callers must not save over it.
+    function loadJsonFile(filePath, isValid) {
+        const bak = filePath + '.bak';
+        const exists = utils.FileTest(filePath, 'e');
+        if (exists) {
+            const data = parseJsonFile(filePath, isValid);
+            if (data) {
+                try { if (!utils.FileTest(bak, 'e')) sharedFso().CopyFile(filePath, bak, true); } catch (e) {}
+                return data;
+            }
+            sharedFso().CopyFile(filePath, filePath + '.damaged-' + Date.now(), true);
+        }
+        if (utils.FileTest(bak, 'e')) {
+            const data = parseJsonFile(bak, isValid);
+            if (data) {
+                sharedFso().CopyFile(bak, filePath, true);
+                console.log('FooTuner: restored ' + filePath + ' from its backup');
+                return data;
+            }
+        }
+        if (exists) {
+            sharedFso().DeleteFile(filePath, true);
+            console.log('FooTuner: ' + filePath + ' was damaged and has been set aside');
+        }
+        return null;
+    }
+
     let _catalogCache = null;
     let _catalogStamp = 0;
     let catalogRevision = '';
-    let _sharedFso = null;
+    let catalogUnreadable = false;
     function readCatalogRevision() {
         try {
-            if (!_sharedFso) _sharedFso = new ActiveXObject('Scripting.FileSystemObject');
-            const file = _sharedFso.GetFile(CATALOG_PATH);
+            const file = sharedFso().GetFile(CATALOG_PATH);
             const changed = new Date(file.DateLastModified).getTime();
             if (isFinite(changed)) return changed + ':' + file.Size;
         } catch (e) {}
@@ -449,22 +574,22 @@ const FT_PRO = (function () {
             return _catalogCache;
         }
         try {
-            if (utils.FileTest(CATALOG_PATH, 'e')) {
-                const revision = readCatalogRevision();
-                if (!force && revision && revision === catalogRevision && _catalogCache) {
-                    _catalogStamp = now;
-                    return _catalogCache;
-                }
-                const raw = String(utils.ReadTextFile(CATALOG_PATH) || '').replace(/^\uFEFF/, '');
-                const parsed = JSON.parse(raw);
-                if (parsed && Array.isArray(parsed.stations)) {
-                    _catalogCache = parsed.stations;
-                    catalogRevision = revision;
-                    _catalogStamp = now;
-                    rebuildCatalogIndex(_catalogCache);
-                    return _catalogCache;
-                }
-            } else if (utils.FileTest(STARTER_CATALOG_PATH, 'e')) {
+            const revision = readCatalogRevision();
+            if (!force && revision && revision === catalogRevision && _catalogCache) {
+                _catalogStamp = now;
+                return _catalogCache;
+            }
+            catalogUnreadable = true;
+            const parsed = loadJsonFile(CATALOG_PATH, (d) => !!d && Array.isArray(d.stations));
+            catalogUnreadable = false;
+            if (parsed) {
+                _catalogCache = parsed.stations;
+                catalogRevision = readCatalogRevision();
+                _catalogStamp = now;
+                rebuildCatalogIndex(_catalogCache);
+                return _catalogCache;
+            }
+            if (utils.FileTest(STARTER_CATALOG_PATH, 'e')) {
                 const rawSeed = String(utils.ReadTextFile(STARTER_CATALOG_PATH) || '').replace(/^\uFEFF/, '');
                 const parsedSeed = JSON.parse(rawSeed);
                 if (parsedSeed && Array.isArray(parsedSeed.stations) && parsedSeed.stations.length) {
@@ -483,14 +608,15 @@ const FT_PRO = (function () {
     }
 
     function saveCatalog(stations) {
+        if (catalogUnreadable) return false; // never replace a list we could not read
         try {
             ensureDir(STATIONS_DIR);
-            utils.WriteTextFile(CATALOG_PATH, JSON.stringify({
+            if (!saveJsonFile(CATALOG_PATH, JSON.stringify({
                 version: 2,
                 updatedAt: new Date().toISOString(),
                 count: stations.length,
                 stations: stations,
-            }, null, 2), false);
+            }, null, 2))) return false;
             _catalogCache = stations;
             catalogRevision = readCatalogRevision();
             _catalogStamp = Date.now();
@@ -1605,6 +1731,15 @@ const FT_PRO = (function () {
         return 'song';
     }
 
+    // foobar2000 shows the file name of the stream when the station sends no title
+    function isFileNameTitle(title, streamUrl) {
+        const tl = String(title || '').trim().toLowerCase();
+        if (!tl) return false;
+        if (/^https?:\/\//.test(tl) || /\.(aac|aacp|mp3|ogg|opus|flac|m3u8?|pls|asx|xspf|wav)(\?.*)?$/.test(tl)) return true;
+        const slug = String(streamUrl || '').split('?')[0].split('/').filter(Boolean).pop() || '';
+        return !!slug && (tl === slug.toLowerCase() || tl === slug.toLowerCase().replace(/\.[a-z0-9]{2,5}$/, ''));
+    }
+
     function isMissingTrackMeta(artist, title, stationName, streamUrl) {
         const a = String(artist || '').trim();
         const t = String(title || '').trim();
@@ -1612,13 +1747,8 @@ const FT_PRO = (function () {
         if (cls === 'empty' || cls === 'ad_break' || cls === 'ident') return true;
         if (a) return false;
         const tl = t.toLowerCase();
-        if (/^https?:\/\//i.test(tl)) return true;
-        if (/\.(aac|aacp|mp3|ogg|opus|flac|m3u8?|pls|asx|xspf|wav)(\?.*)?$/i.test(tl)) return true;
+        if (isFileNameTitle(tl, streamUrl)) return true;
         if (/^(live|stream|radio|icecast|shoutcast|listen|play|audio|hifi|midfi|lofi|live\s+stream|internet\s+radio)$/i.test(tl)) return true;
-        if (streamUrl) {
-            const slug = String(streamUrl).split('?')[0].split('/').filter(Boolean).pop() || '';
-            if (slug && tl === slug.toLowerCase()) return true;
-        }
         return false;
     }
 
@@ -1627,6 +1757,7 @@ const FT_PRO = (function () {
         if (!/^https?:\/\//i.test(u)) return null;
         const adapter = resolveLiveMetaAdapter(u);
         if (adapter) return { kind: 'adapter', adapter: adapter, url: adapter.apiUrl };
+        if (/ntslive\.net\/mixtape/i.test(u)) return null; // no song information to probe
         const m = u.match(/^(https?:\/\/[^/?#]+)(\/[^?#]*)?/i);
         if (!m) return null;
         const origin = m[1];
@@ -1682,9 +1813,6 @@ const FT_PRO = (function () {
         fipreggae: 71,
         fipelectro: 74,
         fipmetal: 77,
-        fippop: 78,
-        fiphiphop: 95,
-        fipsacrefrancais: 96,
         francemusique: 4,
         mouv: 6,
     };
@@ -1704,7 +1832,8 @@ const FT_PRO = (function () {
                 }
             }
         }
-        if (low.includes('ntslive.net/')) {
+        // Only NTS 1 and 2 have a live schedule. The mixtapes do not, so they must not show the NTS 1 programme.
+        if (/ntslive\.net\/stream2?(?:[\/?#]|$)/.test(low)) {
             const ch = /stream2/i.test(low) ? 1 : 0;
             return { provider: 'nts', channelIdx: ch, apiUrl: 'https://www.nts.live/api/v2/live' };
         }
@@ -2050,10 +2179,10 @@ const FT_PRO = (function () {
     }
 
     return {
-        createScrollbar, supersedePlayback, artworkSource,
+        createScrollbar, createPaintCache, repaintArea, steadyBitrate, saveJsonFile, loadJsonFile, supersedePlayback, artworkSource,
         DT_LEFT, DT_CENTER, DT_RIGHT, DT_VCENTER, DT_WORDBREAK, DT_SINGLELINE, DT_NOPREFIX, DT_END_ELLIPSIS,
         IDC_ARROW, IDC_HAND, MF_STRING, MF_CHECKED, MF_SEPARATOR,
-        RGB, RGBA, blendCol, withAlpha, THEME, getThemePreset, applyThemePreset, DPI_SCALE, scalePx,
+        RGB, RGBA, blendCol, withAlpha, THEME, getThemePreset, applyThemePreset, restoreThemeColours, DPI_SCALE, scalePx,
         makeFont, makeMonoFont, extractAccentColor, drawRoundedCard, drawBadgePill, drawBevelButton, stationFrequency,
         safePushClip, safePopClip, createFittedBitmap, getCachedLogo, drawBitmapFit,
         evalTF, APP_VERSION, GITHUB_REPO, compareSemver,
@@ -2064,7 +2193,7 @@ const FT_PRO = (function () {
         openUrlExternal, youtubeSearchUrl, spotifySearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
         useLegacyProbe, requestDirectoryTune, getPlaylistText, handlePlaylistHttpDone, addDirectStation, parseStreamUrlList, addDirectStationsBulk, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,
         readStationPack, countPackStations, countMissingPackStations, addStationPack, removeStationPack, applyStationPackRequest,
-        classifyRadioMeta, isMissingTrackMeta, isStationNameArtist, resolveLiveMetaAdapter, parseLiveMetaPayload,
+        classifyRadioMeta, isFileNameTitle, isMissingTrackMeta, isStationNameArtist, resolveLiveMetaAdapter, parseLiveMetaPayload,
         buildStationProbePlan, parseIcecastStatusText,
         md5Hex, signLastFmParams, formatCompactCount,
     };

@@ -10,10 +10,10 @@
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows)](https://www.foobar2000.org/download)
 [![foobar2000 v2.26+ x64](https://img.shields.io/badge/foobar2000-v2.26%2B%20x64-22c55e)](https://www.foobar2000.org/)
 [![Columns UI + JSplitter](https://img.shields.io/badge/UI-Columns%20UI%20%2B%20JSplitter%20v4.4-f59e0b)](https://github.com/dima-lur/jsplitter)
-[![Tests: 145 Passing](https://img.shields.io/badge/Tests-145%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
+[![Tests: 157 Passing](https://img.shields.io/badge/Tests-157%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
 
-> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v3.3.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics, optional `foo_utag` and optional **Pano Scrobbler**), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
+> **2-Click Install (No Terminal Needed):** Download & extract **[FooTuner-Pro-x64-v3.4.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere, then **double-click `Setup_FooTuner.exe`**. Works on **both Standard (`C:\Program Files\foobar2000`) and Portable 64-bit foobar2000 v2.26+**, auto-installs missing x64 plugins (Columns UI, JSplitter, OpenLyrics, optional `foo_utag` and optional **Pano Scrobbler**), builds the Windows Media / Pano Scrobbler SMTC bridge, and pre-loads ad-free starter stations. See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), or [Discussions](https://github.com/SamDozer/footuner-pro-x64/discussions).
 
 > **Built Together With zeremy (`smoralis`):** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** by **[smoralis / zeremy](https://github.com/smoralis/footuner)** — and **v3.0.0** directly incorporates zeremy's own contributed **themed overlay menu engine**, **themed `CONSOLE` tab**, **themed `+ Stream` popup**, and **`foobar2000 Menu...`** integration, alongside his ongoing testing, bug reports, and UX feedback. Huge thank you, zeremy!
 
@@ -45,6 +45,8 @@
 - **Directory shortcuts.** With focus in the directory, use F5 for a quick scan, Ctrl+F5 for a full scan and Esc to stop. Use Ctrl+F to filter by station, genre or song. Outside the search box, navigate with arrows, Home, End and Page Up/Down. Enter plays a station or expands a group.
 - **Station icons.** When you turn on Fetch missing icons on playback in the directory context menu (off by default), playback fetches a missing icon from the Radio Browser favicon URL or the station website over HTTPS. Right-click to fetch an icon, set a local file or remove it. Keep manual files in place. Changes propagate to matching QuickPresets.
 - **Receiver.** Spotify stays in the compact action row (SP at very small widths). The ellipsis opens additional actions. Right-click a shared dial frequency to choose a station. The receiver menu toggles automatic reconnection after a live stream ends. Short repeated drops use delays of 2, 4 and 8 seconds. Explicit stops, other selections and playlist advances cancel recovery. RETRY is available for a failed or slow tune.
+- **Layouts.** Open `☰` and pick **Layout** to switch between Receiver (the default), Lyrics Focus with a wide reading pane, and Recordings View with the broadcast log on the left.
+- **Saved files.** Stations, presets, the broadcast log and the watchlist keep a `.bak` copy. A damaged file is restored from that copy, and the damaged one is kept next to it.
 - **Radio Browser.** The optional directory setting lists advertised lossless formats first, then higher bitrates. This changes result ordering only. Identical names do not guarantee identical programs or quality.
 - **PyRadio CSV & M3U8 Import / Export (Zero External Binaries Needed):**
   - Paste any direct stream URL (`+ Stream`), add from **all 4 directories** (`RadioBrowser`, `TuneIn`, `Live365`, `Icecast` with pure-JS `yp.xml` parsing), or import **`.m3u` / `.m3u8`** (preserving `group-title`) and **PyRadio `.csv`** files (including `Group,-` dividers) — no `ffprobe.exe`, `jq.exe`, or `xidel.exe` required on a fresh clone.
@@ -93,7 +95,7 @@
 
 You do **not** need foobar2000 already, PowerShell commands, or manual plugin hunting:
 
-1. Download and unzip **[FooTuner-Pro-x64-v3.3.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere.
+1. Download and unzip **[FooTuner-Pro-x64-v3.4.0.zip](https://github.com/SamDozer/footuner-pro-x64/releases/latest)** anywhere.
 2. **Double-click `Setup_FooTuner.exe`** (or `Setup_FooTuner.bat`) and press **Install**.
 
 The exe is not code-signed, so Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or use the `.bat`. The Per-Monitor V2 DPI-aware dark setup window gives you two clean options:
@@ -179,6 +181,8 @@ Importing `FooTuner_Pro_x64.fcl` also sets the Columns UI playlist columns to **
 ├── profile/
 │   ├── layouts/
 │   │   ├── FooTuner_Pro_x64.fcl           # Official Columns UI v3.7+ Dark Mode + Layout theme
+│   │   ├── FooTuner_Pro_x64_Lyrics.fcl    # Optional Lyrics Focus layout
+│   │   ├── FooTuner_Pro_x64_Recordings.fcl # Optional Recordings View layout
 │   │   └── FooTuner_Pro_x64_ESLyric.fcl   # Same layout with ESLyric in the LYRICS tab
 │   └── themes/footuner/
 │       ├── bin/                           # Optional station importer scripts (.bat/.vbs) + he.js
@@ -196,7 +200,7 @@ Importing `FooTuner_Pro_x64.fcl` also sets the Columns UI playlist columns to **
 │           └── footuner_pro_artist.js     # Right ARTIST tab: zero-key Deezer portraits, Wikipedia bios & MusicBrainz metadata
 ├── Setup_FooTuner.ps1                     # Per-Monitor V2 DPI-aware dark FM setup window (WinForms + DWM dark titlebar)
 ├── tools/
-│   ├── build_footuner_pro_layout.mjs      # Generates both FooTuner_Pro_x64 layouts (LYRICS | ARTIST | HISTORY | CONSOLE)
+│   ├── build_footuner_pro_layout.mjs      # Generates the FooTuner_Pro_x64 layouts (LYRICS | ARTIST | HISTORY | CONSOLE)
 │   ├── build_release.ps1                  # Compiles Setup_FooTuner.exe (with PerMonitorV2 manifest), release zip & SHA256SUMS
 │   ├── setup_launcher.manifest            # Windows 10/11 PerMonitorV2 DPI manifest embedded into Setup_FooTuner.exe
 │   ├── build_recommended_pack.mjs         # Rebuilds recommended_stations.json from the recommended-radio-streams README

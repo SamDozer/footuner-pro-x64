@@ -2,6 +2,44 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v3.4.0] - 2026-12-22
+
+Faster drawing, safer station and preset files, better handling of dead stations, and the two optional layouts from **PR #14**.
+
+### Performance
+- **Panels no longer redraw everything on each mouse move.** The receiver, header, presets, station list and broadcast log keep a finished picture and draw only the hovered part on top. Average time per redraw, measured in foobar2000 with the same mouse and scroll test, two runs each:
+
+| Panel | v3.3.0 | v3.4.0 |
+| --- | --- | --- |
+| Receiver | 7.4 ms | 0.4 ms |
+| Header | 4.9 ms | 0.5 ms |
+| QuickPresets | 2.7 ms | 0.2 ms |
+| Station list | 4.5 ms | 1.8 ms |
+
+- Processor time for the whole test fell from 5.2 s to 1.7 s on average. While a station plays it fell from 0.8 s to 0.4 s per 20 seconds.
+- Small bitrate changes on variable-rate streams no longer trigger a redraw.
+
+### Added
+- **Lyrics Focus and Recordings View layouts (PR #14).** Switch from `☰` > Layout. The default Receiver layout is unchanged.
+- **Ctrl+R** swaps artist and title, like the SWAP button (PR #14).
+- **Tooltips** on station logos in the receiver and QuickPresets (PR #14).
+
+### Fixed
+- **A damaged file could wipe your stations or presets.** Stations, presets, the broadcast log and the watchlist are now written to a temporary file first and keep a `.bak` copy. A damaged file is restored from that copy and kept as `.damaged-<time>`. A file that cannot be read is never saved over.
+- **Dead stations** now show "Connection failed" with RETRY. foobar2000 used to move on to the next station in the playlist, or FooTuner kept retrying.
+- **NTS mixtapes** no longer show the NTS 1 live show.
+- **Station names** replace raw file names such as `fippop-hifi.aac` in the receiver.
+- **Warm Tube** keeps its playlist colours after a layout switch or reinstall.
+- **FIP Pop, FIP Hip Hop and FIP Sacré Français** no longer ask for a song feed that has no data. They go straight to song ID.
+- **`+ Stream`** stays visible in narrow windows.
+
+### Known limits
+- The playlist and the window title can still show the file name while a station plays.
+- foobar2000 still opens its own "Playback error" window for a dead station.
+
+### Tests
+- 157 automated tests. Dead stations, damaged files, NTS mixtapes and layout switching were also checked in a running foobar2000.
+
 ## [v3.3.0] - 2026-12-20
 
 Combines **PR #11** (Icecast directory fix), **PR #12** (bulk pasting 50–200+ stream URLs), **PR #13** (backend performance & reliability), plus Icecast in-memory caching and QuickPresets/Hero UI polish.

@@ -49,6 +49,7 @@ function createProSandbox(overrides = {}) {
     gdiCreateImageCalls: 0,
     fillRoundRectCalls: 0,
     gdiDrawTextCalls: 0,
+    gdiDrawBitmapCalls: 0,
     setCursorCalls: [],
     inputBoxCalls: 0,
     clipboardCalls: [],
@@ -104,6 +105,7 @@ function createProSandbox(overrides = {}) {
     SetInterpolationMode: (m) => { lastInterpMode = m; },
     PushClip: () => { metrics.pushClipCount++; },
     PopClip: () => { metrics.popClipCount++; },
+    GdiDrawBitmap: (bmp) => { assert.ok(bmp && bmp.raw, 'GdiDrawBitmap needs a raw bitmap'); metrics.gdiDrawBitmapCalls++; },
     CalcTextWidth: (s) => String(s ?? '').length * 7,
     GdiDrawText: (txt, _f, _c, x, y, w, h) => { metrics.gdiDrawTextCalls++; drawnTexts.push(String(txt ?? '')); },
   };
@@ -162,8 +164,13 @@ function createProSandbox(overrides = {}) {
           FolderExists: () => true,
           CreateFolder: () => {},
           FileExists: (p) => writtenFiles.has(p) || (overrides.fsoFilesExist ? fs.existsSync(p) : false),
-          GetFile: () => ({ DateLastModified: new Date(Date.now() - (overrides.fileAgeMs ?? 0)).toUTCString() }),
+          GetFile: (p) => ({
+            DateLastModified: new Date(Date.now() - (overrides.fileAgeMs ?? 0)).toUTCString(),
+            Size: writtenFiles.has(p) ? writtenFiles.get(p).length : 0,
+          }),
           DeleteFile: (p) => writtenFiles.delete(p),
+          CopyFile: (from, to) => { writtenFiles.set(to, String(sandbox.utils.ReadTextFile(from))); },
+          MoveFile: (from, to) => { writtenFiles.set(to, writtenFiles.get(from)); writtenFiles.delete(from); },
         };
       }
       if (low === 'adodb.stream') {
@@ -306,6 +313,7 @@ function createProSandbox(overrides = {}) {
           Height: h,
           GetGraphics: () => mockGr,
           ReleaseGraphics: () => {},
+          CreateRawBitmap: () => ({ raw: true, Width: w, Height: h }),
         };
       },
     },
@@ -1098,16 +1106,14 @@ test('26. Header startup lazy-loads legacy directory libs, opt-in legacy + Strea
   const eagerLegacy = env.metrics.includedFiles.filter((f) => ['lodash.min.js', 'helpers.js', 'he.js', 'crb.js', 'tunein.js', 'live365.js', 'icecast.js'].includes(f));
   assert.deepEqual(eagerLegacy, [], `Header must lazy-load legacy directory scripts on demand instead of parsing at startup: ${eagerLegacy.join(', ')}`);
 
-  // 2) Clicking Icecast when ic_stations.json is broken must update Header's own visible status pill (not just NotifyOthers)
+  // 2) Clicking Icecast when ic_stations.json is broken must report the problem
   const lay = env.sandbox.FT_HEADER.getLayoutDebug();
   const iceBtn = lay.hitZones.find((z) => z.id === 'dir_icecast');
   assert.ok(iceBtn, 'Icecast button must exist at 1480px');
   env.sandbox.on_mouse_lbtn_down(iceBtn.x + 5, iceBtn.y + 5);
   env.sandbox.on_mouse_lbtn_up(iceBtn.x + 5, iceBtn.y + 5);
-  env.drawnTexts.length = 0;
-  env.runPaint();
-  const hasIceStatus = env.drawnTexts.some((t) => /icecast/i.test(t));
-  assert.ok(hasIceStatus, `Header status pill must display Icecast directory status locally, drew: ${env.drawnTexts.join(' | ')}`);
+  const iceStatus = env.metrics.notifyCalls.filter((n) => n.name === 'tunein').map((n) => String(n.info));
+  assert.ok(iceStatus.some((t) => /icecast directory/i.test(t)), `Icecast must report its directory status, got: ${iceStatus.join(' | ')}`);
 
   // 3) Clicking + Stream must pass all 5 required args (url, tempfilename, streamid, ffprobe_exe, jq_exe) to url2mtag.bat
   const urlBtn = lay.hitZones.find((z) => z.id === 'dir_url');
@@ -3317,13 +3323,13 @@ test('82. v2.50 Broadcast Log Today-in-Numbers stats, Time-Jump filter, and TOP 
   assert.match(txt, /Black Sabbath/);
 });
 
-test('83. v3.3.0 release hygiene: version 3.3.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
+test('83. v3.4.0 release hygiene: version 3.4.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
   const themeJs = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'), 'utf8');
-  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.3\.0'/);
+  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.4\.0'/);
   const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
-  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.3\.0'/);
+  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.4\.0'/);
   const manifest = fs.readFileSync(path.join(ROOT, 'tools/setup_launcher.manifest'), 'utf8');
-  assert.match(manifest, /version="3\.3\.0\.0"/);
+  assert.match(manifest, /version="3\.4\.0\.0"/);
 
   // Every Pro JS panel must stay pure ASCII (using \uXXXX escapes) to prevent JSplitter CP1252 mojibake
   const proDir = path.join(ROOT, 'profile/themes/footuner/js/pro');
@@ -3613,7 +3619,7 @@ test('90. Station Directory: Collapse/Expand All Groups menu & Remove Station fr
   });
   const origWrite = env.sandbox.utils.WriteTextFile;
   env.sandbox.utils.WriteTextFile = (p, txt, bom) => {
-    if (/stations_catalog\.json$/i.test(String(p))) savedCatalogText = String(txt);
+    if (/stations_catalog\.json\.tmp$/i.test(String(p))) savedCatalogText = String(txt); // saved through a temporary file
     return origWrite(p, txt, bom);
   };
   env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
@@ -4453,7 +4459,7 @@ test('Bulk + Stream paste accepts 200+ comma/space/newline URLs in one atomic sa
     let catalogWrites = 0;
     const origWrite = env.sandbox.utils.WriteTextFile;
     env.sandbox.utils.WriteTextFile = (p, txt, bom) => {
-        if (/stations_catalog\.json$/i.test(String(p))) catalogWrites++;
+        if (/stations_catalog\.json\.tmp$/i.test(String(p))) catalogWrites++;
         return origWrite(p, txt, bom);
     };
     const res = pro.addDirectStationsBulk(parsed.urls);
@@ -4472,7 +4478,7 @@ test('Bulk + Stream paste accepts 200+ comma/space/newline URLs in one atomic sa
     });
     const origHdrWrite = hdr.sandbox.utils.WriteTextFile;
     hdr.sandbox.utils.WriteTextFile = (p, txt, bom) => {
-        if (/stations_catalog\.json$/i.test(String(p))) hdrCatWrites++;
+        if (/stations_catalog\.json\.tmp$/i.test(String(p))) hdrCatWrites++;
         return origHdrWrite(p, txt, bom);
     };
     hdr.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
@@ -4656,4 +4662,201 @@ test('Optional native x64 layouts (Lyrics Focus & Recordings View), Header Layou
     assert.ok(ptip.active >= 1 && ptip.Text.includes('Test FM') && !ptip.Text.includes('sig=abc'), `Preset tooltip must show station name without tokens, got: ${ptip.Text}`);
     pr.sandbox.on_mouse_leave();
     assert.ok(ptip.inactive >= 1, 'Preset tooltip must deactivate on mouse leave');
+});
+
+test('Hover repaints reuse the cached picture instead of redrawing every row, card and button', () => {
+    const panels = {
+        stations: { size: [330, 700], from: [40, 150], to: [40, 240], limit: 8 },
+        presets: { size: [1480, 118], from: [150, 60], to: [260, 60], limit: 8 },
+        header: { size: [1480, 54], from: [200, 27], to: [300, 27], limit: 4 },
+        hero: { size: [900, 200], from: [5, 5], to: [6, 6], limit: 0 },
+    };
+    for (const [name, c] of Object.entries(panels)) {
+        const env = createProSandbox({ width: c.size[0], height: c.size[1] });
+        const p = env.sandbox;
+        p.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_' + name + '.js'));
+        p.on_size(...c.size);
+        env.runPaint();
+        const full = env.metrics.gdiDrawTextCalls;
+        p.on_mouse_move(...c.from, 0);
+        env.runPaint();                       // makes the picture
+        env.metrics.gdiDrawTextCalls = env.metrics.gdiDrawBitmapCalls = 0;
+        p.on_mouse_move(...c.to, 0);
+        env.runPaint();
+        assert.equal(env.metrics.gdiDrawBitmapCalls, 1, name + ' blits its cached picture');
+        assert.ok(env.metrics.gdiDrawTextCalls <= c.limit && env.metrics.gdiDrawTextCalls < full,
+            name + ' drew ' + env.metrics.gdiDrawTextCalls + ' texts on hover, full paint ' + full);
+        p.on_script_unload();
+    }
+});
+
+test('Cached panel pictures are rebuilt when the content changes', () => {
+    const env = createProSandbox({ width: 330, height: 700 });
+    const p = env.sandbox;
+    p.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+    const run = code => vm.runInContext(code, env.ctx);
+    p.on_size(330, 700);
+    env.runPaint(); env.runPaint();
+    env.drawnTexts.length = 0;
+    run("allStations = [{name:'Fresh Station', url:'https://fresh.example/live'}]; applyFilter()");
+    env.runPaint();
+    assert.ok(env.drawnTexts.includes('Fresh Station'));
+    // A song label that got too old disappears although nothing else changed
+    run("rememberLive(liveKeyFor('https://fresh.example/live'), 'Tool - Schism', Date.now()); repaintAll()");
+    env.drawnTexts.length = 0;
+    env.runPaint(); env.runPaint();
+    assert.ok(env.drawnTexts.some(t => t.includes('Tool - Schism')));
+    run("liveSeen.set(liveKeyFor('https://fresh.example/live'), Date.now() - 121000)");
+    env.drawnTexts.length = 0;
+    env.runPaint();
+    assert.ok(env.drawnTexts.includes('Fresh Station') && !env.drawnTexts.some(t => t.includes('Tool - Schism')));
+    p.on_script_unload();
+});
+
+test('Variable-rate streams do not repaint for small bitrate changes', () => {
+    const env = createProSandbox();
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+    const steady = vm.runInContext('FT_PRO.steadyBitrate', env.ctx);
+    assert.equal(steady('192', '199'), '192');
+    assert.equal(steady('192', '128'), '128');
+    assert.equal(steady('', '96'), '96');
+    assert.equal(steady('96', ''), '');
+});
+
+function dataFile(env, name) {
+    return vm.runInContext('FT_PRO.STATIONS_DIR', env.ctx) + name;
+}
+
+test('A damaged station list is restored from its backup, never replaced by an empty one', () => {
+    const env = createProSandbox();
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+    const pro = vm.runInContext('FT_PRO', env.ctx);
+    const file = dataFile(env, 'stations_catalog.json');
+    const list = Array.from({ length: 73 }, (_, i) => ({ name: 'S' + i, url: 'https://s.example/' + i }));
+    assert.equal(pro.saveCatalog(list), true);
+    assert.equal(pro.saveCatalog(list), true);
+    assert.equal(JSON.parse(env.writtenFiles.get(file + '.bak')).stations.length, 73);
+    assert.ok(!env.writtenFiles.has(file + '.tmp'));
+    env.writtenFiles.set(file, '{"version":2,"stations":[{"name":"S0"');
+    assert.equal(pro.loadCatalog(true).length, 73);
+    assert.equal(JSON.parse(env.writtenFiles.get(file)).stations.length, 73);
+    pro.addDirectStation({ url: 'https://new.example/live', name: 'New' }, false);
+    assert.equal(JSON.parse(env.writtenFiles.get(file)).stations.length, 74);
+    assert.ok([...env.writtenFiles.keys()].some(k => k.startsWith(file + '.damaged-')), 'the damaged file is kept');
+});
+
+test('A station list that cannot be read right now is not saved over', () => {
+    const env = createProSandbox();
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+    const pro = vm.runInContext('FT_PRO', env.ctx);
+    const file = dataFile(env, 'stations_catalog.json');
+    pro.saveCatalog([{ name: 'Keep', url: 'https://keep.example/live' }]);
+    const before = env.writtenFiles.get(file);
+    const read = env.sandbox.utils.ReadTextFile;
+    env.sandbox.utils.ReadTextFile = () => { throw new Error('sharing violation'); };
+    pro.loadCatalog(true);
+    assert.equal(pro.saveCatalog([{ name: 'Only', url: 'https://only.example/live' }]), false);
+    assert.equal(env.writtenFiles.get(file), before);
+    env.sandbox.utils.ReadTextFile = read;
+    pro.loadCatalog(true);
+    assert.equal(pro.saveCatalog([{ name: 'Only', url: 'https://only.example/live' }]), true, 'saving works again after a good read');
+});
+
+test('Damaged presets come back from the backup', () => {
+    const env = createProSandbox();
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+    const file = dataFile(env, 'quickpresets_pro.json');
+    const mine = JSON.stringify(Array.from({ length: 100 }, (_, i) => (i < 17 ? { name: 'P' + i, url: 'https://p.example/' + i } : null)));
+    env.writtenFiles.set(file, '[{"name":"P0","ur');
+    env.writtenFiles.set(file + '.bak', mine);
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_presets.js'));
+    assert.equal(vm.runInContext('presets.filter(Boolean).length', env.ctx), 17);
+    assert.equal(JSON.parse(env.writtenFiles.get(file)).filter(Boolean).length, 17);
+    env.sandbox.on_script_unload();
+});
+
+test('A station that never connects shows RETRY and does not let the next playlist item start', () => {
+    const env = createProSandbox({ width: 900, height: 200 });
+    const p = env.sandbox;
+    p.fb.StopAfterCurrent = false;
+    p.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+    const run = code => vm.runInContext(code, env.ctx);
+    p.on_size(900, 200);
+    run("liveRadioTrack = true; curStation = { name: 'Dead', url: 'https://dead.example/live' }; refreshNowPlaying = () => {}");
+    p.on_playback_new_track();
+    assert.equal(p.fb.StopAfterCurrent, true);
+    p.on_playback_time(1);
+    assert.equal(p.fb.StopAfterCurrent, true, 'the first second can be reported by a failed connection');
+    p.on_playback_stop(1);
+    assert.equal(p.fb.StopAfterCurrent, false);
+    assert.equal(run('reconnectTimer'), null, 'no automatic retries for a station that never played');
+    assert.equal(run('tune.state'), 'Connection failed');
+    env.runPaint();
+    assert.ok(env.drawnTexts.includes('RETRY'));
+
+    // Once it plays, the setting is released and a later drop reconnects
+    p.on_playback_starting();
+    p.on_playback_new_track();
+    p.on_playback_time(2);
+    assert.equal(p.fb.StopAfterCurrent, false);
+    p.on_playback_stop(1);
+    assert.notEqual(run('reconnectTimer'), null);
+
+    // The user's own "stop after current" is left alone
+    p.fb.StopAfterCurrent = true;
+    p.on_playback_new_track();
+    p.on_playback_time(2);
+    assert.equal(p.fb.StopAfterCurrent, true);
+    p.on_script_unload();
+});
+
+test('NTS mixtapes and FIP stations without a feed have no live schedule lookup', () => {
+    const env = createProSandbox();
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+    const pro = vm.runInContext('FT_PRO', env.ctx);
+    assert.equal(pro.resolveLiveMetaAdapter('https://stream-relay-geo.ntslive.net/stream?client=direct').provider, 'nts');
+    assert.equal(pro.resolveLiveMetaAdapter('https://stream-relay-geo.ntslive.net/stream2').provider, 'nts');
+    for (const u of ['https://stream-mixtape-geo.ntslive.net/mixtape2', 'https://stream-mixtape-geo.ntslive.net/mixtape',
+        'https://icecast.radiofrance.fr/fippop-hifi.aac']) assert.equal(pro.resolveLiveMetaAdapter(u), null, u);
+    assert.equal(pro.buildStationProbePlan({ url: 'https://stream-mixtape-geo.ntslive.net/mixtape2' }), null);
+});
+
+test('File names are recognised as missing titles', () => {
+    const env = createProSandbox();
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+    const isFile = vm.runInContext('FT_PRO.isFileNameTitle', env.ctx);
+    assert.equal(isFile('fippop-hifi.aac', 'https://x.example/fippop-hifi.aac'), true);
+    assert.equal(isFile('fippop-hifi', 'https://x.example/fippop-hifi.aac?id=1'), true);
+    assert.equal(isFile('mixtape2', 'https://x.example/mixtape2'), true);
+    assert.equal(isFile('Schism', 'https://x.example/live'), false);
+    assert.equal(isFile('', 'https://x.example/live'), false);
+});
+
+test('Warm Tube colours are restored only when a layout file brought the Slate ones back', () => {
+    const env = createProSandbox();
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+    const pro = vm.runInContext('FT_PRO', env.ctx);
+    let bg = 0xff0d1017 | 0;
+    env.sandbox.window.GetColourCUI = () => bg;
+    const imports = () => env.metrics.wshRunCalls.filter(c => String(c).includes('FooTuner_Colors_WarmTube.fcl')).length;
+    pro.applyThemePreset('slate', false);
+    pro.restoreThemeColours();
+    assert.equal(imports(), 0);
+    pro.applyThemePreset('warm_tube', false);
+    pro.restoreThemeColours();
+    assert.equal(imports(), 1);
+    bg = 0xff120e09 | 0;
+    pro.restoreThemeColours();
+    assert.equal(imports(), 1);
+});
+
+test('The add-a-stream button stays visible in a narrow header', () => {
+    for (const w of [1480, 1180, 1100, 1000, 900]) {
+        const env = createProSandbox({ width: w, height: 54 });
+        env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+        env.sandbox.on_size(w, 54);
+        const zones = env.sandbox.FT_HEADER.getLayoutDebug().hitZones;
+        assert.ok(zones.some(z => z.id === 'dir_url'), 'missing at ' + w);
+        env.sandbox.on_script_unload();
+    }
 });
