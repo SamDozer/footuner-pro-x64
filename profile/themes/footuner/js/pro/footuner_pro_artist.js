@@ -23,7 +23,7 @@ const UA = 'FooTunerPro/2.13 (https://github.com/SamDozer/footuner-pro-x64)';
 ensureDir(ARTIST_CACHE_DIR);
 
 const fSec = makeMonoFont(11, true);
-const fSrc = makeMonoFont(9.5, true);
+const fSrc = makeMonoFont(10.5, true);
 const fName = makeFont(14, true);
 const fMeta = makeFont(11, false);
 const fGenres = makeFont(11, true);

@@ -2,7 +2,23 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
-## [Unreleased]
+## [v3.6.0] - 2026-12-25
+
+New stations use the best stream FooTuner can find, missing artist names are looked up, and the menu bar matches your theme.
+
+### Added
+- **Better stream when you add a station.** For stations added from Radio Browser or Icecast, FooTuner looks for a clearly better stream of the same station from the same broadcaster, and saves that one. If it isn't sure, it keeps the one you picked. If the better stream stops working, it goes back to the one you picked. Saved stations, pasted links, imports and station packs are not changed.
+
+### Changed
+- **The File / Edit / View menu bar now matches your theme.** The lists that open are still foobar2000's own menus, and Alt still opens the menu from the keyboard. To get it in an existing install, run Setup again or pick a layout from **☰ > Layout**. Both load the new layout file, which resets panels you moved or resized.
+- The smallest text is slightly bigger.
+- Stations without a logo get warm tile colours in Warm Tube.
+
+### Fixed
+- **The playlist shows station names instead of file names** such as `fipmetal-hifi.aac`. This needs the new layout too. If two stations share the same file name, the file name stays.
+- **Songs sent without an artist no longer show the station name instead.** FooTuner looks the artist up from the song title and album (iTunes, then Deezer). If it finds none, the artist stays blank, in the history too.
+- **Radio Browser server list.** Two of the three servers no longer exist. They are replaced with working ones.
+- The menu item "Scrobbling & Song ID" was missing its "&".
 
 ## [v3.5.0] - 2026-12-24
 

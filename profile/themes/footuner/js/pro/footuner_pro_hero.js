@@ -543,6 +543,42 @@ function fetchItunesArtwork(artist, title, token, skipCover) {
     });
 }
 
+// Same name, or one is the start of the other ("Conformicide" / "Conformicide (Deluxe)")
+function sameName(a, b) {
+    const x = normalizeMatchText(a), y = normalizeMatchText(b);
+    if (!x || !y) return false;
+    if (x === y) return true;
+    return Math.min(x.length, y.length) >= 4 && ((x + ' ').indexOf(y + ' ') === 0 || (y + ' ').indexOf(x + ' ') === 0);
+}
+
+// Some stations send a song without its artist. Title and album together name it: iTunes first, then Deezer.
+// The last answer is kept, because the station's feed is read again while the song plays.
+let foundArtist = { key: '', artist: '' };
+function findArtistByAlbum(title, album, cb) {
+    const key = title + '|' + album;
+    if (foundArtist.key === key) { cb(foundArtist.artist); return; }
+    const finish = (artist) => { foundArtist = { key: key, artist: artist }; cb(artist); };
+    const q = encodeURIComponent(title + ' ' + album);
+    const pick = (st, body, listKey, read) => {
+        if (st !== 200 || !body) return '';
+        try {
+            for (const item of (JSON.parse(body)[listKey] || [])) {
+                const c = read(item);
+                if (c.artist && sameName(title, c.title) && sameName(album, c.album)) return String(c.artist).trim();
+            }
+        } catch (e) {}
+        return '';
+    };
+    httpGetAsync('https://itunes.apple.com/search?term=' + q + '&entity=song&limit=5', null, (st, body) => {
+        const hit = pick(st, body, 'results', (r) => ({ artist: r.artistName, title: r.trackName, album: r.collectionName }));
+        if (hit) { finish(hit); return; }
+        // Without a language, Deezer writes artist names in the script of the listener's country
+        httpGetAsync('https://api.deezer.com/search?q=' + q + '&limit=5', { 'Accept-Language': 'en' }, (st2, body2) => {
+            finish(pick(st2, body2, 'data', (r) => ({ artist: r.artist && r.artist.name, title: r.title, album: r.album && r.album.title })));
+        });
+    });
+}
+
 function httpPostAsync(url, postData, headers, cb) {
     const hdrObj = Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'FooTunerPro/2.3' }, headers || {});
     try {
@@ -1030,7 +1066,7 @@ function applyIdentifiedTrack(rec, token) {
         curTrackTitle = title;
         curAlbum = String(rec.album || '').trim();
         curCoverPath = '';
-        curArtist = artist || (curStation ? curStation.name : 'Internet Radio');
+        curArtist = artist;
         curTitle = title || (curStation ? curStation.name : 'Live Stream');
         curLfmStats = '';
         curLoved = false;
@@ -1054,7 +1090,7 @@ function applyIdentifiedTrack(rec, token) {
         publishSmtcState(fb.IsPaused ? 'paused' : 'playing');
         try {
             window.NotifyOthers('footuner_identified_track', JSON.stringify({
-                artist: artist || (curStation ? curStation.name : 'Internet Radio'),
+                artist: artist,
                 title: title,
                 station: curStation ? curStation.name : 'Stream',
                 source: curIdSource,
@@ -1221,6 +1257,12 @@ function identifyNowPlaying(manual) {
         httpGetAsync(adapter.apiUrl, { 'User-Agent': 'FooTunerPro/2.1' }, (st, body) => {
             if (token !== reqToken) return;
             const parsed = (st >= 200 && st < 300) ? parseLiveMetaPayload(adapter, body) : null;
+            if (parsed && !parsed.artist && parsed.title && parsed.album) {
+                findArtistByAlbum(parsed.title, parsed.album, (artist) => {
+                    applyIdentifiedTrack(Object.assign({}, parsed, { artist: artist || parsed.composer }), token);
+                });
+                return;
+            }
             if (parsed && applyIdentifiedTrack(parsed, token)) return;
             idBusy = false;
             if (manual) {
@@ -2268,6 +2310,8 @@ function on_playback_time(time) {
     if (!pendingStation || time < 2) return; // a failed connection can still report the first second
     pendingStation = null;
     holdPlaylist(false);
+    const a = attempt;
+    if (a && a.step === 2 && a.station.picked && a.backup === a.station.picked.url) FT_PRO.keepPicked(a.station);
     if (!tune) endAttempt(); // another station may already be starting
 }
 

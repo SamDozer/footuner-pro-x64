@@ -22,7 +22,7 @@ try {
 } catch (e) {}
 
 const fSec = makeMonoFont(11, true);
-const fBtn = makeMonoFont(9.5, true);
+const fBtn = makeMonoFont(10.5, true);
 let fSong = makeFont(fontSize + 1, true);
 let fArtist = makeFont(Math.max(10, fontSize - 0.5), false);
 let fText = makeFont(fontSize, false);

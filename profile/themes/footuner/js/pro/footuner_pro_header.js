@@ -296,6 +296,11 @@ var FT_HEADER = (function () {
     const hdrUrlBat = '"' + fb.ProfilePath + 'themes\\footuner\\bin\\url2mtag.bat"';
 
     let ww = 0, wh = 0;
+    // Layouts without the grey Columns UI menu bar set FT_MENU_ROW and give this panel 86 px instead of 60.
+    // mh is the height of the menu row on top, wh the height of the bar below it.
+    const MENU_ROW = typeof FT_MENU_ROW !== 'undefined' && FT_MENU_ROW === true;
+    let mh = 0;
+    let menuShut = { id: '', at: 0 };
     let hotId = '';
     let hotVol = false;
     let downId = '';
@@ -436,7 +441,7 @@ var FT_HEADER = (function () {
     }
 
     const fBrand = makeMonoFont(13.5, true);
-    const fBadge = makeMonoFont(10, true);
+    const fBadge = makeMonoFont(11, true);
     const fBtn = makeFont(11.5, false);
     const fBtnBold = makeFont(11.5, true);
     const fSmall = makeMonoFont(11, true);
@@ -673,9 +678,19 @@ var FT_HEADER = (function () {
         volRect = { x: 0, y: 0, w: 0, h: 0 };
         if (ww < 100 || wh < 20) return;
 
+        if (mh) {
+            let mx = 4;
+            for (const name of FOOBAR_MENUS) {
+                const w = scalePx(16 + 6 * name.length);
+                if (mx + w > ww) break;
+                hitZones.push({ id: 'menu_' + name, x: mx, y: 0, w: w, h: mh - 1, kind: 'menu', label: name });
+                mx += w;
+            }
+        }
+
         const compact = ww < scalePx(1180);
         const ultraCompact = ww < scalePx(900);
-        const cy = Math.floor(wh / 2);
+        const cy = mh + Math.floor(wh / 2);
         const pillH = Math.max(20, Math.min(scalePx(34), wh - 14));
         const pillY = cy - Math.floor(pillH / 2);
         const playSz = Math.max(22, Math.min(scalePx(38), wh - 10));
@@ -849,7 +864,7 @@ var FT_HEADER = (function () {
         if (Math.abs(fb.Volume - nextVol) >= 0.05) {
             fb.Volume = nextVol;
             if (typeof window.RepaintRect === 'function') {
-                window.RepaintRect(Math.max(0, volRect.x - 8), 0, volRect.w + 16, wh);
+                window.RepaintRect(Math.max(0, volRect.x - 8), 0, volRect.w + 16, mh + wh);
             } else {
                 repaintAll();
             }
@@ -876,12 +891,30 @@ var FT_HEADER = (function () {
         if (!ok) setTempStatus('foo_utag search unavailable');
     }
 
+    const FOOBAR_MENUS = ['File', 'Edit', 'View', 'Playback', 'Library', 'Help'];
+
+    function openMenuRow(z) {
+        // The click that closes an open menu arrives here too. On its own title it should only close it.
+        if (menuShut.id === z.id && Date.now() - menuShut.at < 250) return;
+        try {
+            const menu = window.CreatePopupMenu();
+            const mm = fb.CreateMainMenuManager();
+            mm.Init(z.label);
+            mm.BuildMenu(menu, 1, 10000);
+            const id = menu.TrackPopupMenu(z.x, mh);
+            if (id > 0) mm.ExecuteByID(id - 1);
+        } catch (e) { console.log('FooTuner menu row:', String(e)); }
+        menuShut = { id: z.id, at: Date.now() };
+        downId = '';
+        window.Repaint();
+    }
+
     // foobar2000's own main menu. Its items can only be built into a standard Windows menu, so it is never an overlay.
     function showFoobarMenu(x, y) {
         const RANGE = 10000;
         try {
             const root = window.CreatePopupMenu();
-            const managers = ['File', 'Edit', 'View', 'Playback', 'Library', 'Help'].map((name, i) => {
+            const managers = FOOBAR_MENUS.map((name, i) => {
                 const sub = window.CreatePopupMenu();
                 const mm = fb.CreateMainMenuManager();
                 mm.Init(name);
@@ -980,7 +1013,7 @@ var FT_HEADER = (function () {
             extrasSub.AppendMenuItem(0, 28, 'Install Pano Scrobbler for Windows...');
             extrasSub.AppendMenuItem(0x800, 0, '');
             extrasSub.AppendMenuItem(0, 29, 'Install / Enable Shazam Song ID (shazamio)...');
-            extrasSub.AppendTo(m, 0, 'Scrobbling & Song ID');
+            extrasSub.AppendTo(m, 0, 'Scrobbling && Song ID');
             const layoutSub = FT_MENU.create();
             const curLayout = getSavedLayout();
             layoutSub.AppendMenuItem(curLayout === 'receiver' ? 8 : 0, 30, 'Receiver (Default)');
@@ -1057,13 +1090,14 @@ var FT_HEADER = (function () {
 
     function paintBase(gr) {
         gr.SetSmoothingMode(0);
-        gr.FillSolidRect(0, 0, ww, wh, THEME.surface1);
+        gr.FillSolidRect(0, 0, ww, mh + wh, THEME.surface1);
         gr.FillSolidRect(0, 0, ww, 1, RGBA(255, 255, 255, 14));
-        gr.FillSolidRect(0, wh - 1, ww, 1, THEME.border);
+        if (mh) gr.FillSolidRect(0, mh - 1, ww, 1, THEME.borderSoft);
+        gr.FillSolidRect(0, mh + wh - 1, ww, 1, THEME.border);
         if (ww < 80 || wh < 20) return;
         if (!hitZones.length) layoutZones();
 
-        const cy = Math.floor(wh / 2);
+        const cy = mh + Math.floor(wh / 2);
 
         // Engraved vintage receiver silkscreen nameplate + FooTuner vector badge & power LED jewel
         const isPlaying = basePlaying;
@@ -1071,7 +1105,7 @@ var FT_HEADER = (function () {
         const brandLogo = getCachedLogo(brandLogoCache, BRAND_LOGO_PATH, logoSz, logoSz);
         if (brandLogo) {
             const lx = scalePx(8);
-            const ly = Math.floor((wh - logoSz) / 2);
+            const ly = mh + Math.floor((wh - logoSz) / 2);
             drawBitmapFit(gr, brandLogo, lx, ly, logoSz, logoSz);
             // Live power status jewel at bottom-right corner of badge
             const jx = lx + logoSz - scalePx(6);
@@ -1085,9 +1119,9 @@ var FT_HEADER = (function () {
         }
         if (ww >= scalePx(900)) {
             const txBrand = brandLogo ? scalePx(39) : scalePx(26);
-            gr.GdiDrawText('FOO-TUNER', fBrand, THEME.textPrimary, txBrand, 0, scalePx(80), wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
-            gr.GdiDrawText('FM', fBadge, THEME.amber, txBrand + scalePx(77), 0, scalePx(22), wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
-            gr.FillSolidRect(scalePx(140), 12, 1, wh - 24, THEME.borderSoft);
+            gr.GdiDrawText('FOO-TUNER', fBrand, THEME.textPrimary, txBrand, mh, scalePx(80), wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
+            gr.GdiDrawText('FM', fBadge, THEME.amber, txBrand + scalePx(77), mh, scalePx(22), wh, H_LEFT | H_VCENTER | H_SINGLE | H_NOPREFIX);
+            gr.FillSolidRect(scalePx(140), mh + 12, 1, wh - 24, THEME.borderSoft);
         }
 
         for (let i = 0; i < hitZones.length; i++) drawZone(gr, hitZones[i], false, false);
@@ -1125,6 +1159,9 @@ var FT_HEADER = (function () {
             const fg = isHot ? THEME.textPrimary : THEME.textSecondary;
             drawBevelButton(gr, z.x, z.y, z.w, z.h, bg, bd, isDown, null);
             gr.GdiDrawText(z.label, isHot ? fBtnBold : fBtn, fg, z.x + 2, z.y, z.w - 4, z.h, H_CENTER | H_VCENTER | H_SINGLE | H_ELLIPSIS | H_NOPREFIX);
+        } else if (z.kind === 'menu') {
+            if (isHot || isDown) gr.FillSolidRect(z.x, z.y, z.w, z.h, THEME.surface3);
+            gr.GdiDrawText(z.label, fBtn, isHot || isDown ? THEME.textPrimary : THEME.textSecondary, z.x, z.y, z.w, z.h, H_CENTER | H_VCENTER | H_SINGLE | H_NOPREFIX);
         } else if (z.kind === 'play') {
             const bg = isDown ? THEME.canvas : (isHot ? THEME.surface3 : THEME.surface2);
             const bd = isPlaying ? THEME.accent : (isHot ? THEME.textMuted : THEME.border);
@@ -1150,7 +1187,7 @@ var FT_HEADER = (function () {
     }
 
     function drawVolume(gr) {
-        const cy = Math.floor(wh / 2);
+        const cy = mh + Math.floor(wh / 2);
         // Vintage linear attenuator fader slider with scale tick marks
         if (volRect.w > 20) {
             gr.SetSmoothingMode(0);
@@ -1178,6 +1215,7 @@ var FT_HEADER = (function () {
     coloursTimer = setTimeout(() => {
         coloursTimer = null;
         restoreThemeColours();
+        FT_PRO.nameRadioItems();
     }, 1000);
     // Delayed non-blocking startup update check (respects 24h cache & user toggle)
     if (isAutoUpdateEnabled()) {
@@ -1205,7 +1243,7 @@ var FT_HEADER = (function () {
             cb(st, responseText || '');
         },
         getLayoutDebug() {
-            return { hitZones: hitZones.slice(), volRect: { ...volRect }, ww, wh };
+            return { hitZones: hitZones.slice(), volRect: { ...volRect }, ww, wh, mh };
         },
         unload() {
             if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
@@ -1219,6 +1257,8 @@ var FT_HEADER = (function () {
         on_size(w, h) {
             ww = w || window.Width;
             wh = h || window.Height;
+            mh = MENU_ROW && wh >= 70 ? Math.round(wh * 26 / 86) : 0;
+            wh -= mh;
             bs = Math.max(32, wh);
             layoutZones();
         },
@@ -1230,7 +1270,7 @@ var FT_HEADER = (function () {
                 baseMuted = muted;
                 baseCache.invalidate();
             }
-            baseCache.paint(gr, ww, wh);
+            baseCache.paint(gr, ww, mh + wh);
             if (ww < 80 || wh < 20) return;
             for (let i = 0; i < hitZones.length; i++) {
                 const z = hitZones[i];
@@ -1273,6 +1313,7 @@ var FT_HEADER = (function () {
             if (inVol(x, y)) { dragVol = true; applyVolAt(x); return; }
             const z = hitTest(x, y);
             if (z) { downId = z.id; window.Repaint(); }
+            if (z && z.kind === 'menu') openMenuRow(z);
         },
         on_mouse_lbtn_up(x, y) {
             if (dragVol) { dragVol = false; window.Repaint(); return; }
@@ -1340,6 +1381,14 @@ function on_playback_stop(reason) {
 }
 function on_playback_dynamic_info() { FT_HEADER.refreshStreamBadge(true); }
 function on_playback_dynamic_info_track() { FT_HEADER.refreshStreamBadge(true); }
+let namesTimer = null;
+function on_metadb_changed(handles, fromhook) {
+    if (fromhook || namesTimer !== null) return;
+    namesTimer = setTimeout(() => {
+        namesTimer = null;
+        FT_PRO.nameRadioItems();
+    }, 1000);
+}
 function on_library_items_added() { ml_dirty = true; window.NotifyOthers('footuner_reload_stations', '1'); }
 function on_library_items_removed() { ml_dirty = true; window.NotifyOthers('footuner_reload_stations', '1'); }
 function on_locations_added(taskId, handles) { FT_PRO.handleLocationsAdded(taskId, handles); }
@@ -1406,10 +1455,12 @@ function on_notify_data(name, info) {
     if (FT_MENU.onNotify(name, info)) return;
     if (name === 'footuner_crb_ui_action') _ftHandleCrbUiAction(info);
     else if ((name === 'notify' || name === 'tunein') && info) FT_HEADER.setTempStatus(String(info));
+    else if (name === 'footuner_reload_stations') FT_PRO.loadCatalog(true);
     else if (name === 'footuner_theme_changed') { FT_PRO.applyThemePreset(info, false); FT_HEADER.repaintAll(); }
 }
 function _headerScriptUnload() {
     FT_PRO.cancelPlaylists();
+    if (namesTimer !== null) { clearTimeout(namesTimer); namesTimer = null; }
     FT_HEADER.unload();
     try { if (typeof _tt === 'function') _tt(''); } catch (e) {}
     try { if (typeof _bmp !== 'undefined' && _bmp && typeof _gr !== 'undefined' && _gr) _bmp.ReleaseGraphics(_gr); } catch (e) {}

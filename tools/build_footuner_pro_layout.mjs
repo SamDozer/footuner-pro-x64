@@ -57,7 +57,6 @@ const GUIDS = {
     DATASET_COLOURS: '165946E7-6165-4680-A08E-84B5768458E8',
     DATASET_LAYOUT: '2CF00365-F2D7-4E78-9FCA-C1D56E2707D8',
     DATASET_TOOLBARS: '2F802663-0BD1-4D3D-AE7E-0663007A9C2B',
-    MENU_TOOLBAR: '76E6DB50-0DE3-4F30-A7E4-93FD628B1401',
     VSPLITTER: '77653A44-66D1-49E0-9A7A-1C71898C0441',
     HSPLITTER: '8FA0BC24-882A-4FFF-8A3B-215EA7FBD07F',
     NG_PLAYLIST: 'FB059406-5F14-4BD0-8A11-4242854CBBA5',
@@ -85,7 +84,7 @@ function buildPlaylistColumnsPayload() {
     const ALIGN_LEFT = 0;
     const ALIGN_RIGHT = 2;
     const columns = [
-        { title: 'Stream', display: '[%artist% - ]%title%', width: 420, weight: 1, align: ALIGN_LEFT },
+        { title: 'Stream', display: '[%artist% - ]$if($strcmp($left(%path%,4),http),$if2(%jsplitter_first_played%,%title%),%title%)', width: 420, weight: 1, align: ALIGN_LEFT },
         { title: 'Time', display: '$if(%isplaying%,%playback_time%,)', width: 70, weight: 0, align: ALIGN_RIGHT },
     ];
     const parts = [u32(columns.length)];
@@ -262,7 +261,8 @@ function buildLayoutDatasetPayload(withESLyric, layoutMode = 'receiver') {
     const headerData = buildJSplitterPanelData(
         'A1000001-4F54-4750-9A01-000000000001',
         'FooTuner Pro Header',
-        'themes\\footuner\\js\\pro\\footuner_pro_header.js'
+        'themes\\footuner\\js\\pro\\footuner_pro_header.js',
+        ['const FT_MENU_ROW = true;'] // the header draws File, Edit, View... in the theme colours
     );
     const stationsData = buildJSplitterPanelData(
         'A1000002-4F54-4750-9A02-000000000002',
@@ -367,7 +367,7 @@ function buildLayoutDatasetPayload(withESLyric, layoutMode = 'receiver') {
     }
 
     const rootTree = buildFlatSplitter([
-        { guid: GUIDS.JSPLITTER, size: 60, locked: true, data: headerData, title: 'Header' },
+        { guid: GUIDS.JSPLITTER, size: 86, locked: true, data: headerData, title: 'Header' },
         { guid: GUIDS.HSPLITTER, size: 540, locked: false, data: middleWorkspace, title: 'Workspace' },
         { guid: GUIDS.JSPLITTER, size: 118, locked: true, data: presetsData, title: 'QuickPresets' },
     ]);
@@ -388,14 +388,10 @@ function buildLayoutDatasetPayload(withESLyric, layoutMode = 'receiver') {
 }
 
 function buildToolbarsDatasetPayload() {
-    // Keep only the slim native dark Menu bar (removes redundant legacy Win32 transport/seekbar/layout row)
+    // No toolbars: the header panel draws the menu bar, and Alt opens Columns UI's own menu
     return Buffer.concat([
         u32(0),                       // stream_version = 0
-        u32(1),                       // 1 band (Menu)
-        guidToBuf(GUIDS.MENU_TOOLBAR),
-        u32(400),                     // width
-        u8(1),                        // break_before_band = true
-        u32(0),                       // empty default config
+        u32(0),                       // 0 bands
     ]);
 }
 
@@ -405,7 +401,6 @@ function buildFclFile(withESLyric = false, layoutMode = 'receiver') {
         [GUIDS.HSPLITTER, 'Horizontal splitter'],
         [GUIDS.NG_PLAYLIST, 'Playlist view'],
         [GUIDS.JSPLITTER, 'JSplitter'],
-        [GUIDS.MENU_TOOLBAR, 'Menu'],
     ];
     if (withESLyric) requiredPanels.push([GUIDS.ESLYRIC, 'ESLyric']);
 
@@ -420,8 +415,8 @@ function buildFclFile(withESLyric = false, layoutMode = 'receiver') {
 
     const datasets = [
         { guid: GUIDS.DATASET_COLOURS, name: 'Colours (unified)', panelIndices: [], data: coloursData },
-        { guid: GUIDS.DATASET_TOOLBARS, name: 'Toolbars', panelIndices: [4], data: toolbarsData },
-        { guid: GUIDS.DATASET_LAYOUT, name: 'Layout', panelIndices: withESLyric ? [0, 1, 2, 3, 5] : [0, 1, 2, 3], data: layoutData },
+        { guid: GUIDS.DATASET_TOOLBARS, name: 'Toolbars', panelIndices: [], data: toolbarsData },
+        { guid: GUIDS.DATASET_LAYOUT, name: 'Layout', panelIndices: withESLyric ? [0, 1, 2, 3, 4] : [0, 1, 2, 3], data: layoutData },
         { guid: GUIDS.DATASET_PV_COLUMNS, name: 'Columns', panelIndices: [], data: buildPlaylistColumnsPayload() },
         { guid: GUIDS.DATASET_PV_GROUPS, name: 'Groups', panelIndices: [], data: buildPlaylistGroupsPayload() },
         { guid: GUIDS.DATASET_MISC_LAYOUT, name: 'Misc layout', panelIndices: [], data: buildMiscLayoutPayload() },

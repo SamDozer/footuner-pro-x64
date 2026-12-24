@@ -68,8 +68,8 @@ try {
 let fMono = makeMonoFont(fontSize, false);
 let fTag = makeMonoFont(fontSize, true);
 const fSec = makeMonoFont(11, true);
-const fBtn = makeMonoFont(9.5, true);
-const fSub = makeMonoFont(9.5, false);
+const fBtn = makeMonoFont(10.5, true);
+const fSub = makeMonoFont(10.5, false);
 let lineH = scalePx(Math.round(fontSize * 1.6));
 let charW = 7;
 

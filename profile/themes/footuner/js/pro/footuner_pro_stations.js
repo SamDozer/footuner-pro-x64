@@ -50,7 +50,7 @@ const GROUP_H = scalePx(30);
 const THUMB_SZ = scalePx(60);
 
 const fSection = makeMonoFont(11, true);
-const fGroupBtn = makeMonoFont(9.5, true);
+const fGroupBtn = makeMonoFont(10.5, true);
 const fGroupHdr = makeMonoFont(10.5, true);
 const fSearch = makeFont(12, false);
 const fName = makeFont(13.5, true);
@@ -500,7 +500,7 @@ function _crbUiMainItems() {
     'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').forEach(c=>{if(cb[c]&&cb[c].length)country.push(_crbUiItem(c,'',{}, {title:'Countries - '+c,items:cb[c].map(v=>_crbUiItem(v.name,'search',{kind:'country',value:v.name}))}));});
     const tag=[_crbUiItem('Enter tag...','search_tag_input'),{separator:true}];
     '#1234567890abcdefghijklmnopqrstuvwxyz'.split('').forEach(c=>{if(tb[c]&&tb[c].length)tag.push(_crbUiItem(c.toUpperCase(),'',{}, {title:'Tags - '+c.toUpperCase(),items:tb[c].map(v=>_crbUiItem(v.name+'  ('+(v.stationcount||0)+')','search',{kind:'tag',value:v.name}))}));});
-    const servers=['https://de1.api.radio-browser.info/','https://fr1.api.radio-browser.info/','https://nl1.api.radio-browser.info/'];
+    const servers=['https://de1.api.radio-browser.info/','https://fi1.api.radio-browser.info/','https://all.api.radio-browser.info/'];
     let current=0;try{current=Number(utils.ReadINI(FT_PRO.USER_DATA_DIR+'settings.ini','crb','server',window.GetProperty('crb_server',0)))||0;}catch(e){}
     const server=servers.map((v,i)=>_crbUiItem((i===current?'[x] ':'    ')+v,'server',{index:i}));
     const st=_crbReadCachedJson(base+'crb_stats.json',{});

@@ -2950,13 +2950,13 @@ test('73. Native dark ARTIST tab fetches Deezer + Wikipedia + MusicBrainz, syncs
   const env = createProSandbox({
     width: 340,
     height: 520,
-    tfMap: { '[%path%]': 'https://stream.example.org/rock', '[%artist%]': 'Black Sabbath', '[%title%]': 'Paranoid' },
+    tfMap: { '[%path%]': 'https://stream.example.org/rock', '[%artist%]': 'Zzyx Testband', '[%title%]': 'Paranoid' },
     httpHandler: (url) => {
       if (url.includes('api.deezer.com/search/artist')) {
         return {
           status: 200,
           responseText: JSON.stringify({
-            data: [{ name: 'Black Sabbath', nb_fan: 4500000, picture_big: 'https://cdn.example.com/sabbath.jpg' }],
+            data: [{ name: 'Zzyx Testband', nb_fan: 4500000, picture_big: 'https://cdn.example.com/sabbath.jpg' }],
           }),
         };
       }
@@ -2964,11 +2964,11 @@ test('73. Native dark ARTIST tab fetches Deezer + Wikipedia + MusicBrainz, syncs
         return {
           status: 200,
           responseText: JSON.stringify({
-            title: 'Black Sabbath',
+            title: 'Zzyx Testband',
             type: 'standard',
             description: 'English rock band',
-            extract: 'Black Sabbath were an English rock band formed in Birmingham in 1968.',
-            content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Black_Sabbath' } },
+            extract: 'Zzyx Testband were an English rock band formed in Birmingham in 1968.',
+            content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Zzyx_Testband' } },
           }),
         };
       }
@@ -2977,7 +2977,7 @@ test('73. Native dark ARTIST tab fetches Deezer + Wikipedia + MusicBrainz, syncs
           status: 200,
           responseText: JSON.stringify({
             artists: [{
-              name: 'Black Sabbath',
+              name: 'Zzyx Testband',
               area: { name: 'United Kingdom' },
               'begin-area': { name: 'Birmingham' },
               'life-span': { begin: '1968', end: '2017', ended: true },
@@ -2995,7 +2995,7 @@ test('73. Native dark ARTIST tab fetches Deezer + Wikipedia + MusicBrainz, syncs
   env.runPaint();
 
   const text = env.drawnTexts.join('\n');
-  assert.match(text, /BLACK SABBATH/i, 'Artist heading must render');
+  assert.match(text, /ZZYX TESTBAND/i, 'Artist heading must render');
   assert.match(text, /Birmingham/i, 'MusicBrainz origin must render');
   assert.match(text, /heavy metal/i, 'MusicBrainz genres must render');
   assert.match(text, /formed in Birmingham in 1968/i, 'Wikipedia extract must render');
@@ -3009,7 +3009,7 @@ test('73. Native dark ARTIST tab fetches Deezer + Wikipedia + MusicBrainz, syncs
   const artistSrc = fs.readFileSync(artistPath, 'utf8');
   assert.equal(/[^\x00-\x7F]/.test(artistSrc), false, 'footuner_pro_artist.js must stay pure ASCII (\\uXXXX escapes) to prevent JSplitter CP1252 mojibake');
   assert.equal(vm.runInContext('wikiTitleMatchesArtist("Mathias Eick", "Tony Paeleman")', env.ctx), false, 'Wikipedia fallback must reject unrelated artist articles');
-  assert.equal(vm.runInContext('wikiTitleMatchesArtist("Black Sabbath (band)", "Black Sabbath")', env.ctx), true, 'Wikipedia fallback must accept disambiguated matching artist titles');
+  assert.equal(vm.runInContext('wikiTitleMatchesArtist("Zzyx Testband (band)", "Zzyx Testband")', env.ctx), true, 'Wikipedia fallback must accept disambiguated matching artist titles');
 
   // Both FCL layouts must include footuner_pro_artist.js
   for (const name of ['FooTuner_Pro_x64.fcl', 'FooTuner_Pro_x64_ESLyric.fcl']) {
@@ -3323,13 +3323,13 @@ test('82. v2.50 Broadcast Log Today-in-Numbers stats, Time-Jump filter, and TOP 
   assert.match(txt, /Black Sabbath/);
 });
 
-test('83. v3.5.0 release hygiene: version 3.5.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
+test('83. v3.6.0 release hygiene: version 3.6.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
   const themeJs = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'), 'utf8');
-  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.5\.0'/);
+  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.6\.0'/);
   const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
-  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.5\.0'/);
+  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.6\.0'/);
   const manifest = fs.readFileSync(path.join(ROOT, 'tools/setup_launcher.manifest'), 'utf8');
-  assert.match(manifest, /version="3\.5\.0\.0"/);
+  assert.match(manifest, /version="3\.6\.0\.0"/);
 
   // Every Pro JS panel must stay pure ASCII (using \uXXXX escapes) to prevent JSplitter CP1252 mojibake
   const proDir = path.join(ROOT, 'profile/themes/footuner/js/pro');
@@ -5263,4 +5263,249 @@ test('Lyrics and artist panels end their clipping, so a menu drawn on top is not
         assert.ok(env.metrics.pushClipCount > 0, name);
         assert.equal(env.metrics.popClipCount, env.metrics.pushClipCount, name);
     }
+});
+
+// Radio France sometimes sends a song with every artist field empty ("Hang 'em high", FIP Metal, 2026-12-24)
+function blankArtistEnv(step, answers) {
+    const asked = [];
+    const env = createProSandbox({
+        width: 900,
+        height: 204,
+        tfMap: { '[%path%]': 'https://icecast.radiofrance.fr/fipmetal-hifi.aac', '[%artist%]': '', '[%title%]': 'fipmetal-hifi.aac' },
+        httpHandler: (url) => {
+            if (url.includes('livemeta/pull/77')) {
+                return { status: 200, responseText: JSON.stringify({ levels: [{ position: 0, items: ['s1'] }], steps: { s1: { authors: '', performers: '', ...step } } }) };
+            }
+            for (const [host, body] of Object.entries(answers)) {
+                if (url.includes(host)) { asked.push(host); return { status: 200, responseText: JSON.stringify(body) }; }
+            }
+            return { status: 404, responseText: '' };
+        },
+    });
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+    env.sandbox.on_size(900, 204);
+    vm.runInContext('identifyNowPlaying(true)', env.ctx);
+    const sent = env.metrics.notifyCalls.filter((n) => n.name === 'footuner_identified_track').map((n) => JSON.parse(n.info));
+    return { env, asked, sent, artist: vm.runInContext('curTrackArtist', env.ctx), shown: vm.runInContext('curArtist', env.ctx), title: vm.runInContext('curTitle', env.ctx) };
+}
+const HANG = { title: "Hang 'em high", titreAlbum: 'Conformicide' };
+
+test('A song sent without an artist gets it from the title and album, once per song', () => {
+    const r = blankArtistEnv(HANG, {
+        'itunes.apple.com/search': { results: [
+            { trackName: "Hang 'Em High", collectionName: 'Western Film Theme Songs', artistName: 'Royal Philharmonic' },
+            { trackName: "Hang 'Em High", collectionName: 'Conformicide (Deluxe)', artistName: 'Havok' },
+        ] },
+    });
+    assert.equal(r.artist, 'Havok');
+    assert.equal(r.title, "Hang 'em high");
+    assert.deepEqual(r.sent.map((t) => t.artist), ['Havok'], 'other panels hear about the song once, with its artist');
+    const before = r.asked.length;
+    vm.runInContext('identifyNowPlaying(false)', r.env.ctx);
+    assert.equal(r.asked.length, before, 'the same song is not looked up again');
+    assert.equal(vm.runInContext('curTrackArtist', r.env.ctx), 'Havok');
+});
+
+test('The artist lookup falls back to Deezer, then to the composer the station named', () => {
+    const deezer = blankArtistEnv(HANG, {
+        'itunes.apple.com/search': { results: [] },
+        'api.deezer.com/search': { data: [{ title: "Hang 'Em High", artist: { name: 'Havok' }, album: { title: 'Conformicide' } }] },
+    });
+    assert.equal(deezer.artist, 'Havok');
+    const composer = blankArtistEnv({ title: 'Chasend', titreAlbum: 'BOF / Renaissance', composers: 'Plaid' }, {});
+    assert.equal(composer.artist, 'Plaid');
+});
+
+test('A song whose artist stays unknown is never credited to the station', () => {
+    const r = blankArtistEnv(HANG, {
+        'itunes.apple.com/search': { results: [{ trackName: "Hang 'Em High", collectionName: 'Something Else', artistName: 'Wrong Band' }] },
+    });
+    assert.equal(r.artist, '');
+    assert.equal(r.shown, '');
+    assert.equal(r.title, "Hang 'em high");
+    assert.deepEqual(r.sent.map((t) => t.artist), ['']);
+
+    const hi = createProSandbox({ width: 340, height: 420 });
+    hi.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_history.js'));
+    hi.sandbox.on_size(340, 420);
+    vm.runInContext('entries = []; rebuildPlayCounts()', hi.ctx);
+    hi.sandbox.on_notify_data('footuner_identified_track', JSON.stringify({ artist: '', title: "Hang 'em high", station: 'FIP Metal' }));
+    assert.equal(vm.runInContext('entries[0].artist', hi.ctx), '');
+    assert.equal(vm.runInContext('entries[0].station', hi.ctx), 'FIP Metal');
+    assert.equal(vm.runInContext('logStats.topArtists.length', hi.ctx), 0, 'the station is not counted as an artist');
+    assert.equal(vm.runInContext('songLabel(entries[0])', hi.ctx), "Hang 'em high");
+    hi.runPaint();
+});
+
+test('Radio Browser servers: both lists match and leave out the retired fr1 and nl1', () => {
+    const list = (rel) => (fs.readFileSync(path.join(ROOT, rel), 'utf8').match(/https:\/\/\w+\.api\.radio-browser\.info\/'/g) || []).slice(0, 3);
+    const a = list('profile/themes/footuner/js/crb.js');
+    assert.equal(a.length, 3);
+    assert.deepEqual(a, list('profile/themes/footuner/js/pro/footuner_pro_stations.js'));
+    assert.ok(!a.some((u) => /\/\/(fr1|nl1)\./.test(u)), a.join(' '));
+});
+
+const THEME_JS = 'profile/themes/footuner/js/pro/footuner_pro_theme.js';
+
+test('A better stream must be the same station, the same address and clearly better', () => {
+    const env = createProSandbox({});
+    env.sandbox.include(path.join(ROOT, THEME_JS));
+    const pick = (st, results) => {
+        const r = vm.runInContext(`JSON.stringify(FT_PRO.pickBetterStream(${JSON.stringify(st)}, ${JSON.stringify(results)}))`, env.ctx);
+        return r === 'null' ? '' : JSON.parse(r).url;
+    };
+    const inter = { name: 'France Inter', url: 'http://icecast.radiofrance.fr/franceinter-midfi.mp3', bitrate: '128', format: 'MP3' };
+    const hifi = { name: 'France Inter', url_resolved: 'https://icecast.radiofrance.fr/franceinter-hifi.aac', bitrate: 192, codec: 'AAC' };
+    assert.equal(pick(inter, [hifi]), hifi.url_resolved);
+    assert.equal(pick(inter, [{ ...hifi, bitrate: 160 }, hifi]), hifi.url_resolved, 'the best one wins');
+    assert.equal(pick(inter, [{ ...hifi, name: 'France Info' }]), '', 'another name');
+    assert.equal(pick(inter, [{ ...hifi, url_resolved: 'https://icecast.radiofrance.fr/fbparis-hifi.aac' }]), '', 'another stream of the broadcaster');
+    assert.equal(pick(inter, [{ ...hifi, url_resolved: 'https://elsewhere.example/franceinter-hifi.aac' }]), '', 'another site');
+    assert.equal(pick(inter, [{ ...hifi, bitrate: 96 }]), '', 'not clearly better');
+    assert.equal(pick(inter, [{ ...hifi, bitrate: 0 }]), '', 'unknown quality');
+    assert.equal(pick(inter, [{ ...hifi, codec: 'AAC,H.264' }]), '', 'video');
+    assert.equal(pick(inter, [{ ...hifi, hls: 1 }]), '', 'HLS');
+    assert.equal(pick(inter, [{ ...hifi, url_resolved: hifi.url_resolved + '?token=1' }]), '', 'signed link');
+    assert.equal(pick(inter, null), '');
+    // Digits that are not a bitrate tell stations apart
+    const a = { name: 'Mix', url: 'https://x.example/mixtape2', bitrate: '128', format: 'MP3' };
+    assert.equal(pick(a, [{ name: 'Mix', url: 'https://x.example/mixtape27', bitrate: 320, codec: 'MP3' }]), '');
+    const k = { name: 'KEXP', url: 'https://kexp.example.com/kexp64.aac', bitrate: '64', format: 'AAC' };
+    assert.equal(pick(k, [{ name: 'KEXP', url: 'https://kexp.example.com/kexp160.aac', bitrate: 160, codec: 'AAC' }]), 'https://kexp.example.com/kexp160.aac');
+    vm.runInContext(`FT_PRO.saveCatalog([{ name: 'Other', url: '${hifi.url_resolved}' }])`, env.ctx);
+    assert.equal(pick(inter, [hifi]), '', 'already saved');
+});
+
+test('Adding a station saves the better stream, and the picked one comes back if that fails', () => {
+    const hifi = 'https://icecast.radiofrance.fr/franceinter-hifi.aac';
+    const down = 'de1'; // the first server does not answer
+    const picked = 'http://icecast.radiofrance.fr/franceinter-midfi.mp3';
+    const asked = [];
+    const env = createProSandbox({ httpHandler: (url) => {
+        asked.push(String(url));
+        if (String(url).includes(down)) return { status: 500, responseText: '' };
+        return { status: 200, responseText: JSON.stringify([{ name: 'France Inter', url: hifi, bitrate: 192, codec: 'AAC' }]) };
+    } });
+    env.sandbox.include(path.join(ROOT, THEME_JS));
+    vm.runInContext(`FT_PRO.saveCatalog([]); var got = [];
+        var add = (extra) => FT_PRO.addDirectStation(Object.assign({ name: 'France Inter', url: '${picked}', bitrate: '128', format: 'MP3' }, extra), false, s => got.push(s));
+        add();`, env.ctx);
+    const list = () => JSON.parse(vm.runInContext('JSON.stringify(FT_PRO.loadCatalog(true))', env.ctx));
+    assert.equal(list()[0].url, hifi);
+    assert.equal(list()[0].bitrate, '192');
+    assert.deepEqual(list()[0].picked, { url: picked, bitrate: '128', format: 'MP3' });
+    assert.equal(vm.runInContext('got.length', env.ctx), 1);
+    // The same station again: no second copy and no second search
+    vm.runInContext('add()', env.ctx);
+    assert.equal(list().length, 1);
+    assert.equal(asked.length, 2);
+    // The picked address is the first backup, without a search
+    vm.runInContext('var b = null; FT_PRO.findBackupUrl(FT_PRO.loadCatalog(true)[0], u => { b = u; });', env.ctx);
+    assert.equal(vm.runInContext('b', env.ctx), picked);
+    assert.equal(asked.length, 2);
+    vm.runInContext('FT_PRO.keepPicked(FT_PRO.loadCatalog(true)[0])', env.ctx);
+    assert.equal(list()[0].url, picked);
+    assert.equal(list()[0].bitrate, '128');
+    assert.equal(list()[0].picked, undefined);
+    // A station that is already saved, a pasted link and an unknown bitrate are left alone
+    vm.runInContext('add()', env.ctx);
+    vm.runInContext(`FT_PRO.saveCatalog([]); add({ name: '' }); add({ bitrate: '' });`, env.ctx);
+    assert.equal(asked.length, 2);
+    assert.equal(list()[0].url, picked);
+});
+
+test('A slow search for a better stream does not hold up the station', () => {
+    const env = createProSandbox({ deferAsyncCallbacks: true });
+    env.sandbox.include(path.join(ROOT, THEME_JS));
+    const timers = [];
+    env.sandbox.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+    vm.runInContext(`function on_http_request_done() {} FT_PRO.saveCatalog([]); var got = [];
+        FT_PRO.addDirectStation({ name: 'Slow', url: 'http://a.example/slow-128.mp3', bitrate: '128', format: 'MP3' }, false, s => got.push(s.url));`, env.ctx);
+    assert.equal(vm.runInContext('got.length', env.ctx), 0);
+    const t = timers.find((x) => x.ms === 3000);
+    assert.ok(t, 'a 3 second limit');
+    t.fn();
+    assert.equal(vm.runInContext('got.join()', env.ctx), 'http://a.example/slow-128.mp3');
+});
+
+test('Header menu row: drawn only when the layout asks for it, and it opens the foobar2000 menus', () => {
+    const open = (row, height) => {
+        const env = createProSandbox({ width: 1480, height });
+        vm.runInContext(`${row ? 'var FT_MENU_ROW = true;' : ''} var menus = [], ran = [];
+            fb.CreateMainMenuManager = () => { let n = ''; return { Init(x) { n = x; }, BuildMenu() {}, ExecuteByID(i) { ran.push(n + i); } }; };`, env.ctx);
+        env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+        vm.runInContext(`window.CreatePopupMenu = () => ({ AppendMenuItem() {}, AppendTo() {}, TrackPopupMenu(x, y) { menus.push(y); return 5; } });
+            on_size(1480, ${height});`, env.ctx);
+        return env;
+    };
+    const zones = (env) => JSON.parse(vm.runInContext('JSON.stringify(FT_HEADER.getLayoutDebug().hitZones)', env.ctx));
+    const plain = zones(open(false, 60));
+    const env = open(true, 86);
+    const all = zones(env);
+    const row = all.filter((z) => z.kind === 'menu');
+    assert.deepEqual(row.map((z) => z.label), ['File', 'Edit', 'View', 'Playback', 'Library', 'Help']);
+    assert.equal(plain.some((z) => z.kind === 'menu'), false);
+    // Everything else only moves down by the height of the row
+    assert.deepEqual(all.filter((z) => z.kind !== 'menu').map((z) => ({ ...z, y: z.y - 26 })), plain);
+    const v = row[2];
+    vm.runInContext(`on_mouse_lbtn_down(${v.x + 3}, ${v.y + 3}); on_mouse_lbtn_up(${v.x + 3}, ${v.y + 3});`, env.ctx);
+    assert.equal(vm.runInContext('ran.join()', env.ctx), 'View4');
+    assert.equal(vm.runInContext('menus.join()', env.ctx), '26');
+    // The click that closes a menu on its own title does not open it again
+    vm.runInContext(`on_mouse_lbtn_down(${v.x + 3}, ${v.y + 3})`, env.ctx);
+    assert.equal(vm.runInContext('ran.length', env.ctx), 1);
+});
+
+test('Layouts leave out the grey toolbar, ask for the menu row and name streams', () => {
+    for (const f of ['FooTuner_Pro_x64', 'FooTuner_Pro_x64_ESLyric', 'FooTuner_Pro_x64_Lyrics', 'FooTuner_Pro_x64_Recordings']) {
+        const b = fs.readFileSync(path.join(ROOT, `profile/layouts/${f}.fcl`));
+        assert.equal(b.includes(Buffer.from('50dbe676' + 'e30d' + '304f' + 'a7e493fd628b1401', 'hex')), false, f + ' toolbar');
+        assert.ok(b.toString('utf8').includes('const FT_MENU_ROW = true;'), f);
+        assert.ok(b.toString('utf8').includes('$if2(%jsplitter_first_played%,%title%)'), f);
+    }
+});
+
+test('Playlist items that lost their name get the station name, unless two stations share a file name', () => {
+    const env = createProSandbox({});
+    env.sandbox.include(path.join(ROOT, THEME_JS));
+    vm.runInContext(`FT_PRO.saveCatalog([{ name: 'FIP Metal', url: 'https://a.example/fipmetal.aac' }, { name: 'One', url: 'https://b.example/stream' }, { name: 'Two', url: 'https://c.example/stream' },
+            { name: 'D', url: 'https://d.example/x' }, { name: 'FIP Electro', url: 'https://e.example/live/8.mp3' }]);
+        var named = {};
+        var items = [['https://a.example/fipmetal.aac', 'fipmetal.aac', ''], ['https://b.example/stream', 'stream', 'One'], ['https://c.example/stream', 'stream', ''], ['https://d.example/x', 'A Real Name', ''], ['https://e.example/live/8.mp3', 'fipelectro-midfi.mp3', '']]
+            .map(([Path, title, was]) => ({ Path, title, was, SetFirstPlayed(n) { named[Path] = n; } }));
+        items.Count = items.length;
+        plman.FindPlaylist = (n) => n === 'Internet Radio' ? 0 : -1;
+        plman.GetPlaylistItems = () => items;
+        fb.TitleFormat = () => ({ Eval: () => '', EvalWithMetadb: (h) => [h.title, h.Path.split('/').pop(), h.was].join('\\u0001') });
+        FT_PRO.nameRadioItems();`, env.ctx);
+    assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(named)', env.ctx)), { 'https://a.example/fipmetal.aac': 'FIP Metal', 'https://b.example/stream': '', 'https://e.example/live/8.mp3': 'FIP Electro' });
+});
+
+test('Logo tiles use warm colours in Warm Tube, and no text is smaller than 10 px', () => {
+    const env = createProSandbox({});
+    env.sandbox.include(path.join(ROOT, THEME_JS));
+    const hues = (theme) => JSON.parse(vm.runInContext(`FT_PRO.applyThemePreset('${theme}', false);
+        JSON.stringify('abcdefghijklmnopqrstuvwxyz'.split('').map(FT_PRO.colorFromString))`, env.ctx));
+    for (const c of hues('warm_tube')) assert.ok(((c >> 16) & 255) > (c & 255), 'more red than blue: ' + (c >>> 0).toString(16));
+    assert.ok(hues('slate').some((c) => ((c >> 16) & 255) < (c & 255)));
+    const dir = path.join(ROOT, 'profile/themes/footuner/js/pro');
+    for (const f of fs.readdirSync(dir)) assert.doesNotMatch(fs.readFileSync(path.join(dir, f), 'utf8'), /make(?:Mono)?Font\([89](?:\.\d)?,/, f);
+});
+
+test('The header names a stream that has just played, also when another panel added the station', () => {
+    const env = createProSandbox({ width: 1480, height: 86 });
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
+    vm.runInContext(`FT_PRO.saveCatalog([]); var named = '';
+        var item = { Path: 'https://a.example/new.aac', SetFirstPlayed(n) { named = n; } };
+        plman.FindPlaylist = (n) => n === 'Internet Radio' ? 0 : -1;
+        plman.GetPlaylistItems = () => Object.assign([item], { Count: 1 });
+        fb.TitleFormat = () => ({ Eval: () => '', EvalWithMetadb: () => 'new.aac\\u0001new.aac\\u0001' });`, env.ctx);
+    const file = [...env.writtenFiles.keys()].find((k) => k.endsWith('stations_catalog.json'));
+    env.writtenFiles.set(file, JSON.stringify({ version: 2, stations: [{ name: 'New One', url: 'https://a.example/new.aac' }] }));
+    const before = new Set(env.metrics.activeTimeouts.keys());
+    vm.runInContext(`on_notify_data('footuner_reload_stations', '1'); on_metadb_changed(null, true); on_metadb_changed(null, false); on_metadb_changed(null, false);`, env.ctx);
+    const added = [...env.metrics.activeTimeouts].filter(([id]) => !before.has(id));
+    assert.equal(added.length, 1, 'one check for a burst of changes, none for its own');
+    added[0][1].fn();
+    assert.equal(vm.runInContext('named', env.ctx), 'New One');
 });

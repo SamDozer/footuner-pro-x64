@@ -3,7 +3,7 @@
 const crb2mtag_bat = fb.ProfilePath + "themes\\footuner\\bin\\crb2mtag.bat";
 const radio_ico = fb.ProfilePath + "themes\\footuner\\images\\buttons\\radio.png";
 
-let crb_servers = ['https://de1.api.radio-browser.info/', 'https://fr1.api.radio-browser.info/', 'https://nl1.api.radio-browser.info/'];
+let crb_servers = ['https://de1.api.radio-browser.info/', 'https://fi1.api.radio-browser.info/', 'https://all.api.radio-browser.info/'];
 // The server choice is shared between panels (the Stations overlay shows it), so it lives in settings.ini.
 let crb_server = (function () {
     let v = window.GetProperty('crb_server', 0);

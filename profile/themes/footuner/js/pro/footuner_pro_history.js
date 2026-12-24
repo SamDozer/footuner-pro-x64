@@ -44,7 +44,7 @@ const fSec = makeMonoFont(11, true);
 const fTitle = makeFont(12.5, true);
 const fSub = makeFont(11, false);
 const fTime = makeMonoFont(10.5, false);
-const fBtn = makeMonoFont(9.5, true);
+const fBtn = makeMonoFont(10.5, true);
 
 let exportRect = { x: 0, y: scalePx(10), w: scalePx(58), h: scalePx(24) };
 let watchRect = { x: 0, y: scalePx(10), w: scalePx(54), h: scalePx(24) };
@@ -217,6 +217,9 @@ function entryKey(artist, title) {
     return (String(artist || '').trim() + '|' + String(title || '').trim()).toLowerCase();
 }
 
+// "Artist - Title", or just the title when the station did not name the artist
+function songLabel(e) { return [e.artist, e.title].filter(Boolean).join(' - '); }
+
 function recordTrackEntry(effArtist, effTitle, stationName) {
     const a = String(effArtist || '').trim();
     const t = String(effTitle || '').trim();
@@ -235,7 +238,7 @@ function recordTrackEntry(effArtist, effTitle, stationName) {
     entries.unshift({
         time: hh + ':' + mm,
         title: t || (stationName || 'Unknown Track'),
-        artist: a || (stationName || 'Internet Radio'),
+        artist: a,
         station: stationName || 'Stream',
     });
     if (entries.length > MAX_HISTORY_ENTRIES) entries.length = MAX_HISTORY_ENTRIES;
@@ -278,8 +281,7 @@ function recordCurrentTrack() {
     }
 
     const effTitle = title || (st ? st.name : 'Unknown Track');
-    const effArtist = artist || (st ? st.name : 'Internet Radio');
-    recordTrackEntry(effArtist, effTitle, st ? st.name : 'Stream');
+    recordTrackEntry(artist, effTitle, st ? st.name : 'Stream');
 }
 
 function buildChartRows() {
@@ -289,7 +291,7 @@ function buildChartRows() {
         const maxS = Math.max(1, logStats.topSongs[0].count);
         for (let i = 0; i < logStats.topSongs.length; i++) {
             const s = logStats.topSongs[i];
-            rows.push({ kind: 'song', rank: i + 1, label: s.artist + ' - ' + s.title, filter: s.artist, count: s.count, ratio: s.count / maxS });
+            rows.push({ kind: 'song', rank: i + 1, label: songLabel(s), filter: s.artist || s.title, count: s.count, ratio: s.count / maxS });
         }
     }
     if (logStats.topArtists.length) {
@@ -523,7 +525,7 @@ function drawEntry(gr, vis, i, isHot) {
     }
 
     const subW = Math.max(16, cw - (showYt ? (ytW + 22) : 20));
-    gr.GdiDrawText(e.artist + '  \u00B7  ' + e.station, fSub, THEME.textSecondary, cx + 10, cy + scalePx(29), subW, scalePx(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    gr.GdiDrawText([e.artist, e.station].filter(Boolean).join('  \u00B7  '), fSub, THEME.textSecondary, cx + 10, cy + scalePx(29), subW, scalePx(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 }
 
 function rowAt(y) {
@@ -593,7 +595,7 @@ function lookupHistoryYouTube(idx) {
     const url = youtubeSearchUrl(e.artist, e.title);
     if (!url) return false;
     const ok = openUrlExternal(url);
-    if (ok) window.NotifyOthers('notify', 'YouTube: ' + e.artist + ' - ' + e.title);
+    if (ok) window.NotifyOthers('notify', 'YouTube: ' + songLabel(e));
     return ok;
 }
 
@@ -601,7 +603,7 @@ function lookupHistorySpotify(idx) {
     const e = getVisibleEntries()[idx];
     if (!e) return false;
     const ok = openSpotifySearch(e.artist, e.title);
-    if (ok) window.NotifyOthers('notify', 'Spotify: ' + e.artist + ' - ' + e.title);
+    if (ok) window.NotifyOthers('notify', 'Spotify: ' + songLabel(e));
     return ok;
 }
 
@@ -690,8 +692,8 @@ function on_mouse_lbtn_up(x, y) {
     if (idx >= 0 && idx < vis.length && wasTarget === ('row:' + idx)) {
         const e = vis[idx];
         try {
-            utils.SetClipboardText(e.artist + ' - ' + e.title);
-            window.NotifyOthers('notify', 'Copied: ' + e.artist + ' - ' + e.title);
+            utils.SetClipboardText(songLabel(e));
+            window.NotifyOthers('notify', 'Copied: ' + songLabel(e));
         } catch (err) {}
     }
 }
@@ -717,7 +719,7 @@ function on_mouse_rbtn_up(x, y) {
         m.AppendMenuItem(0, 1, 'Copy Artist - Title');
         m.AppendMenuItem(0, 4, 'Search on YouTube');
         m.AppendMenuItem(0, 13, 'Search on Spotify');
-        m.AppendMenuItem(0, 7, 'Watch Artist "' + row.artist + '" (Alert)');
+        if (row.artist) m.AppendMenuItem(0, 7, 'Watch Artist "' + row.artist + '" (Alert)');
         m.AppendMenuItem(0x800, 0, '');
     }
     m.AppendMenuItem(chartsMode ? 8 : 0, 12, 'Top 10 Airplay Charts (Songs & Artists)');
@@ -733,7 +735,7 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuItem(0, 3, 'Configure History Panel...');
     m.show(x, y, '', (c) => {
     if (c === 1 && row) {
-        try { utils.SetClipboardText(row.artist + ' - ' + row.title); } catch (e) {}
+        try { utils.SetClipboardText(songLabel(row)); } catch (e) {}
     } else if (c === 4 && row) {
         lookupHistoryYouTube(idx);
     } else if (c === 13 && row) {
