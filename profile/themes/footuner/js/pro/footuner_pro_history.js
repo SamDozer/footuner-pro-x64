@@ -782,6 +782,7 @@ function on_playback_new_track() { recordCurrentTrack(); }
 function on_playback_dynamic_info_track() { recordCurrentTrack(); }
 
 function on_notify_data(name, info) {
+    if (name === 'footuner_backup') { FT_PRO.noteBackup(info); return; }
     if (name === 'footuner_watchlist_changed') {
         repaintAll();
         return;

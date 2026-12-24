@@ -380,7 +380,7 @@ function cmdPause() {
     fb.PlayOrPause();
 }
 
-function cmdStop() { fb.Stop(); }
+function cmdStop() { FT_PRO.stopPlayback(); }
 function cmdNext() { fb.Next(); }
 function cmdPrev() { fb.Prev(); }
 
@@ -1023,6 +1023,7 @@ function parseJson(data) {
 
 function on_notify_data(name, data) {
     if (name === 'footuner_play_intent') { FT_PRO.supersedePlayback(); return; }
+    if (name === 'footuner_backup') { FT_PRO.noteBackup(data); return; }
     if (name === 'footuner_theme_changed') {
         applyThemePreset(data, false);
         rowsDirty = true;

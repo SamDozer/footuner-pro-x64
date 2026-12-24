@@ -1744,6 +1744,7 @@ function on_paint(gr) {
 }
 
 function on_http_request_done(taskId, success, responseText, status) {
+    if (FT_PRO.handlePlaylistHttpDone(taskId, success, responseText, status)) return;
     const st = success ? (status || 200) : (status || 0);
     const body = String(responseText || '');
     if (activeSyncHttpCb) {
@@ -2055,7 +2056,7 @@ function on_mouse_rbtn_up(x, y) {
     if (idx === 15) {
             autoReconnect = !autoReconnect;
             window.SetProperty('ft_auto_reconnect', autoReconnect);
-            if (!autoReconnect) cancelReconnect();
+            if (!autoReconnect) { cancelReconnect(); endAttempt(); }
         } else if (idx === 12) openSavedLyrics();
     else if (idx === 13 && curTrackArtist) {
         if (curWatchMatch) {
@@ -2113,7 +2114,48 @@ function scheduleReconnect(station) {
     }, delay);
 }
 
-let tune = null, tuneTimer = null, retryRect = null, retryDown = null;
+let tune = null, tuneTimer = null, tuneTick = null, retryRect = null, retryDown = null;
+
+// A start that gets stuck or fails is tried again, then from a backup address (see FT_PRO.pickBackupUrl).
+// attempt: { station, step: index into TRY_MS, backup: undefined while looking, '' if none, waiting: lookup is all that is left }
+const TRY_MS = [5000, 8000, 15000];
+const TRY_LABELS = ['Connecting', 'Trying again', 'Trying backup'];
+let attempt = null, tryStarting = false;
+
+function endAttempt() {
+    if (attempt && attempt.cancel) attempt.cancel();
+    attempt = null;
+}
+
+function nextTry() {
+    const a = attempt;
+    if (!a || a.step >= 2 || (a.step === 1 && !a.backup)) return false;
+    a.step++;
+    a.waiting = false;
+    if (a.step === 1) {
+        a.cancel = FT_PRO.findBackupUrl(a.station, (url) => {
+            if (attempt !== a) return;
+            a.cancel = null;
+            a.backup = url;
+            if (!a.waiting) return;
+            a.waiting = false;
+            if (!nextTry() && tune && !tune.retry) showTuneFailed(a.station);
+        });
+    }
+    tryStarting = true;
+    try { playStation(a.station, true, a.step === 2 ? a.backup : ''); } finally { tryStarting = false; }
+    return true;
+}
+
+// The connection ended without any sound.
+function startFailed(station) {
+    const a = attempt;
+    if (!a || a.step === 2 || a.backup === '') { showTuneFailed(station); return; }
+    clearTuneStatus();
+    a.waiting = a.step === 1 && a.backup === undefined;
+    tune = { id: '', name: station.name || 'Radio', key: '', station, state: TRY_LABELS[a.waiting ? 1 : a.step + 1], retry: false, started: true };
+    if (!a.waiting) tuneTimer = setTimeout(nextTry, 100); // let foobar2000 finish stopping first
+}
 
 // foobar2000 reports a new track before the stream is connected. If the connection then fails it plays the next
 // playlist item, which is another station. So until sound has really played, hold "stop after current" and
@@ -2134,13 +2176,16 @@ function holdPlaylist(on) {
 }
 
 function showTuneFailed(station) {
+    endAttempt();
     clearTuneStatus();
-    tune = { id: '', name: station.name || 'Radio', key: '', station, state: 'Connection failed', retry: true };
+    tune = { id: '', name: station.name || 'Radio', key: '', station, state: 'Connection failed', retry: true, started: true };
 }
 
 function clearTuneStatus() {
     if (tuneTimer !== null) clearTimeout(tuneTimer);
     tuneTimer = null;
+    if (tuneTick !== null) clearInterval(tuneTick);
+    tuneTick = null;
     tune = retryRect = retryDown = null;
     window.Repaint();
 }
@@ -2150,14 +2195,25 @@ function receiveTuneStatus(data, station) {
     if (data.state === 'connecting') {
         cancelReconnect();
         reconnecting = reconnectStarting;
+        if (!tryStarting) {
+            endAttempt();
+            const known = station || loadCatalog(false).find(s => s && FT_PRO.shortUrlHash(s.url) === data.key);
+            if (autoReconnect && !reconnecting && known) attempt = { station: known, step: 0 };
+        }
         clearTuneStatus();
-        tune = { id: data.id, name: data.name, key: data.key, station, state: 'Connecting' };
+        tune = { id: data.id, name: data.name, key: data.key, station, state: TRY_LABELS[attempt ? attempt.step : 0], since: Date.now() };
         tuneTimer = setTimeout(() => {
             if (tune && tune.id === data.id) receiveTuneStatus({ id: data.id, state: 'timeout' });
-        }, 15000);
+        }, attempt ? TRY_MS[attempt.step] : 15000);
+        if (tune.state === TRY_LABELS[0]) tuneTick = setInterval(() => window.Repaint(), 1000);
     } else if (tune && tune.id === data.id) {
         if (tuneTimer !== null) clearTimeout(tuneTimer);
         tuneTimer = null;
+        if (attempt && data.state === 'failed') { startFailed(attempt.station); return; }
+        if (nextTry()) return;
+        if (attempt) attempt.waiting = attempt.step === 1 && attempt.backup === undefined;
+        if (tuneTick !== null) clearInterval(tuneTick);
+        tuneTick = null;
         tune.state = data.state === 'timeout' ? 'Still waiting' : 'Connection failed';
         tune.retry = true;
     }
@@ -2172,7 +2228,8 @@ function drawTuneStatus(gr) {
     gr.FillSolidRect(x, y, w, h, THEME.surface1);
     const actionW = tune.retry ? Math.min(w, scalePx(58)) : 0;
     if (w > actionW + scalePx(12)) {
-        gr.GdiDrawText(tune.state + '  \u00B7  ' + tune.name, fMetaBold, col, x, y, w - actionW - scalePx(6), h,
+        const secs = tune.state === TRY_LABELS[0] ? Math.floor((Date.now() - tune.since) / 1000) : 0;
+        gr.GdiDrawText(tune.state + (secs >= 2 ? '  ' + secs + ' s' : '') + '  \u00B7  ' + tune.name, fMetaBold, col, x, y, w - actionW - scalePx(6), h,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
     if (actionW) {
@@ -2201,15 +2258,17 @@ function on_playback_starting() {
     cancelReconnect();
     pendingStation = null;
     holdPlaylist(false);
-    if (!tune || tune.retry) return;
-    tune.state = 'Buffering';
-    window.Repaint();
+    if (!tune) return;
+    // Each try starts once. A second start is another playlist item, chosen by the user.
+    if (tune.started) { endAttempt(); clearTuneStatus(); return; }
+    tune.started = true;
 }
 
 function on_playback_time(time) {
     if (!pendingStation || time < 2) return; // a failed connection can still report the first second
     pendingStation = null;
     holdPlaylist(false);
+    if (!tune) endAttempt(); // another station may already be starting
 }
 
 function on_playback_new_track() {
@@ -2220,6 +2279,10 @@ function on_playback_new_track() {
     if (tune) clearTuneStatus();
     curReverse = 0;
     refreshNowPlaying(false);
+    if (attempt) attempt.waiting = false;
+    if (attempt && !(curStation && FT_PRO.urlsMatch(curStation.url, attempt.station.url))) endAttempt();
+    const np = fb.GetNowPlaying();
+    if (np) FT_PRO.dropBackupItem(np.Path);
     pendingStation = liveRadioTrack ? curStation : null;
     holdPlaylist(!!pendingStation);
 }
@@ -2261,13 +2324,14 @@ function on_playback_stop(reason) {
     if (reason === 0 || reason === 3) {
         reconnectAttempts = 0;
         reconnecting = false;
+        endAttempt();
         if (tune) clearTuneStatus();
     }
     // A station that never connected gets RETRY; only one that was playing is reconnected automatically.
     if (reason === 1 && liveRadioTrack && (!failed || pendingRetry)) scheduleReconnect(curStation);
     if (reason === 2) return; // starting another track -> avoid STANDBY flash
     refreshNowPlaying(false);
-    if (failed && reconnectTimer === null) showTuneFailed(failed);
+    if (failed && reconnectTimer === null && !tune) startFailed(failed);
 }
 
 // The lyrics and artist panels ask for the current state when they load
@@ -2289,7 +2353,7 @@ function on_locations_added(taskId, handles) {
 }
 
 function on_notify_data(name, info) {
-    if (name === 'footuner_play_intent') { FT_PRO.supersedePlayback(); cancelReconnect(); reconnecting = false; if (tune) clearTuneStatus(); return; }
+    if (name === 'footuner_play_intent') { FT_PRO.supersedePlayback(); cancelReconnect(); reconnecting = false; endAttempt(); if (tune) clearTuneStatus(); return; }
     if (name === 'footuner_tuning') {
         try { receiveTuneStatus(JSON.parse(info)); } catch (e) {}
         return;
@@ -2340,7 +2404,8 @@ function on_script_unload() {
     setHeroTooltip('');
     stationLogoCache.clear();
     cancelReconnect();
-    if (tuneTimer !== null) clearTimeout(tuneTimer);
+    endAttempt();
+    clearTuneStatus();
     if (initRetryTimer) { clearTimeout(initRetryTimer); initRetryTimer = null; }
     if (lfmAuthTimer) { clearInterval(lfmAuthTimer); lfmAuthTimer = null; }
     clearIdentifyTimers();

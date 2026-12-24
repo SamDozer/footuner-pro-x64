@@ -1325,6 +1325,7 @@ function on_http_request_done(taskId, success, responseText, status) {
 }
 function on_notify_data(name, info) {
     if (name === 'footuner_play_intent') { FT_PRO.supersedePlayback(); return; }
+    if (name === 'footuner_backup') { FT_PRO.noteBackup(info); return; }
     if (_crbUiNotify(name, info)) return;
     if (name === 'footuner_reload_stations') reloadStations(true);
     else if (name === 'footuner_theme_changed') { applyThemePreset(info, false); repaintAll(); }

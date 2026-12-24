@@ -627,6 +627,12 @@ const FT_PRO = (function () {
         }
     }
 
+    // The backup address in use, as hashes: { alt: its address, key: the station it stands in for }
+    let backupAlias = null;
+    function noteBackup(json) {
+        try { backupAlias = JSON.parse(json); } catch (e) {}
+    }
+
     const _sessionUrlToStation = new Map();
     let _lastPlayedStation = null;
 
@@ -646,6 +652,10 @@ const FT_PRO = (function () {
             || _sessionUrlToStation.get(nPath)
             || null;
         if (direct) return direct;
+        if (backupAlias && shortUrlHash(nPath) === backupAlias.alt) {
+            const original = loadCatalog(false).find(s => s && shortUrlHash(s.url) === backupAlias.key);
+            if (original) return original;
+        }
         // Session-only alias: if user just played a playlist/redirect URL and foobar2000 resolved an ephemeral tokenized stream,
         // bind it in memory for this session only (never persisted to disk).
         if (_lastPlayedStation && _lastPlayedStation.station && (Date.now() - _lastPlayedStation.ts) < 15000) {
@@ -710,6 +720,12 @@ const FT_PRO = (function () {
         try { window.NotifyOthers('footuner_play_intent', '1'); } catch (e) {}
         return playGeneration;
     }
+
+    // foobar2000 reports no stop when nothing was playing yet, so tell the panels as well.
+    function stopPlayback() {
+        beginPlayback();
+        fb.Stop();
+    }
     let _activeAddReq = null;
     let _lastPlayKey = '';
     let _lastPlayStamp = 0;
@@ -742,7 +758,7 @@ const FT_PRO = (function () {
                 ? plman.PlaylistItemCount(plIdx)
                 : plman.GetPlaylistItems(plIdx).Count;
             plman.InsertPlaylistItems(plIdx, base, handles, false);
-            if (req.ticket) rememberPosition(stationKey(req.ticket.station.url), base);
+            if (req.ticket) rememberPosition(stationKey(req.ticket.address), base);
             plman.ActivePlaylist = plIdx;
             if (req.playOnAdd) {
                 plman.PlayingPlaylist = plIdx;
@@ -803,7 +819,8 @@ const FT_PRO = (function () {
         try { window.NotifyOthers('footuner_tuning', JSON.stringify(data)); } catch (e) {}
     }
 
-    function playStation(station, retry) {
+    // backupUrl plays another address of the same station. It keeps the station's name and logo and is never saved.
+    function playStation(station, retry, backupUrl) {
         if (!station) return;
         const playKey = normUrl(station.url || station.m3u8);
         if (!playKey) return;
@@ -818,7 +835,13 @@ const FT_PRO = (function () {
         _lastPlayedStation = { station, ts: now };
         _lastPlayKey = playKey;
         _lastPlayStamp = now;
-        const ticket = { id: now + ':' + (++tuneSerial) + ':' + window.ID, station,
+        const address = backupUrl || station.url;
+        if (backupUrl) {
+            const note = JSON.stringify({ alt: shortUrlHash(normUrl(backupUrl)), key: shortUrlHash(station.url) });
+            noteBackup(note);
+            try { window.NotifyOthers('footuner_backup', note); } catch (e) {}
+        }
+        const ticket = { id: now + ':' + (++tuneSerial) + ':' + window.ID, station, address,
             name: station.name || 'Radio', key: shortUrlHash(station.url) };
         tuningEvent('connecting', ticket);
 
@@ -826,7 +849,7 @@ const FT_PRO = (function () {
         try {
             if (plIdx >= 0) {
                 const items = plman.GetPlaylistItems(plIdx);
-                const i = findRadioItem(items, stationKey(station.url));
+                const i = findRadioItem(items, stationKey(address));
                 if (i >= 0) {
                     plman.ActivePlaylist = plIdx;
                     plman.PlayingPlaylist = plIdx;
@@ -840,10 +863,11 @@ const FT_PRO = (function () {
         } catch (e) {}
 
         // Only touch the local playlist file on a miss. Network drives can be slow.
-        const volatile = hasVolatileAuthToken(station.url);
-        let target = (station.playlistUrl && volatile) ? station.playlistUrl : station.url;
+        const volatile = hasVolatileAuthToken(address);
+        let target = (station.playlistUrl && volatile) ? station.playlistUrl : address;
+        if (backupUrl) window.SetProperty('ft_backup_item', backupUrl);
         try {
-            if (station.m3u8 && !volatile && utils.FileTest(station.m3u8, 'e')) target = station.m3u8;
+            if (!backupUrl && station.m3u8 && !volatile && utils.FileTest(station.m3u8, 'e')) target = station.m3u8;
         } catch (e) {}
         if (!target) { tuningEvent('failed', ticket); return; }
 
@@ -859,6 +883,74 @@ const FT_PRO = (function () {
             const WshShell = new ActiveXObject('WScript.Shell');
             WshShell.Run('"' + fb.FoobarPath + 'foobar2000.exe" /immediate "' + target + '"', 0, false);
         } catch (e) { tuningEvent('failed', ticket); }
+    }
+
+    // Remove the playlist entry added for a backup once something else plays.
+    function dropBackupItem(playingPath) {
+        const url = String(window.GetProperty('ft_backup_item', '') || '');
+        if (!url || urlsMatch(url, playingPath)) return;
+        window.SetProperty('ft_backup_item', '');
+        try {
+            const plIdx = plman.FindPlaylist('Internet Radio');
+            if (plIdx < 0) return;
+            const i = findRadioItem(plman.GetPlaylistItems(plIdx), stationKey(url));
+            if (i < 0) return;
+            plman.ClearPlaylistSelection(plIdx);
+            plman.SetPlaylistSelectionSingle(plIdx, i, true);
+            plman.RemovePlaylistSelection(plIdx);
+            const now = findRadioItem(plman.GetPlaylistItems(plIdx), stationKey(playingPath));
+            if (now >= 0) plman.SetPlaylistSelectionSingle(plIdx, now, true);
+        } catch (e) {}
+    }
+
+    function plainName(s) {
+        return String(s || '').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '');
+    }
+
+    // "radiofrance.fr" for icecast.radiofrance.fr. Numeric addresses are kept whole.
+    function siteOf(url) {
+        const m = /^https?:\/\/(?:[^\/?#@]*@)?([^\/?#:]+)/i.exec(String(url || '').trim());
+        if (!m) return '';
+        const parts = m[1].toLowerCase().split('.');
+        if (/^\d+$/.test(parts[parts.length - 1])) return m[1];
+        const shared = parts.length > 2 && /^(?:co|com|org|net|gov|edu|ac)$/.test(parts[parts.length - 2]);
+        return parts.slice(shared ? -3 : -2).join('.');
+    }
+
+    // Another address for this station from Radio Browser results, or ''. A name alone could be a different
+    // station, so the stream or the homepage must also belong to the same site.
+    function pickBackupUrl(station, results) {
+        const name = plainName(station && station.name);
+        if (!name || !Array.isArray(results)) return '';
+        const list = results.filter(r => r && plainName(r.name) === name);
+        const own = list.find(r => urlsMatch(r.url, station.url) || urlsMatch(r.url_resolved, station.url));
+        const home = siteOf(own && own.homepage);
+        const bare = (u) => {
+            const s = stationKey(String(u || '').split(/[?#]/)[0]);
+            try { return decodeURIComponent(s); } catch (e) { return s; }
+        };
+        const isHls = (u) => /\.m3u8(?:[?#]|$)/i.test(String(u || ''));
+        for (const r of list) {
+            for (const raw of [r.url_resolved, r.url]) {
+                const url = String(raw || '').trim();
+                const site = siteOf(url);
+                if (!site || (site !== siteOf(station.url) && !(home && home === siteOf(r.homepage)))) continue;
+                if (hasVolatileAuthToken(url) || /\.(?:pls|m3u|asx|xspf)(?:[?#]|$)/i.test(url)) continue;
+                if (isHls(url) && !isHls(station.url)) continue; // foobar2000 may not play it
+                if (bare(url) === bare(station.url) || findStation({ Path: url })) continue;
+                return url;
+            }
+        }
+        return '';
+    }
+
+    function findBackupUrl(station, done) {
+        return getPlaylistText('https://de1.api.radio-browser.info/json/stations/search?hidebroken=true&limit=30&order=votes&reverse=true&name='
+            + encodeURIComponent(String(station.name || '')), (body) => {
+            let results = null;
+            try { results = JSON.parse(body); } catch (e) {}
+            done(pickBackupUrl(station, results));
+        });
     }
 
     function addPlaylistFileNative(filePath, playFirst) {
@@ -2188,7 +2280,7 @@ const FT_PRO = (function () {
         evalTF, APP_VERSION, GITHUB_REPO, compareSemver,
         USER_DATA_DIR, STATIONS_DIR, CATALOG_PATH, WISHLIST_PATH, ARTIST_CACHE_DIR, MASTER_M3U_PATH, LYRICS_DIR,
         loadWatchlist, saveWatchlist, addWatchEntry, removeWatchEntry, matchWatchlist,
-        loadCatalog, saveCatalog, findStation, shortUrlHash, playStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
+        loadCatalog, saveCatalog, findStation, shortUrlHash, playStation, stopPlayback, noteBackup, dropBackupItem, pickBackupUrl, findBackupUrl, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, spotifySearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
         useLegacyProbe, requestDirectoryTune, getPlaylistText, handlePlaylistHttpDone, addDirectStation, parseStreamUrlList, addDirectStationsBulk, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,

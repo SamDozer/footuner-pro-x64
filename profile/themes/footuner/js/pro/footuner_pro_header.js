@@ -467,7 +467,7 @@ var FT_HEADER = (function () {
             if (!sleepEndMs) { clearSleepTimer(); return; }
             if (Date.now() >= sleepEndMs) {
                 clearSleepTimer();
-                try { fb.Stop(); } catch (e) {}
+                try { FT_PRO.stopPlayback(); } catch (e) {}
                 setTempStatus('Sleep timer stopped playback');
                 return;
             }
@@ -1285,7 +1285,7 @@ var FT_HEADER = (function () {
             try {
                 switch (z.id) {
                     case 'tr_play': fb.PlayOrPause(); break;
-                    case 'tr_stop': fb.Stop(); break;
+                    case 'tr_stop': FT_PRO.stopPlayback(); break;
                     case 'tr_prev': fb.Prev(); break;
                     case 'tr_next': fb.Next(); break;
                     case 'tr_rec': toggleRecording(); break;
@@ -1402,6 +1402,7 @@ function _ftHandleCrbUiAction(info) {
 
 function on_notify_data(name, info) {
     if (name === 'footuner_play_intent') { FT_PRO.supersedePlayback(); return; }
+    if (name === 'footuner_backup') { FT_PRO.noteBackup(info); return; }
     if (FT_MENU.onNotify(name, info)) return;
     if (name === 'footuner_crb_ui_action') _ftHandleCrbUiAction(info);
     else if ((name === 'notify' || name === 'tunein') && info) FT_HEADER.setTempStatus(String(info));

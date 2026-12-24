@@ -3855,9 +3855,10 @@ test('Receiver preserves dial collisions and offers retry until playback starts'
     run('playStation(dialHoverEntry.station)');
     p.on_playback_starting();
     env.runPaint();
-    assert.ok(env.drawnTexts.some(t => t.startsWith('Buffering')));
+    assert.ok(env.drawnTexts.some(t => t.startsWith('Connecting')));
     run("receiveTuneStatus({state:'failed', id:'old'})");
-    assert.equal(run('tune.state'), 'Buffering');
+    assert.equal(run('tune.state'), 'Connecting');
+    run('autoReconnect = false; playStation(tune.station, true)');
     [...env.metrics.activeTimeouts.values()].find(t => t.ms === 15000).fn();
     env.runPaint();
     assert.ok(env.drawnTexts.includes('RETRY'));
@@ -4886,4 +4887,249 @@ test('Setup never rebuilds an existing station list, and the sync tool keeps a b
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test('A backup address must have the same name and broadcaster', () => {
+    const env = createProSandbox({});
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'));
+    const pick = (station, results) => vm.runInContext(`FT_PRO.pickBackupUrl(${JSON.stringify(station)}, ${JSON.stringify(results)})`, env.ctx);
+    const fip = { name: 'FIP Groove', url: 'https://icecast.radiofrance.fr/fipgroove-hifi.aac' };
+    const other = 'http://direct.radiofrance.fr/live/groove.mp3';
+    assert.equal(pick(fip, [{ name: 'FIP  GROOVE', url_resolved: other }]), other);
+    assert.equal(pick(fip, [{ name: 'FIP Groove 2', url_resolved: other }]), '', 'another name');
+    assert.equal(pick(fip, [{ name: 'FIP Groove', url_resolved: 'http://elsewhere.example/a.mp3' }]), '', 'another broadcaster');
+    assert.equal(pick(fip, [{ name: 'FIP Groove', url: 'http://icecast.radiofrance.fr/fipgroove-hifi.aac/' }]), '', 'the same address');
+    // Another domain is fine when Radio Browser lists the station's own entry with the same homepage
+    const own = { name: 'Fip groove', url: fip.url, homepage: 'https://www.fip.fr/groove' };
+    assert.equal(pick(fip, [{ name: 'FIP Groove', url: 'http://cdn.example/g.mp3', homepage: 'http://fip.fr/' }, own]), 'http://cdn.example/g.mp3');
+    // Signed links expire, and playlist files hide the real address
+    assert.equal(pick(fip, [{ name: 'FIP Groove', url_resolved: other + '?token=1', url: 'http://direct.radiofrance.fr/g.m3u' }]), '');
+    // The same address with a tracking tag is no backup, and HLS only stands in for HLS
+    assert.equal(pick(fip, [{ name: 'FIP Groove', url: fip.url + '?id=radiofrance' }, { name: 'FIP Groove', url: other }]), other);
+    const coded = { name: 'FIP Groove', url: 'https://x.radiofrance.fr/a%3d1.mp3' };
+    assert.equal(pick(coded, [{ name: 'FIP Groove', url: 'http://x.radiofrance.fr/a=1.mp3' }]), '');
+    const hls = 'https://stream.radiofrance.fr/g/g_hifi.m3u8';
+    assert.equal(pick(fip, [{ name: 'FIP Groove', url: hls }]), '');
+    assert.equal(pick({ name: 'FIP Groove', url: 'https://stream.radiofrance.fr/g/g.m3u8' }, [{ name: 'FIP Groove', url: hls }]), hls);
+    // Names without Latin letters are compared too, and numeric addresses in full
+    const quran = { name: '\u0625\u0630\u0627\u0639\u0629', url: 'http://1.2.3.4/a' };
+    assert.equal(pick(quran, [{ name: '\u0642\u0646\u0627\u0629', url: 'http://1.2.3.4/b' }]), '');
+    assert.equal(pick(quran, [{ name: quran.name, url: 'http://9.9.3.4/b' }]), '');
+    assert.equal(pick(quran, [{ name: quran.name, url: 'http://1.2.3.4/b' }]), 'http://1.2.3.4/b');
+    assert.equal(pick({ name: 'A', url: 'http://x.co.uk/1' }, [{ name: 'A', url: 'http://y.co.uk/1' }]), '', 'co.uk is not a broadcaster');
+    // An address saved as another station is skipped
+    vm.runInContext(`FT_PRO.saveCatalog([${JSON.stringify(fip)}, { name: 'FIP Groove (mp3)', url: '${other}' }])`, env.ctx);
+    assert.equal(pick(fip, [{ name: 'FIP Groove', url: other }]), '');
+    assert.equal(pick(fip, null), '');
+});
+
+function backupFixture(items) {
+    const playlists = [{ name: 'Internet Radio', items }];
+    const env = createProSandbox({ playlists, width: 900, height: 200, deferAsyncCallbacks: true, nowPlaying: { Path: 'http://a.example/1' } });
+    const p = env.sandbox;
+    let selected = -1;
+    p.plman.SetPlaylistSelectionSingle = (pl, i) => { selected = i; };
+    p.plman.RemovePlaylistSelection = (pl) => { playlists[pl].items.splice(selected, 1); };
+    p.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_hero.js'));
+    const run = code => vm.runInContext(code, env.ctx);
+    p.on_size(900, 200);
+    run(`FT_PRO.saveCatalog([{ name: 'One', url: 'http://a.example/1' }, { name: 'Two', url: 'http://b.example/2' }]);
+        refreshNowPlaying = () => { curStation = findStation(fb.GetNowPlaying()); liveRadioTrack = true; };`);
+    const timers = ms => [...env.metrics.activeTimeouts].filter(([, t]) => t.ms === ms);
+    const fire = ms => { const [id, t] = timers(ms)[0]; env.metrics.activeTimeouts.delete(id); t.fn(); };
+    const answer = body => { const c = env.metrics.httpAsyncCalls.filter(c => c.url.includes('radio-browser')).pop(); p.on_http_request_done(c.taskId, true, body, 200); };
+    const playing = url => { p.fb.GetNowPlaying = () => ({ Path: url }); p.on_playback_new_track(); };
+    const lookups = () => env.metrics.httpAsyncCalls.filter(c => c.url.includes('radio-browser')).length;
+    return { env, p, run, playlists, timers, fire, answer, playing, lookups };
+}
+const BACKUP = 'http://live.a.example/backup';
+const FOUND = JSON.stringify([{ name: 'One', url_resolved: BACKUP }]);
+
+test('A backup plays as the original station and its playlist entry is removed afterwards', () => {
+    const f = backupFixture([{ Path: 'http://a.example/1' }, { Path: 'http://b.example/2' }]);
+    const saved = JSON.stringify(f.run('FT_PRO.loadCatalog(true)'));
+    f.run(`FT_PRO.playStation(FT_PRO.loadCatalog()[0], true, '${BACKUP}')`);
+    assert.deepEqual(f.playlists[0].items.map(i => i.Path), ['http://a.example/1', 'http://b.example/2', BACKUP]);
+    f.playing(BACKUP);
+    assert.equal(f.run('curStation.name'), 'One');
+    assert.equal(f.playlists[0].items.length, 3, 'kept while it plays');
+    const note = f.env.metrics.notifyCalls.find(n => n.name === 'footuner_backup').info;
+    assert.ok(!note.includes('example'), 'panels never pass a stream address');
+    const files = { header: [900, 54], console: [400, 400], presets: [300, 400], stations: [300, 500], history: [300, 400], artist: [300, 400] };
+    for (const [name, size] of Object.entries(files)) {
+        const env = createProSandbox({ width: size[0], height: size[1] });
+        env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_' + name + '.js'));
+        vm.runInContext(`FT_PRO.saveCatalog([{ name: 'One', url: 'http://a.example/1' }])`, env.ctx);
+        env.sandbox.on_notify_data('footuner_backup', note);
+        assert.equal(vm.runInContext(`(FT_PRO.findStation({ Path: '${BACKUP}' }) || {}).name`, env.ctx), 'One', name);
+        if (env.sandbox.on_script_unload) env.sandbox.on_script_unload();
+    }
+    f.playing('http://b.example/2');
+    assert.deepEqual(f.playlists[0].items.map(i => i.Path), ['http://a.example/1', 'http://b.example/2']);
+    assert.equal(JSON.stringify(f.run('FT_PRO.loadCatalog(true)')), saved);
+    f.p.on_script_unload();
+
+    // An entry the user already had is not ours to remove
+    const g = backupFixture([{ Path: BACKUP }, { Path: 'http://b.example/2' }]);
+    g.run(`FT_PRO.playStation(FT_PRO.loadCatalog()[0], true, '${BACKUP}')`);
+    g.playing(BACKUP);
+    g.playing('http://b.example/2');
+    assert.equal(g.playlists[0].items.length, 2);
+    g.p.on_script_unload();
+});
+
+test('A stuck station is tried again, then its backup plays', () => {
+    const f = backupFixture([{ Path: 'http://a.example/1' }]);
+    const plays = () => f.env.metrics.execDefaultActionCalls.length;
+    f.run('playStation(FT_PRO.loadCatalog()[0])');
+    f.p.on_playback_starting();
+    f.env.runPaint();
+    assert.ok(f.env.drawnTexts.some(t => t.startsWith('Connecting  \u00b7')));
+    f.run('tune.since -= 3200');
+    f.env.drawnTexts.length = 0;
+    f.env.runPaint();
+    assert.ok(f.env.drawnTexts.some(t => t.startsWith('Connecting  3 s')));
+    assert.equal(f.lookups(), 0, 'nothing is looked up for a normal start');
+    f.fire(5000);
+    f.p.on_playback_starting();
+    assert.equal(f.run('tune.state'), 'Trying again');
+    assert.equal(plays(), 2);
+    assert.equal(f.lookups(), 1);
+    f.answer(FOUND);
+    assert.equal(plays(), 2, 'the second try gets its full time');
+    f.fire(8000);
+    f.p.on_playback_starting();
+    assert.equal(f.run('tune.state'), 'Trying backup');
+    assert.equal(f.playlists[0].items[plays() - 2].Path, BACKUP);
+    f.fire(15000);
+    assert.equal(f.run('tune.state'), 'Still waiting');
+    assert.equal(f.run('tune.retry'), true);
+    f.playing(BACKUP);
+    f.p.on_playback_time(2);
+    assert.equal(f.run('tune'), null);
+    assert.equal(f.run('attempt'), null);
+    assert.equal(f.env.metrics.activeIntervals.size, 0);
+    f.p.on_script_unload();
+});
+
+test('Without a backup the second try is left running', () => {
+    const f = backupFixture([{ Path: 'http://a.example/1' }]);
+    f.run('playStation(FT_PRO.loadCatalog()[0])');
+    f.fire(5000);
+    f.answer('[]');
+    f.fire(8000);
+    assert.equal(f.run('tune.state'), 'Still waiting');
+    assert.equal(f.env.metrics.execDefaultActionCalls.length, 2);
+    f.playing('http://a.example/1');
+    assert.equal(f.run('tune'), null);
+
+    // A slow answer still helps while the listener is waiting, but never interrupts a station that started
+    for (const started of [false, true]) {
+        const g = backupFixture([{ Path: 'http://a.example/1' }]);
+        g.run('playStation(FT_PRO.loadCatalog()[0])');
+        g.fire(5000);
+        g.fire(8000);
+        if (started) g.playing('http://a.example/1');
+        g.answer(FOUND);
+        assert.equal(g.env.metrics.execDefaultActionCalls.length, started ? 2 : 3);
+        g.p.on_script_unload();
+    }
+    f.p.on_script_unload();
+});
+
+test('A start that fails outright moves on at once', () => {
+    const f = backupFixture([{ Path: 'http://a.example/1' }]);
+    const plays = () => f.env.metrics.execDefaultActionCalls.length;
+    const refuse = url => { f.p.on_playback_starting(); f.playing(url); f.p.on_playback_stop(1); };
+    f.run('playStation(FT_PRO.loadCatalog()[0])');
+    refuse('http://a.example/1');
+    assert.equal(f.run('tune.state'), 'Trying again');
+    f.fire(100);
+    assert.equal(plays(), 2);
+    refuse('http://a.example/1');
+    assert.equal(plays(), 2, 'waits for the lookup');
+    assert.equal(f.run('tune.retry'), false);
+    f.answer(FOUND);
+    assert.equal(plays(), 3);
+    refuse(BACKUP);
+    assert.equal(f.run('tune.state'), 'Connection failed');
+    assert.equal(f.run('tune.retry'), true);
+    assert.equal(f.timers(100).length, 0);
+    // RETRY starts from the first step again
+    f.run('retryTune()');
+    assert.equal(f.run('attempt.step'), 0);
+    assert.equal(f.timers(5000).length, 1);
+    f.p.on_script_unload();
+
+    const g = backupFixture([{ Path: 'http://a.example/1' }]);
+    g.run('playStation(FT_PRO.loadCatalog()[0])');
+    g.fire(5000);
+    g.p.on_playback_starting(); g.playing('http://a.example/1'); g.p.on_playback_stop(1);
+    g.answer('[]');
+    assert.equal(g.run('tune.state'), 'Connection failed');
+    assert.equal(g.run('tune.retry'), true);
+    g.p.on_script_unload();
+});
+
+test('Stop, another station or another playlist item ends the tries', () => {
+    const ways = {
+        stop: f => f.p.on_playback_stop(0),
+        'stop before anything plays': f => f.p.on_notify_data('footuner_play_intent', '1'),
+        'another playlist item': f => { f.p.on_playback_starting(); f.p.on_playback_starting(); },
+    };
+    for (const [name, act] of Object.entries(ways)) {
+        for (const step of [0, 1]) {
+            const f = backupFixture([{ Path: 'http://a.example/1' }]);
+            f.run('playStation(FT_PRO.loadCatalog()[0])');
+            if (step) f.fire(5000);
+            act(f);
+            assert.equal(f.run('tune'), null, name);
+            assert.equal(f.run('attempt'), null, name);
+            assert.equal(f.timers(5000).length + f.timers(8000).length, 0, name);
+            const plays = f.env.metrics.execDefaultActionCalls.length;
+            if (step) f.answer(FOUND);
+            assert.equal(f.env.metrics.execDefaultActionCalls.length, plays, name);
+            f.p.on_script_unload();
+        }
+    }
+    const f = backupFixture([{ Path: 'http://a.example/1' }, { Path: 'http://b.example/2' }]);
+    f.run('playStation(FT_PRO.loadCatalog()[0])');
+    f.fire(5000);
+    f.run('playStation(FT_PRO.loadCatalog()[1])');
+    assert.equal(f.run('attempt.station.name'), 'Two');
+    assert.equal(f.run('attempt.step'), 0);
+    assert.equal(f.timers(8000).length, 0);
+    f.p.on_script_unload();
+
+    // The station that was just playing must not cancel the tries of the one clicked after it
+    for (const act of ['on_playback_time(2)', 'on_playback_stop(1)']) {
+        const g = backupFixture([{ Path: 'http://a.example/1' }]);
+        g.run('playStation(FT_PRO.loadCatalog()[0])');
+        g.p.on_playback_starting();
+        g.playing('http://a.example/1');
+        g.run('playStation(FT_PRO.loadCatalog()[1])');
+        g.run(act);
+        assert.equal(g.run('attempt && attempt.station.name'), 'Two', act);
+        assert.equal(g.run('tune.name'), 'Two', act);
+        assert.equal(g.timers(5000).length, 1, act);
+        g.p.on_script_unload();
+    }
+
+    // Every Stop command tells the receiver, because foobar2000 reports nothing when nothing was playing
+    for (const name of ['header', 'console']) {
+        const src = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_' + name + '.js'), 'utf8');
+        assert.ok(!src.includes('fb.Stop('), name);
+        assert.ok(src.includes('FT_PRO.stopPlayback('), name);
+    }
+});
+
+test('Switching the setting off restores one plain try', () => {
+    const f = backupFixture([{ Path: 'http://a.example/1' }]);
+    f.run('autoReconnect = false; playStation(FT_PRO.loadCatalog()[0])');
+    assert.equal(f.timers(5000).length, 0);
+    f.fire(15000);
+    assert.equal(f.run('tune.state'), 'Still waiting');
+    assert.equal(f.lookups(), 0);
+    assert.equal(f.env.metrics.execDefaultActionCalls.length, 1);
+    f.p.on_script_unload();
 });

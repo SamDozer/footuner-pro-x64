@@ -2,6 +2,14 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [Unreleased]
+
+### Added
+- **Stuck stations try again without a click.** After 5 seconds without a connection, FooTuner reconnects to the same address. If that also fails and Radio Browser lists another address from the same broadcaster, it plays that one under the station's own name and logo. Your saved stations are not changed. The receiver shows `Connecting 3 s`, `Trying again` or `Trying backup`. To turn this off, untick "Reconnect interrupted live radio" in the receiver menu.
+
+### Fixed
+- **Stop** now also cancels a station that is still connecting when nothing else is playing.
+
 ## [v3.4.0] - 2026-12-22
 
 Faster drawing, safer station and preset files, better handling of dead stations, and the two optional layouts from **PR #14**.

@@ -679,6 +679,7 @@ function on_playback_dynamic_info_track() { syncFromNowPlaying(); }
 function on_playback_stop(reason) { if (reason !== 2) loadArtist('', false); }
 
 function on_notify_data(name, info) {
+    if (name === 'footuner_backup') { FT_PRO.noteBackup(info); return; }
     if (name === 'footuner_watchlist_changed') {
         window.Repaint();
         return;

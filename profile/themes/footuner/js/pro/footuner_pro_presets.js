@@ -395,6 +395,7 @@ function syncPresetLogos(force) {
 
 function on_notify_data(name, info) {
     if (name === 'footuner_play_intent') { FT_PRO.supersedePlayback(); return; }
+    if (name === 'footuner_backup') { FT_PRO.noteBackup(info); return; }
     if (name === 'footuner_reload_stations') {
         syncPresetLogos(true);
         logoCache.clear();
