@@ -60,7 +60,6 @@ const GUIDS = {
     MENU_TOOLBAR: '76E6DB50-0DE3-4F30-A7E4-93FD628B1401',
     VSPLITTER: '77653A44-66D1-49E0-9A7A-1C71898C0441',
     HSPLITTER: '8FA0BC24-882A-4FFF-8A3B-215EA7FBD07F',
-    TAB_STACK: '5CB67C98-B77F-4926-A79F-49D9B21B9705',
     NG_PLAYLIST: 'FB059406-5F14-4BD0-8A11-4242854CBBA5',
     JSPLITTER: 'B42C29E2-486B-46CF-AA2C-F66FB1201BAD',
     OPENLYRICS: '6E24D0BE-AD68-4BC9-A062-2EC7B353D5BD',
@@ -124,10 +123,32 @@ function buildMiscLayoutPayload() {
     return fclItem(1, u8(0)); // identifier_status_pane = false
 }
 
-function buildJSplitterPanelData(panelGuid, panelName, scriptRelPath) {
+// One child panel inside a JSplitter panel (JSplitter 4.x). JSplitter's source is not public;
+// format notes: https://github.com/CMON1975/foobar2000-plinth/blob/main/docs/fcl-format.md
+function buildChildPanel(c, index) {
+    const data = c.data || Buffer.alloc(0);
+    return Buffer.concat([
+        guidToBuf(c.guid),
+        u8(index ? 1 : 0),       // hidden: only the first tab starts visible
+        u8(0),                   // locked
+        u8(0),                   // show caption
+        i32(0), i32(28), i32(340), i32(400), // x, y, width, height (footuner_pro_tabs.js resizes it on load)
+        Buffer.alloc(12),        // unknown (0), last byte = pseudo transparent
+        u32(data.length), u32(0), // 64-bit data size
+        data,
+        u8(1),                   // use custom title
+        lpStr(c.title),          // what window.GetPanel(title) matches
+        lpStr(c.name),
+        u8(0),                   // erase background
+        Buffer.alloc(8, 0xff),   // end marker of the public .fcl format
+    ]);
+}
+
+function buildJSplitterPanelData(panelGuid, panelName, scriptRelPath, scriptHead = [], children = []) {
     const script = [
         "'use strict';",
         `window.DefinePanel('${panelName}', { author: 'FooTuner Pro x64 (based on smoralis/footuner)' });`,
+        ...scriptHead,
         `include(fb.ProfilePath + '${scriptRelPath.replace(/\\/g, '\\\\')}');`,
         '',
     ].join('\r\n');
@@ -150,8 +171,10 @@ function buildJSplitterPanelData(panelGuid, panelName, scriptRelPath) {
     return Buffer.concat([
         u32(2),          // SettingsType::Json = 2
         lpStr(jsonConfig),
-        u32(2),          // JSplitter splitter stream version = 2
-        u32(0),          // child sub-panels count = 0
+        u32(3),          // JSplitter child table version = 3 (older versions are dropped inside another JSplitter)
+        u32(children.length),
+        u32(0),
+        ...children.map(buildChildPanel),
     ]);
 }
 
@@ -181,19 +204,17 @@ function buildFlatSplitter(children) {
     return Buffer.concat(parts);
 }
 
-function buildTabStack(tabs, activeTabIdx = 0) {
-    const parts = [u32(0), u32(activeTabIdx), u32(tabs.length)];
-    for (const t of tabs) {
-        const data = t.data || Buffer.alloc(0);
-        parts.push(
-            guidToBuf(t.guid),
-            u32(data.length),
-            data,
-            u8(t.title ? 1 : 0),
-            lpStr(t.title || '')
-        );
-    }
-    return Buffer.concat(parts);
+// Tab bar drawn by footuner_pro_tabs.js in the FooTuner theme, with one child panel per tab.
+// id: settings.ini key that remembers the open tab.
+function buildTabPanel(id, tabs) {
+    const names = { [GUIDS.JSPLITTER]: 'JSplitter', [GUIDS.NG_PLAYLIST]: 'Playlist view', [GUIDS.ESLYRIC]: 'ESLyric' };
+    return buildJSplitterPanelData(
+        'A1000009-4F54-4750-9A09-000000000009',
+        'FooTuner Pro Tabs',
+        'themes\\footuner\\js\\pro\\footuner_pro_tabs.js',
+        [`const FT_TABS = ${JSON.stringify({ id, tabs: tabs.map((t) => t.title) })};`],
+        tabs.map((t) => ({ ...t, name: names[t.guid] }))
+    );
 }
 
 function buildColoursDatasetPayload(preset = 'slate') {
@@ -287,43 +308,43 @@ function buildLayoutDatasetPayload(withESLyric, layoutMode = 'receiver') {
     let presetName = 'FooTuner Pro x64 (Dark)';
     if (layoutMode === 'lyrics') {
         presetName = 'FooTuner Pro x64 (Lyrics Focus)';
-        const leftTabs = buildTabStack([
+        const leftTabs = buildTabPanel('lyrics_left', [
             { guid: GUIDS.NG_PLAYLIST, data: Buffer.alloc(0), title: 'PLAYLIST' },
             { guid: GUIDS.JSPLITTER, data: stationsData, title: 'STATIONS' },
-        ], 0);
+        ]);
         const leftStage = buildFlatSplitter([
             { guid: GUIDS.JSPLITTER, size: 204, locked: true, data: heroData, title: 'Now Playing' },
-            { guid: GUIDS.TAB_STACK, size: 336, locked: false, data: leftTabs, title: 'Streams' },
+            { guid: GUIDS.JSPLITTER, size: 336, locked: false, data: leftTabs, title: 'Streams' },
         ]);
-        const wideInspector = buildTabStack([
+        const wideInspector = buildTabPanel('lyrics_right', [
             lyricsTab,
             { guid: GUIDS.JSPLITTER, data: artistData, title: 'ARTIST' },
             { guid: GUIDS.JSPLITTER, data: historyData, title: 'HISTORY' },
             { guid: GUIDS.JSPLITTER, data: consoleData, title: 'CONSOLE' },
-        ], 0);
+        ]);
         middleWorkspace = buildFlatSplitter([
             { guid: GUIDS.VSPLITTER, size: 680, locked: false, data: leftStage, title: 'Main' },
-            { guid: GUIDS.TAB_STACK, size: 640, locked: false, data: wideInspector, title: 'Reading Pane' },
+            { guid: GUIDS.JSPLITTER, size: 640, locked: false, data: wideInspector, title: 'Reading Pane' },
         ]);
     } else if (layoutMode === 'recordings') {
         presetName = 'FooTuner Pro x64 (Recordings View)';
-        const leftBrowser = buildTabStack([
+        const leftBrowser = buildTabPanel('recordings_left', [
             { guid: GUIDS.JSPLITTER, data: historyData, title: 'HISTORY' },
             { guid: GUIDS.JSPLITTER, data: stationsData, title: 'STATIONS' },
-        ], 0);
+        ]);
         const centerStage = buildFlatSplitter([
             { guid: GUIDS.JSPLITTER, size: 204, locked: true, data: heroData, title: 'Now Playing' },
             { guid: GUIDS.NG_PLAYLIST, size: 400, locked: false, data: Buffer.alloc(0), title: 'Playlist' },
         ]);
-        const rightTabs = buildTabStack([
+        const rightTabs = buildTabPanel('recordings_right', [
             { guid: GUIDS.JSPLITTER, data: consoleData, title: 'CONSOLE' },
             { guid: GUIDS.JSPLITTER, data: artistData, title: 'ARTIST' },
             lyricsTab,
-        ], 0);
+        ]);
         middleWorkspace = buildFlatSplitter([
-            { guid: GUIDS.TAB_STACK, size: 300, locked: false, data: leftBrowser, title: 'Library' },
+            { guid: GUIDS.JSPLITTER, size: 300, locked: false, data: leftBrowser, title: 'Library' },
             { guid: GUIDS.VSPLITTER, size: 680, locked: false, data: centerStage, title: 'Main' },
-            { guid: GUIDS.TAB_STACK, size: 340, locked: false, data: rightTabs, title: 'Inspector' },
+            { guid: GUIDS.JSPLITTER, size: 340, locked: false, data: rightTabs, title: 'Inspector' },
         ]);
     } else {
         const centerStage = buildFlatSplitter([
@@ -331,17 +352,17 @@ function buildLayoutDatasetPayload(withESLyric, layoutMode = 'receiver') {
             { guid: GUIDS.NG_PLAYLIST, size: 400, locked: false, data: Buffer.alloc(0), title: 'Playlist' },
         ]);
 
-        const rightInspector = buildTabStack([
+        const rightInspector = buildTabPanel('receiver_right', [
             lyricsTab,
             { guid: GUIDS.JSPLITTER, data: artistData, title: 'ARTIST' },
             { guid: GUIDS.JSPLITTER, data: historyData, title: 'HISTORY' },
             { guid: GUIDS.JSPLITTER, data: consoleData, title: 'CONSOLE' },
-        ], 0);
+        ]);
 
         middleWorkspace = buildFlatSplitter([
             { guid: GUIDS.JSPLITTER, size: 330, locked: false, data: stationsData, title: 'Stations' },
             { guid: GUIDS.VSPLITTER, size: 650, locked: false, data: centerStage, title: 'Main' },
-            { guid: GUIDS.TAB_STACK, size: 340, locked: false, data: rightInspector, title: 'Inspector' },
+            { guid: GUIDS.JSPLITTER, size: 340, locked: false, data: rightInspector, title: 'Inspector' },
         ]);
     }
 
@@ -382,7 +403,6 @@ function buildFclFile(withESLyric = false, layoutMode = 'receiver') {
     const requiredPanels = [
         [GUIDS.VSPLITTER, 'Vertical splitter'],
         [GUIDS.HSPLITTER, 'Horizontal splitter'],
-        [GUIDS.TAB_STACK, 'Tab stack'],
         [GUIDS.NG_PLAYLIST, 'Playlist view'],
         [GUIDS.JSPLITTER, 'JSplitter'],
         [GUIDS.MENU_TOOLBAR, 'Menu'],
@@ -400,8 +420,8 @@ function buildFclFile(withESLyric = false, layoutMode = 'receiver') {
 
     const datasets = [
         { guid: GUIDS.DATASET_COLOURS, name: 'Colours (unified)', panelIndices: [], data: coloursData },
-        { guid: GUIDS.DATASET_TOOLBARS, name: 'Toolbars', panelIndices: [5], data: toolbarsData },
-        { guid: GUIDS.DATASET_LAYOUT, name: 'Layout', panelIndices: withESLyric ? [0, 1, 2, 3, 4, 6] : [0, 1, 2, 3, 4], data: layoutData },
+        { guid: GUIDS.DATASET_TOOLBARS, name: 'Toolbars', panelIndices: [4], data: toolbarsData },
+        { guid: GUIDS.DATASET_LAYOUT, name: 'Layout', panelIndices: withESLyric ? [0, 1, 2, 3, 5] : [0, 1, 2, 3], data: layoutData },
         { guid: GUIDS.DATASET_PV_COLUMNS, name: 'Columns', panelIndices: [], data: buildPlaylistColumnsPayload() },
         { guid: GUIDS.DATASET_PV_GROUPS, name: 'Groups', panelIndices: [], data: buildPlaylistGroupsPayload() },
         { guid: GUIDS.DATASET_MISC_LAYOUT, name: 'Misc layout', panelIndices: [], data: buildMiscLayoutPayload() },

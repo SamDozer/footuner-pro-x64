@@ -4,10 +4,16 @@ All notable changes to **FooTuner Pro x64** are documented here.
 
 ## [Unreleased]
 
+## [v3.5.0] - 2026-12-24
+
+Stations that get stuck now retry on their own, and the tabs match your theme.
+
 ### Added
 - **Stuck stations try again without a click.** After 5 seconds without a connection, FooTuner reconnects to the same address. If that also fails and Radio Browser lists another address from the same broadcaster, it plays that one under the station's own name and logo. Your saved stations are not changed. The receiver shows `Connecting 3 s`, `Trying again` or `Trying backup`. To turn this off, untick "Reconnect interrupted live radio" in the receiver menu.
+- **Tabs in the FooTuner theme.** LYRICS, ARTIST, HISTORY and CONSOLE, and the left-hand tabs in Lyrics Focus and Recordings View, now use the Classic Slate or Warm Tube colours. Each tab bar reopens on the tab you used last, and Left / Right switch tabs after you click one. To get the new tabs in an existing install, run Setup again or pick a layout from **☰ > Layout**. Both load the new layout file, which resets panels you moved or resized (issue #3).
 
 ### Fixed
+- The main menu's title is no longer hidden when the LYRICS tab is open.
 - **Stop** now also cancels a station that is still connecting when nothing else is playing.
 
 ## [v3.4.0] - 2026-12-22

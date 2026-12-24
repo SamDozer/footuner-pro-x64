@@ -285,7 +285,7 @@ const FT_PRO = (function () {
     const _fbRootLow = String(fb.FoobarPath || '').toLowerCase();
     const _profLow = String(fb.ProfilePath || '').toLowerCase();
     const IS_PORTABLE_LAYOUT = !!(_fbRootLow && _profLow.indexOf(_fbRootLow) === 0);
-    const APP_VERSION = '3.4.0';
+    const APP_VERSION = '3.5.0';
     const GITHUB_REPO = 'SamDozer/footuner-pro-x64';
     const USER_DATA_DIR = IS_PORTABLE_LAYOUT ? (fb.FoobarPath + 'user-data\\') : (fb.ProfilePath + 'user-data\\');
     const SETTINGS_INI_PATH = USER_DATA_DIR + 'settings.ini';
@@ -314,7 +314,7 @@ const FT_PRO = (function () {
         return true;
     }
 
-    // The playlist, tabs and menu bar take their colours from Columns UI, not from THEME
+    // The playlist and menu bar take their colours from Columns UI, not from THEME
     function importThemeColours(key) {
         try {
             const fclName = (key === 'warm_tube') ? 'FooTuner_Colors_WarmTube.fcl' : 'FooTuner_Colors_Slate.fcl';

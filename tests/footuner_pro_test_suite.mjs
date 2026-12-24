@@ -3323,13 +3323,13 @@ test('82. v2.50 Broadcast Log Today-in-Numbers stats, Time-Jump filter, and TOP 
   assert.match(txt, /Black Sabbath/);
 });
 
-test('83. v3.4.0 release hygiene: version 3.4.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
+test('83. v3.5.0 release hygiene: version 3.5.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
   const themeJs = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'), 'utf8');
-  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.4\.0'/);
+  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.5\.0'/);
   const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
-  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.4\.0'/);
+  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.5\.0'/);
   const manifest = fs.readFileSync(path.join(ROOT, 'tools/setup_launcher.manifest'), 'utf8');
-  assert.match(manifest, /version="3\.4\.0\.0"/);
+  assert.match(manifest, /version="3\.5\.0\.0"/);
 
   // Every Pro JS panel must stay pure ASCII (using \uXXXX escapes) to prevent JSplitter CP1252 mojibake
   const proDir = path.join(ROOT, 'profile/themes/footuner/js/pro');
@@ -5132,4 +5132,135 @@ test('Switching the setting off restores one plain try', () => {
     assert.equal(f.lookups(), 0);
     assert.equal(f.env.metrics.execDefaultActionCalls.length, 1);
     f.p.on_script_unload();
+});
+
+function tabsFixture(opts = {}) {
+    const names = opts.tabs || ['LYRICS', 'ARTIST', 'HISTORY', 'CONSOLE'];
+    const missing = opts.missing || [];
+    const env = createProSandbox({ width: 340, height: 600, ...opts });
+    const panels = {};
+    for (const n of names) {
+        if (!missing.includes(n)) panels[n] = { shown: null, moves: [], Show(v) { this.shown = v; }, Move(...a) { this.moves.push(a); } };
+    }
+    env.sandbox.window.GetPanel = (n) => { if (!panels[n]) throw new Error('no panel'); return panels[n]; };
+    vm.runInContext('const FT_TABS = ' + JSON.stringify({ id: 'receiver_right', tabs: names }) + ';', env.ctx);
+    env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_tabs.js'));
+    const shown = () => names.filter((n) => panels[n] && panels[n].shown);
+    const saves = () => env.metrics.writeIniCalls.filter((c) => c.sec === 'tabs').map((c) => c.k + '=' + c.v);
+    return { env, p: env.sandbox, panels, shown, saves };
+}
+
+test('Tab bar opens the remembered tab and falls back to the first one', () => {
+    assert.deepEqual(tabsFixture().shown(), ['LYRICS']);
+    assert.deepEqual(tabsFixture({ iniValues: { 'tabs.receiver_right': 'HISTORY' } }).shown(), ['HISTORY']);
+    assert.deepEqual(tabsFixture({ iniValues: { 'tabs.receiver_right': 'GONE' } }).shown(), ['LYRICS']);
+    // A panel whose component is not installed is left out
+    const f = tabsFixture({ missing: ['LYRICS'], iniValues: { 'tabs.receiver_right': 'LYRICS' } });
+    assert.deepEqual(f.shown(), ['ARTIST']);
+    f.env.runPaint();
+    assert.ok(!f.env.drawnTexts.includes('LYRICS'));
+    const none = tabsFixture({ missing: ['LYRICS', 'ARTIST', 'HISTORY', 'CONSOLE'] });
+    none.env.runPaint();
+    none.p.on_mouse_lbtn_down(10, 10);
+});
+
+test('Tab bar clicks and arrow keys show one panel and remember it', () => {
+    const f = tabsFixture();
+    assert.deepEqual(f.saves(), [], 'opening the app writes nothing');
+    f.p.on_mouse_lbtn_down(200, 10);
+    assert.deepEqual(f.shown(), ['HISTORY']);
+    assert.deepEqual(f.panels.HISTORY.moves.at(-1), [0, 28, 340, 572]);
+    assert.deepEqual(f.saves(), ['receiver_right=HISTORY']);
+    const moves = f.panels.HISTORY.moves.length;
+    f.p.on_mouse_lbtn_down(200, 10);           // the open tab
+    f.p.on_mouse_lbtn_down(200, 300);          // below the bar
+    assert.equal(f.panels.HISTORY.moves.length, moves);
+    assert.equal(f.saves().length, 1);
+    f.p.on_key_down(39);
+    f.p.on_key_down(39);
+    assert.deepEqual(f.shown(), ['CONSOLE'], 'Right stops at the last tab');
+    for (let i = 0; i < 5; i++) f.p.on_key_down(37);
+    assert.deepEqual(f.shown(), ['LYRICS'], 'Left stops at the first tab');
+});
+
+test('Tab bar follows the size and the theme', () => {
+    const f = tabsFixture();
+    for (const width of [200, 340, 641]) {
+        f.p.window.Width = width;
+        f.p.on_size();
+        assert.deepEqual(f.panels.LYRICS.moves.at(-1), [0, 28, width, 572]);
+        assert.equal(f.panels.ARTIST.moves.length, 0, 'closed panels are sized when they open');
+        f.env.drawnRects.length = 0;
+        f.env.runPaint();
+        const T = vm.runInContext('FT_PRO.THEME', f.env.ctx);
+        const open = f.env.drawnRects.find((r) => r.col === T.amber);
+        const closed = f.env.drawnRects.filter((r) => r.col === T.surface2);
+        assert.equal(closed.length, 3);
+        let x = open.w;
+        for (const r of closed) { assert.equal(r.x, x); x += r.w; }
+        assert.equal(x, width, 'tabs fill the width exactly');
+        f.p.on_mouse_move(width - 1, 5);
+        assert.equal(vm.runInContext('hot', f.env.ctx), 3);
+        f.p.on_mouse_leave();
+    }
+    const n = f.panels.LYRICS.moves.length;
+    for (const [w, h] of [[0, 0], [300, 20]]) { f.p.window.Width = w; f.p.window.Height = h; f.p.on_size(); f.env.runPaint(); }
+    assert.equal(f.panels.LYRICS.moves.length, n, 'no negative sizes');
+    const repaints = f.env.metrics.repaintCount;
+    f.p.on_notify_data('footuner_theme_changed', 'warm_tube');
+    assert.equal(vm.runInContext('THEME.surface1 === FT_PRO.RGB(27, 21, 14)', f.env.ctx), true);
+    assert.ok(f.env.metrics.repaintCount > repaints);
+});
+
+test('Every layout uses the FooTuner tab bar and its child panels parse to the end', () => {
+    const JS = 'e2292cb46b48cf46aa2cf66fb1201bad';
+    const expected = {
+        'FooTuner_Pro_x64.fcl': ['receiver_right'],
+        'FooTuner_Pro_x64_ESLyric.fcl': ['receiver_right'],
+        'FooTuner_Pro_x64_Lyrics.fcl': ['lyrics_left', 'lyrics_right'],
+        'FooTuner_Pro_x64_Recordings.fcl': ['recordings_left', 'recordings_right'],
+    };
+    for (const [file, ids] of Object.entries(expected)) {
+        const fcl = fs.readFileSync(path.join(ROOT, 'profile/layouts', file));
+        assert.equal(fcl.indexOf(Buffer.from('9867bc5c7fb72649a79f49d9b21b9705', 'hex')), -1, `${file}: no Columns UI tab stack`);
+        const found = [];
+        for (let at = fcl.indexOf('const FT_TABS = '); at >= 0; at = fcl.indexOf('const FT_TABS = ', at + 1)) {
+            const start = fcl.lastIndexOf('{"edgeStyle"', at);
+            const end = start + fcl.readUInt32LE(start - 4);
+            const script = JSON.parse(fcl.toString('utf8', start, end)).payload.script;
+            const def = JSON.parse(script.match(/const FT_TABS = (.*);/)[1]);
+            found.push(def.id);
+            let o = end;
+            assert.deepEqual([fcl.readUInt32LE(o), fcl.readUInt32LE(o + 4), fcl.readUInt32LE(o + 8)], [3, def.tabs.length, 0]);
+            o += 12;
+            for (const [i, title] of def.tabs.entries()) {
+                const guid = fcl.toString('hex', o, o + 16);
+                assert.equal(fcl[o + 16], i ? 1 : 0, 'only the first tab starts visible');
+                const size = Number(fcl.readBigUInt64LE(o + 47));
+                const data = fcl.subarray(o + 55, o + 55 + size);
+                // JSplitter drops an inner JSplitter panel without an error unless it also uses version 3
+                if (guid === JS) assert.equal(data.subarray(-12).toString('hex'), '030000000000000000000000', title);
+                o += 55 + size;
+                assert.equal(fcl[o], 1);
+                const tl = fcl.readUInt32LE(o + 1);
+                assert.equal(fcl.toString('utf8', o + 5, o + 5 + tl), title);
+                o += 5 + tl;
+                o += 4 + fcl.readUInt32LE(o) + 1;
+                assert.equal(fcl.toString('hex', o, o + 8), 'ffffffffffffffff');
+                o += 8;
+            }
+        }
+        assert.deepEqual(found, ids, file);
+    }
+});
+
+test('Lyrics and artist panels end their clipping, so a menu drawn on top is not cut off', () => {
+    for (const name of ['lyrics', 'artist']) {
+        const env = createProSandbox({ width: 340, height: 600 });
+        env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_' + name + '.js'));
+        env.sandbox.on_size();
+        env.runPaint();
+        assert.ok(env.metrics.pushClipCount > 0, name);
+        assert.equal(env.metrics.popClipCount, env.metrics.pushClipCount, name);
+    }
 });

@@ -20,7 +20,7 @@
 //
 // level is one of: info | ok | warn | error. src is a short tag (max 8 characters shown).
 //
-// Wiring (JSplitter panel script, e.g. in the CONSOLE tab of the Inspector tab stack):
+// Wiring (JSplitter panel script, e.g. in the CONSOLE tab, see footuner_pro_tabs.js):
 //
 //     'use strict';
 //     window.DefinePanel('FooTuner Pro Console', { author: 'FooTuner Pro x64' });

@@ -187,7 +187,7 @@ function on_paint(gr) {
             if (sub) gr.GdiDrawText(sub, fArtist, THEME.textMuted, PAD, y + lineH, textW, lineH, one);
         }
     } finally {
-        if (clipped) safePopClip(gr);
+        if (clipped) safePopClip(gr, clipped);
     }
 
     const totalH = contentHeight();

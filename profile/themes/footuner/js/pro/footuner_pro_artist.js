@@ -580,7 +580,7 @@ function on_paint(gr) {
             gr.GdiDrawText('No biography found for this artist.', fMeta, THEME.textMuted, PAD, y, textW, LINE_H, one);
         }
     } finally {
-        if (clipped) safePopClip(gr);
+        if (clipped) safePopClip(gr, clipped);
     }
 
     if (contentH > viewH) {
