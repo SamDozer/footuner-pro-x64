@@ -30,6 +30,7 @@ let hotExport = false;
 let hotWatch = false;
 let hotCharts = false;
 let downTarget = '';
+let downEntry = null; // the log can get a new song on top before the button is released
 let lastMouseX = -1;
 let lastMouseY = -1;
 let lastKey = '';
@@ -648,6 +649,7 @@ function on_mouse_lbtn_down(x, y) {
     if (inChartsRect(x, y)) { downTarget = 'charts'; return; }
     if (inWatchRect(x, y)) { downTarget = 'watch'; return; }
     if (inExportRect(x, y)) { downTarget = 'export'; return; }
+    downEntry = getVisibleEntries()[rowAt(y)];
     const ytI = ytIdxAt(x, y);
     if (ytI >= 0) { downTarget = 'yt:' + ytI; return; }
     const idx = rowAt(y);
@@ -673,7 +675,7 @@ function on_mouse_lbtn_up(x, y) {
     }
     const ytI = ytIdxAt(x, y);
     if (ytI >= 0 && wasTarget === ('yt:' + ytI)) {
-        lookupHistoryYouTube(ytI);
+        lookupHistoryYouTube(getVisibleEntries().indexOf(downEntry));
         return;
     }
     const idx = rowAt(y);
@@ -690,7 +692,7 @@ function on_mouse_lbtn_up(x, y) {
     }
     const vis = getVisibleEntries();
     if (idx >= 0 && idx < vis.length && wasTarget === ('row:' + idx)) {
-        const e = vis[idx];
+        const e = downEntry;
         try {
             utils.SetClipboardText(songLabel(e));
             window.NotifyOthers('notify', 'Copied: ' + songLabel(e));
@@ -737,9 +739,9 @@ function on_mouse_rbtn_up(x, y) {
     if (c === 1 && row) {
         try { utils.SetClipboardText(songLabel(row)); } catch (e) {}
     } else if (c === 4 && row) {
-        lookupHistoryYouTube(idx);
+        lookupHistoryYouTube(getVisibleEntries().indexOf(row));
     } else if (c === 13 && row) {
-        lookupHistorySpotify(idx);
+        lookupHistorySpotify(getVisibleEntries().indexOf(row));
     } else if (c === 7 && row) {
         if (addWatchEntry(row.artist)) window.NotifyOthers('notify', 'Watching artist: ' + row.artist);
         repaintAll();

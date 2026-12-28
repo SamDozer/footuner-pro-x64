@@ -3323,13 +3323,13 @@ test('82. v2.50 Broadcast Log Today-in-Numbers stats, Time-Jump filter, and TOP 
   assert.match(txt, /Black Sabbath/);
 });
 
-test('83. v3.6.0 release hygiene: version 3.6.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
+test('83. v3.6.1 release hygiene: version 3.6.1 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
   const themeJs = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'), 'utf8');
-  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.6\.0'/);
+  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.6\.1'/);
   const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
-  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.6\.0'/);
+  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.6\.1'/);
   const manifest = fs.readFileSync(path.join(ROOT, 'tools/setup_launcher.manifest'), 'utf8');
-  assert.match(manifest, /version="3\.6\.0\.0"/);
+  assert.match(manifest, /version="3\.6\.1\.0"/);
 
   // Every Pro JS panel must stay pure ASCII (using \uXXXX escapes) to prevent JSplitter CP1252 mojibake
   const proDir = path.join(ROOT, 'profile/themes/footuner/js/pro');
@@ -4310,7 +4310,7 @@ test('A delayed TuneIn response cannot steal a newer selection', () => {
     assert.equal(fb.metrics.addLocationsAsyncCalls.length,0);
 });
 
-test('Header shows BUFFERING during stream startup and clears on track open or stop', () => {
+test('Header shows BUFFERING during stream startup and clears on sound or stop', () => {
     const env = createProSandbox({ width: 1480, height: 54 });
     env.sandbox.include(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_header.js'));
     env.sandbox.on_size(1480, 54);
@@ -4318,10 +4318,15 @@ test('Header shows BUFFERING during stream startup and clears on track open or s
     env.drawnTexts.length = 0;
     env.runPaint();
     assert.ok(env.drawnTexts.some((t) => t.includes('BUFFERING')), `Expected BUFFERING badge, got: ${JSON.stringify(env.drawnTexts)}`);
+    const badge = (word) => { env.drawnTexts.length = 0; env.runPaint(); return env.drawnTexts.some((t) => t.includes(word)); };
+    // foobar2000 announces the track before the stream is connected
     env.sandbox.on_playback_new_track({});
-    env.drawnTexts.length = 0;
-    env.runPaint();
-    assert.equal(env.drawnTexts.some((t) => t.includes('BUFFERING')), false, 'BUFFERING must clear once track opens');
+    assert.equal(badge('ON AIR'), false, 'not on air before there is sound');
+    env.sandbox.on_playback_time(1);
+    env.sandbox.FT_HEADER.repaintAll();
+    assert.ok(badge('BUFFERING'));
+    env.sandbox.on_playback_time(2);
+    assert.ok(badge('ON AIR'), 'on air, and redrawn, once there is sound');
     env.sandbox.on_playback_starting(0, false);
     env.sandbox.on_playback_stop(0);
     env.drawnTexts.length = 0;
@@ -5376,7 +5381,7 @@ test('A better stream must be the same station, the same address and clearly bet
     assert.equal(pick(inter, [hifi]), '', 'already saved');
 });
 
-test('Adding a station saves the better stream, and the picked one comes back if that fails', () => {
+test('A better stream is found after the station starts, used from the next start on, and dropped if it fails', () => {
     const hifi = 'https://icecast.radiofrance.fr/franceinter-hifi.aac';
     const down = 'de1'; // the first server does not answer
     const picked = 'http://icecast.radiofrance.fr/franceinter-midfi.mp3';
@@ -5391,10 +5396,24 @@ test('Adding a station saves the better stream, and the picked one comes back if
         var add = (extra) => FT_PRO.addDirectStation(Object.assign({ name: 'France Inter', url: '${picked}', bitrate: '128', format: 'MP3' }, extra), false, s => got.push(s));
         add();`, env.ctx);
     const list = () => JSON.parse(vm.runInContext('JSON.stringify(FT_PRO.loadCatalog(true))', env.ctx));
+    const file = () => env.writtenFiles.get(list()[0].m3u8);
+    assert.equal(list()[0].url, picked, 'saved and played as picked');
+    assert.deepEqual(list()[0].better, { url: hifi, bitrate: '192', format: 'AAC' });
+    assert.equal(vm.runInContext('got.length', env.ctx), 1);
+    // A second try of the same start keeps its address; the next start uses the better one
+    vm.runInContext('FT_PRO.playStation(FT_PRO.loadCatalog(true)[0], true)', env.ctx);
+    assert.equal(list()[0].url, picked);
+    vm.runInContext(`FT_PRO.playStation({ name: 'France Inter', url: '${picked}' })`, env.ctx);
     assert.equal(list()[0].url, hifi);
     assert.equal(list()[0].bitrate, '192');
+    assert.equal(list()[0].better, undefined);
     assert.deepEqual(list()[0].picked, { url: picked, bitrate: '128', format: 'MP3' });
-    assert.equal(vm.runInContext('got.length', env.ctx), 1);
+    assert.ok(file().includes(hifi));
+    assert.equal(vm.runInContext(`FT_PRO.findStation({ Path: '${picked}' }).name`, env.ctx), 'France Inter', 'the picked address still belongs to the station');
+    // A panel that still holds the old address starts the better stream too
+    env.metrics.addLocationsAsyncCalls.length = 0;
+    vm.runInContext(`FT_PRO.stopPlayback(); FT_PRO.playStation({ name: 'France Inter', url: '${picked}' })`, env.ctx);
+    assert.equal(env.metrics.addLocationsAsyncCalls.at(-1).paths[0], list()[0].m3u8, 'the file of the station, which holds the better address');
     // The same station again: no second copy and no second search
     vm.runInContext('add()', env.ctx);
     assert.equal(list().length, 1);
@@ -5407,6 +5426,7 @@ test('Adding a station saves the better stream, and the picked one comes back if
     assert.equal(list()[0].url, picked);
     assert.equal(list()[0].bitrate, '128');
     assert.equal(list()[0].picked, undefined);
+    assert.ok(file().includes(picked));
     // A station that is already saved, a pasted link and an unknown bitrate are left alone
     vm.runInContext('add()', env.ctx);
     vm.runInContext(`FT_PRO.saveCatalog([]); add({ name: '' }); add({ bitrate: '' });`, env.ctx);
@@ -5414,18 +5434,21 @@ test('Adding a station saves the better stream, and the picked one comes back if
     assert.equal(list()[0].url, picked);
 });
 
-test('A slow search for a better stream does not hold up the station', () => {
+test('Looking for another address never links it to the playlist-file station played last', () => {
+    const env = createProSandbox({});
+    env.sandbox.include(path.join(ROOT, THEME_JS));
+    vm.runInContext(`FT_PRO.saveCatalog([{ name: 'Pls', url: 'https://x.example/a.pls' }]); FT_PRO.playStation(FT_PRO.loadCatalog()[0]);
+        var url = FT_PRO.pickBackupUrl({ name: 'Pls', url: 'https://x.example/a.pls' }, [{ name: 'Pls', url: 'https://x.example/live2' }]);`, env.ctx);
+    assert.equal(vm.runInContext('url', env.ctx), 'https://x.example/live2');
+});
+
+test('A station plays at once while the search for a better stream is still open', () => {
     const env = createProSandbox({ deferAsyncCallbacks: true });
     env.sandbox.include(path.join(ROOT, THEME_JS));
-    const timers = [];
-    env.sandbox.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
     vm.runInContext(`function on_http_request_done() {} FT_PRO.saveCatalog([]); var got = [];
-        FT_PRO.addDirectStation({ name: 'Slow', url: 'http://a.example/slow-128.mp3', bitrate: '128', format: 'MP3' }, false, s => got.push(s.url));`, env.ctx);
-    assert.equal(vm.runInContext('got.length', env.ctx), 0);
-    const t = timers.find((x) => x.ms === 3000);
-    assert.ok(t, 'a 3 second limit');
-    t.fn();
+        FT_PRO.addDirectStation({ name: 'Slow', url: 'http://a.example/slow-128.mp3', bitrate: '128', format: 'MP3' }, true, s => got.push(s.url));`, env.ctx);
     assert.equal(vm.runInContext('got.join()', env.ctx), 'http://a.example/slow-128.mp3');
+    assert.equal(env.metrics.addLocationsAsyncCalls.length, 1, 'playback asked for before any answer');
 });
 
 test('Header menu row: drawn only when the layout asks for it, and it opens the foobar2000 menus', () => {
@@ -5508,4 +5531,118 @@ test('The header names a stream that has just played, also when another panel ad
     assert.equal(added.length, 1, 'one check for a burst of changes, none for its own');
     added[0][1].fn();
     assert.equal(vm.runInContext('named', env.ctx), 'New One');
+});
+
+const PRO_JS = (n) => path.join(ROOT, `profile/themes/footuner/js/pro/footuner_pro_${n}.js`);
+const failSaves = (env) => vm.runInContext(`utils.WriteTextFile = () => false; ActiveXObject = function () { throw new Error('disk'); };`, env.ctx);
+
+test('Stations whose addresses differ only in upper and lower case stay apart', () => {
+    const items = [{ Path: 'https://radio.example/ROCK' }, { Path: 'https://radio.example/rock' }];
+    const env = createProSandbox({ playlists: [{ name: 'Internet Radio', items }] });
+    env.sandbox.include(path.join(ROOT, THEME_JS));
+    vm.runInContext(`FT_PRO.saveCatalog([{ name: 'Big', url: 'https://radio.example/ROCK', m3u8: 'D:\\\\X\\\\Big.m3u8' }, { name: 'Small', url: 'https://radio.example/rock' }]);
+        FT_PRO.playStation(FT_PRO.loadCatalog()[1]);`, env.ctx);
+    assert.equal(env.metrics.execDefaultActionCalls[0].itemIdx, 1);
+    const name = (p) => vm.runInContext(`FT_PRO.findStation({ Path: ${JSON.stringify(p)} }).name`, env.ctx);
+    assert.equal(name('https://radio.example/ROCK'), 'Big');
+    assert.equal(name('http://RADIO.example/rock/'), 'Small', 'the host has no case');
+    assert.equal(name('d:\\x\\big.M3U8'), 'Big', 'nor do Windows files');
+    assert.equal(vm.runInContext(`FT_PRO.addDirectStationsBulk(['https://radio.example/Rock']).added`, env.ctx), 1);
+});
+
+test('A failed save is reported, and nothing claims the stations were added', () => {
+    const env = createProSandbox({});
+    env.sandbox.include(path.join(ROOT, THEME_JS));
+    vm.runInContext(`FT_PRO.saveCatalog([{ name: 'Old', url: 'https://old.example/x' }]); var got = [];`, env.ctx);
+    failSaves(env);
+    vm.runInContext(`FT_PRO.addDirectStation({ name: 'New', url: 'https://new.example/x' }, true, s => got.push(s));`, env.ctx);
+    assert.equal(vm.runInContext('got.length === 1 && got[0] === null', env.ctx), true);
+    assert.equal(env.metrics.addLocationsAsyncCalls.length, 1, 'it still plays');
+    assert.ok(env.metrics.notifyCalls.some((c) => c.name === 'notify' && /could not save/i.test(c.info)));
+    const bulk = JSON.parse(vm.runInContext(`JSON.stringify(FT_PRO.addDirectStationsBulk(['https://a.example/1', 'https://a.example/2']))`, env.ctx));
+    assert.equal(bulk.added, 0);
+    assert.equal(bulk.failed, true);
+    assert.equal(vm.runInContext('FT_PRO.addStationPack().ok', env.ctx), false);
+    assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(FT_PRO.loadCatalog().map(s => s.name))', env.ctx)), ['Old']);
+});
+
+test('Presets: every slot can be reached at any width, a full dock is not overwritten, a failed save is undone', () => {
+    for (const w of [200, 320, 400, 480, 500, 800, 1480]) {
+        const env = createProSandbox({ width: w, height: 118 });
+        env.sandbox.include(PRO_JS('presets'));
+        const n = vm.runInContext(`on_size(${w}, 118); var seen = new Set();
+            for (let i = 0; i < 100; i++) { slotZones.forEach(z => seen.add(z.slotIndex)); const b = bankZones[1]; on_mouse_lbtn_down(b.x + 1, b.y + 1); on_mouse_lbtn_up(b.x + 1, b.y + 1); } seen.size`, env.ctx);
+        assert.equal(n, 100, w + ' px');
+    }
+    const env = createProSandbox({ width: 1480, height: 118 });
+    env.sandbox.include(PRO_JS('presets'));
+    const pin = `on_notify_data('footuner_pin_preset', JSON.stringify({ name: 'New', url: 'https://new.example/x' }));`;
+    vm.runInContext(`for (let i = 0; i < 100; i++) presets[i] = { name: 'P' + i, url: 'https://p.example/' + i }; ${pin}`, env.ctx);
+    assert.equal(vm.runInContext(`presets.some(p => p.name === 'New')`, env.ctx), false);
+    assert.ok(env.metrics.notifyCalls.some((c) => c.name === 'notify' && /presets are in use/i.test(c.info)));
+    vm.runInContext('presets[40] = null', env.ctx);
+    failSaves(env);
+    vm.runInContext(pin, env.ctx);
+    assert.equal(vm.runInContext('presets[40]', env.ctx), null);
+    assert.ok(env.metrics.notifyCalls.some((c) => c.name === 'notify' && /could not save/i.test(c.info)));
+});
+
+test('Presets follow their station when its address changes', () => {
+    const env = createProSandbox({ width: 1480, height: 118 });
+    env.sandbox.include(PRO_JS('presets'));
+    vm.runInContext(`presets.fill(null); presets[0] = { name: 'Mine', url: 'https://a.example/lo.mp3', m3u8: 'D:\\\\a.m3u8', logo: '' };
+        FT_PRO.saveCatalog([{ name: 'A', url: 'https://a.example/hi.aac', m3u8: 'D:\\\\a.m3u8', logo: '' }]); on_notify_data('footuner_reload_stations', '1');`, env.ctx);
+    assert.equal(vm.runInContext('presets[0].url', env.ctx), 'https://a.example/hi.aac');
+    assert.equal(vm.runInContext('presets[0].name', env.ctx), 'Mine');
+});
+
+test('A click acts on the row that was pressed, even if the list moves before the button is released', () => {
+    const st = createProSandbox({ width: 365, height: 573 });
+    st.sandbox.include(PRO_JS('stations'));
+    vm.runInContext(`FT_PRO.saveCatalog([{ name: 'New', url: 'https://n.example/x' }, { name: 'Wanted', url: 'https://w.example/x' }, { name: 'Other', url: 'https://o.example/x' }]);
+        on_size(365, 573); reloadStations(true); filteredStations = allStations.slice(1); rebuildDisplayRows();
+        var y = HEADER_H + displayRows[0].y + 10; on_mouse_lbtn_down(60, y);
+        filteredStations = allStations.slice(); rebuildDisplayRows(); on_mouse_lbtn_up(60, y);`, st.ctx);
+    assert.equal(st.metrics.addLocationsAsyncCalls.length, 1);
+    assert.match(String(st.metrics.addLocationsAsyncCalls[0].paths[0]), /w\.example/);
+    vm.runInContext(`on_mouse_lbtn_down(60, y); on_mouse_lbtn_up(60, HEADER_H + displayRows[2].y + 10)`, st.ctx);
+    assert.equal(st.metrics.addLocationsAsyncCalls.length, 1, 'released on another row');
+
+    const hi = createProSandbox({ width: 340, height: 420 });
+    hi.sandbox.include(PRO_JS('history'));
+    vm.runInContext(`on_size(340, 420); var copied = ''; utils.SetClipboardText = t => { copied = t; };
+        entries = [{ time: '10:00', artist: 'A', title: 'Wanted', station: 'S' }]; rebuildPlayCounts();
+        on_mouse_lbtn_down(40, LIST_TOP + 10); entries.unshift({ time: '10:03', artist: 'B', title: 'Newer', station: 'S' }); on_mouse_lbtn_up(40, LIST_TOP + 10);`, hi.ctx);
+    assert.match(vm.runInContext('copied', hi.ctx), /Wanted/);
+});
+
+test('Stream names: a change to local music files does not go through the radio playlists', () => {
+    const env = createProSandbox({ width: 1480, height: 86 });
+    env.sandbox.include(PRO_JS('header'));
+    vm.runInContext(`FT_PRO.saveCatalog([{ name: 'One', url: 'https://a.example/one.aac' }]);
+        fb.TitleFormat = () => ({ Eval: () => '', EvalWithMetadb: (h) => h.text });
+        var timers = 0; setTimeout = () => { timers++; return timers; };
+        var change = (Path, text) => { namesTimer = null; timers = 0; on_metadb_changed(Object.assign([{ Path, text }], { Count: 1 }), false); return timers; };`, env.ctx);
+    const change = (p, t) => vm.runInContext(`change(${JSON.stringify(p)}, ${JSON.stringify(t)})`, env.ctx);
+    assert.equal(change('D:\\Music\\song.mp3', 'song.mp3\u0001song.mp3\u0001'), 0, 'local file');
+    assert.equal(change('https://a.example/one.aac', 'One\u0001one.aac\u0001'), 0, 'has a real name');
+    assert.equal(change('https://a.example/one.aac', 'one.aac\u0001one.aac\u0001One'), 0, 'already named');
+    assert.equal(change('https://a.example/one.aac', 'one.aac\u0001one.aac\u0001'), 1);
+});
+
+test('The main menu opens every station directory, also when its button does not fit', () => {
+    const env = createProSandbox({ width: 640, height: 86, dpi: 144 });
+    env.sandbox.include(PRO_JS('header'));
+    vm.runInContext(`on_size(640, 86); var items = [], pick = null, opened = [];
+        FT_MENU.create = () => ({ AppendMenuItem(f, id, t) { items.push({ id, t }); }, AppendTo() {} });
+        FT_MENU.show = (m, x, y, t, cb) => { pick = cb; }; setTimeout = (fn) => { fn(); return 1; };
+        on_mouse_rbtn_up(5, 5); ensureDirModulesLoaded();
+        crb_main_menu = () => opened.push('RadioBrowser'); tunein_main_menu = () => opened.push('TuneIn');
+        live365_main_menu = () => opened.push('Live365'); icecast_main_menu = () => opened.push('Icecast');`, env.ctx);
+    for (const name of ['RadioBrowser', 'TuneIn', 'Live365', 'Icecast']) {
+        const id = vm.runInContext(`(items.find(i => i.t === '${name}') || {}).id`, env.ctx);
+        assert.ok(id, name);
+        vm.runInContext(`pick(${id})`, env.ctx);
+    }
+    assert.equal(vm.runInContext('opened.join()', env.ctx), 'RadioBrowser,TuneIn,Live365,Icecast');
 });

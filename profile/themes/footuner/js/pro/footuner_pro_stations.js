@@ -23,6 +23,7 @@ const collapsedGroups = new Set();
 let scrollY = 0;
 let hotRowIdx = -1;
 let downTarget = '';
+let downRow = null;
 let hotSearch = false;
 let hotClear = false;
 let hotGroupBtn = false;
@@ -70,7 +71,7 @@ function repaintAll() {
 }
 
 function liveKeyFor(url) {
-    return String(url || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
+    return FT_PRO.stationKey(url);
 }
 
 function getLiveTrackFor(station) {
@@ -415,7 +416,7 @@ function toggleGroupMode() {
 function syncActiveUrl() {
     const np = fb.GetNowPlaying();
     const st = findStation(np);
-    activeUrl = st ? st.url.toLowerCase() : (np ? String(np.Path || '').toLowerCase() : '');
+    activeUrl = st ? st.url : (np ? String(np.Path || '') : '');
     return st;
 }
 
@@ -964,6 +965,7 @@ function _ftStationsBaseMouseDown(x, y) {
     if (inGroupBtnRect(x, y)) { downTarget = 'group_toggle'; return; }
     const idx = rowIndexAt(x, y);
     downTarget = idx >= 0 ? ('row:' + idx) : '';
+    downRow = displayRows[idx];
 }
 
 function _ftStationsBaseMouseUp(x, y) {
@@ -991,7 +993,7 @@ function _ftStationsBaseMouseUp(x, y) {
     }
     const idx = rowIndexAt(x, y);
     if (idx >= 0 && wasTarget === ('row:' + idx)) {
-        activateDirectoryRow(displayRows[idx]);
+        activateDirectoryRow(downRow); // a scan result may have moved another row here since the press
     }
 }
 
@@ -1211,7 +1213,7 @@ function _ftStationsBaseMouseRight(x, y) {
             const fp = utils.InputBox(window.ID, 'Path to .m3u / .m3u8 or PyRadio .csv (Name,URL):', 'Import Stations', STATIONS_DIR + 'stations.csv', true);
             if (fp && fp.trim()) {
                 const res = importStationsFromFile(fp);
-                window.NotifyOthers('notify', res.ok ? ('Imported ' + res.added + ' stations') : 'Import failed');
+                window.NotifyOthers('notify', res.ok ? ('Imported ' + res.added + ' stations') : (res.failed ? 'Could not save the stations' : 'Import failed'));
                 reloadStations(true);
             }
         } catch (e) {}

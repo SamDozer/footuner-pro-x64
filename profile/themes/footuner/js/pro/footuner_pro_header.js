@@ -485,9 +485,9 @@ var FT_HEADER = (function () {
         if (statusNote) return statusNote;
         const sleepMin = getSleepRemainingMin();
         const sleepPrefix = sleepMin > 0 ? ('SLEEP ' + sleepMin + 'm \u00B7 ') : '';
+        if (fb.IsPlaying && fb.IsPaused) return sleepPrefix + 'PAUSED';
         if (buffering) return sleepPrefix + 'BUFFERING';
         if (!fb.IsPlaying) return sleepPrefix + 'STANDBY';
-        if (fb.IsPaused) return sleepPrefix + 'PAUSED';
         const codec = evalTF('[%codec%]');
         const br = badgeBitrate = steadyBitrate(badgeBitrate, evalTF('[%bitrate%]'));
         const sr = formatSampleRate(evalTF('[%samplerate%]'));
@@ -507,6 +507,10 @@ var FT_HEADER = (function () {
             return true;
         }
         return false;
+    }
+
+    function soundStarted() {
+        if (buffering) refreshStreamBadge(true, false);
     }
 
     function setTempStatus(msg) {
@@ -552,7 +556,7 @@ var FT_HEADER = (function () {
             const res = FT_PRO.addDirectStationsBulk(parsed.urls);
             const skipped = res.skippedExisting + parsed.invalid + parsed.duplicates;
             const suffix = skipped ? (' (' + skipped + ' skipped)') : '';
-            setTempStatus(res.added
+            setTempStatus(res.failed ? 'Could not save the stations' : res.added
                 ? ('Added ' + res.added + ' station' + (res.added === 1 ? '' : 's') + suffix)
                 : ('All ' + parsed.urls.length + ' streams already in catalog' + suffix));
             console.log('FooTuner bulk add:', JSON.stringify({ added: res.added, existing: res.skippedExisting, duplicates: parsed.duplicates, invalid: parsed.invalid }));
@@ -562,7 +566,7 @@ var FT_HEADER = (function () {
         if (!FT_PRO.useLegacyProbe()) {
             setTempStatus('Adding station...');
             addDirectStation({ url: url }, true, added => {
-                setTempStatus(added ? ('Added & tuning: ' + added.name) : 'Failed to add stream');
+                setTempStatus(added ? ('Added & tuning: ' + added.name) : 'Could not save the station');
             });
             return;
         }
@@ -598,7 +602,7 @@ var FT_HEADER = (function () {
         if (res.ok) {
             setTempStatus(res.added ? ('Imported ' + res.added + ' stations') : 'All stations already in catalog');
         } else {
-            setTempStatus('No valid streams found in file');
+            setTempStatus(res.failed ? 'Could not save the stations' : 'No valid streams found in file');
         }
     }
 
@@ -671,6 +675,17 @@ var FT_HEADER = (function () {
             console.log('FooTuner Pro ' + name + ' error:', String(e));
             setTempStatus(name + ' error: ' + (e && e.message ? e.message : String(e)));
         }
+    }
+
+    const DIRECTORIES = [
+        { id: 'dir_crb', name: 'RadioBrowser', open: () => crb_main_menu() },
+        { id: 'dir_tunein', name: 'TuneIn', open: () => tunein_main_menu() },
+        { id: 'dir_live365', name: 'Live365', open: () => live365_main_menu() },
+        { id: 'dir_icecast', name: 'Icecast', open: () => icecast_main_menu() },
+    ];
+    function openDirectory(id, x, y) {
+        const d = DIRECTORIES.find((e) => e.id === id);
+        runDirectoryMenu(d.name, d.open, x, y);
     }
 
     function layoutZones() {
@@ -995,6 +1010,9 @@ var FT_HEADER = (function () {
             sleepSub.AppendMenuItem(0, 25, '90 minutes');
 
             m.AppendMenuItem(0, 1, 'Load All Internet Radio Stations (.m3u8)');
+            const dirSub = FT_MENU.create();
+            DIRECTORIES.forEach((d, i) => dirSub.AppendMenuItem(0, 40 + i, d.name));
+            dirSub.AppendTo(m, 0, 'Station Directories');
             m.AppendMenuItem(0, 2, 'Add Radio Stream by URL...');
             const hasUtag = isUtagInstalled();
             m.AppendMenuItem(hasUtag ? 0 : 1, 13, hasUtag ? 'Search Station Directories (foo_utag)...' : 'Search Station Directories (needs foo_utag)');
@@ -1037,10 +1055,10 @@ var FT_HEADER = (function () {
             else if (idx === 13) openUtagSearch();
             else if (idx === 14) {
                 const r = addStationPack();
-                setTempStatus(r.ok ? ('Added ' + r.added + ' recommended stations') : 'Recommended stations file is missing');
+                setTempStatus(r.ok ? ('Added ' + r.added + ' recommended stations') : (r.failed ? 'Could not save the stations' : 'Recommended stations file is missing'));
             } else if (idx === 15) {
                 const r = removeStationPack();
-                setTempStatus('Removed ' + r.removed + ' recommended stations');
+                setTempStatus(r.ok ? ('Removed ' + r.removed + ' recommended stations') : 'Could not save the station list');
             }
             else if (idx === 10) importStationsDialog();
             else if (idx === 11) {
@@ -1081,6 +1099,7 @@ var FT_HEADER = (function () {
             else if (idx === 32) switchLayout('recordings');
             // Deferred so the overlay has closed before the modal menu opens.
             else if (idx === 26) setTimeout(() => showFoobarMenu(x, y), 10);
+            else if (DIRECTORIES[idx - 40]) setTimeout(() => openDirectory(DIRECTORIES[idx - 40].id, x, y), 10);
             else if (idx === 3) fb.ShowPreferences();
             else if (idx === 4) fb.ShowConsole();
             else if (idx === 5) window.ShowConfigure();
@@ -1228,6 +1247,7 @@ var FT_HEADER = (function () {
     return {
         setTempStatus,
         refreshStreamBadge,
+        soundStarted,
         repaintAll,
         setSleepTimer,
         getSleepRemainingMin,
@@ -1333,16 +1353,10 @@ var FT_HEADER = (function () {
                     case 'act_mute': fb.VolumeMute(); break;
                     case 'dir_url': addStreamByUrl(x); break;
                     case 'dir_crb':
-                        runDirectoryMenu('RadioBrowser', () => crb_main_menu(), x, y);
-                        break;
                     case 'dir_tunein':
-                        runDirectoryMenu('TuneIn', () => tunein_main_menu(), x, y);
-                        break;
                     case 'dir_live365':
-                        runDirectoryMenu('Live365', () => live365_main_menu(), x, y);
-                        break;
                     case 'dir_icecast':
-                        runDirectoryMenu('Icecast', () => icecast_main_menu(), x, y);
+                        openDirectory(z.id, x, y);
                         break;
                     case 'act_update':
                         openUpdateRelease();
@@ -1371,7 +1385,13 @@ function on_mouse_rbtn_up(x, y) { return FT_HEADER.on_mouse_rbtn_up(x, y); }
 function on_mouse_wheel(step) { FT_HEADER.on_mouse_wheel(step); }
 function on_volume_change() { window.Repaint(); }
 function on_playback_starting() { FT_HEADER.refreshStreamBadge(false, true); FT_HEADER.repaintAll(); }
-function on_playback_new_track() { FT_HEADER.refreshStreamBadge(false, false); FT_HEADER.repaintAll(); }
+function on_playback_new_track() {
+    // foobar2000 announces a stream before it is connected: it is on air once there is sound
+    const np = fb.GetNowPlaying();
+    FT_HEADER.refreshStreamBadge(false, !!np && /^https?:/i.test(np.Path));
+    FT_HEADER.repaintAll();
+}
+function on_playback_time(time) { if (time >= 2) FT_HEADER.soundStarted(); } // a failed connection can report the first second
 function on_playback_pause() { FT_HEADER.refreshStreamBadge(false); FT_HEADER.repaintAll(); }
 function on_playback_stop(reason) {
     if (reason === 0 || reason === 3) FT_PRO.supersedePlayback();
@@ -1383,7 +1403,7 @@ function on_playback_dynamic_info() { FT_HEADER.refreshStreamBadge(true); }
 function on_playback_dynamic_info_track() { FT_HEADER.refreshStreamBadge(true); }
 let namesTimer = null;
 function on_metadb_changed(handles, fromhook) {
-    if (fromhook || namesTimer !== null) return;
+    if (fromhook || namesTimer !== null || (handles && !FT_PRO.needsStreamName(handles))) return;
     namesTimer = setTimeout(() => {
         namesTimer = null;
         FT_PRO.nameRadioItems();

@@ -69,17 +69,29 @@ function loadPresets() {
 }
 
 function savePresets() {
-    if (presetsUnreadable) return;
+    if (presetsUnreadable) return false;
     try {
         ensureDir(STATIONS_DIR);
-        saveJsonFile(PRESETS_PATH, JSON.stringify(presets, null, 2));
-    } catch (e) {}
+        return saveJsonFile(PRESETS_PATH, JSON.stringify(presets, null, 2));
+    } catch (e) {
+        return false;
+    }
+}
+
+function setPreset(slotIndex, preset) {
+    const old = presets[slotIndex];
+    presets[slotIndex] = preset;
+    if (!savePresets()) {
+        presets[slotIndex] = old;
+        window.NotifyOthers('notify', 'Could not save the preset');
+    }
+    repaintAll();
 }
 
 function syncActive() {
     const np = fb.GetNowPlaying();
     const st = findStation(np);
-    activeUrl = st ? st.url.toLowerCase() : (np ? String(np.Path || '').toLowerCase() : '');
+    activeUrl = st ? st.url : (np ? String(np.Path || '') : '');
 }
 
 function computeLayout() {
@@ -93,7 +105,9 @@ function computeLayout() {
     const availW = Math.max(80, ww - startX - padX);
 
     // Spacious card count so every channel logo is large and crisp
-    const visibleCount = availW < scalePx(680) ? 7 : (availW < scalePx(1120) ? 10 : 13);
+    const gap = 8, minCardW = 48;
+    const visibleCount = Math.min(availW < scalePx(680) ? 7 : (availW < scalePx(1120) ? 10 : 13),
+        Math.floor((availW + gap) / (minCardW + gap)));
     pageSize = visibleCount;
     const maxPages = Math.max(1, Math.ceil(TOTAL_SLOTS / pageSize));
     if (bankIdx >= maxPages) bankIdx = 0;
@@ -108,8 +122,7 @@ function computeLayout() {
     bankZones.push({ kind: 'next_bank', x: padX + btnW + 4, y: topY, w: btnW, h: bankH, label: '\u25B6' });
     bankZones.push({ kind: 'bank_label', x: padX, y: topY + bankH + 6, w: btnW * 2 + 4, h: bankH, label: (startSlot + 1) + '-' + endSlot });
 
-    const gap = 8;
-    const cardW = Math.max(48, Math.floor((availW - gap * (visibleCount - 1)) / visibleCount));
+    const cardW = Math.max(minCardW, Math.floor((availW - gap * (visibleCount - 1)) / visibleCount));
     const cardH = Math.max(20, Math.min(scalePx(102), wh - 14));
     const cardY = Math.floor((wh - cardH) / 2);
 
@@ -117,7 +130,6 @@ function computeLayout() {
         const slotIndex = startSlot + i;
         if (slotIndex >= TOTAL_SLOTS) break;
         const x = startX + i * (cardW + gap);
-        if (x + cardW > ww - 4) break;
         slotZones.push({
             kind: 'slot',
             slotIndex: slotIndex,
@@ -246,14 +258,12 @@ function pinCurrentToSlot(slotIndex) {
     if (!np) return;
     const st = findStation(np);
     if (st) {
-        presets[slotIndex] = { name: st.name, url: st.url, m3u8: st.m3u8, logo: st.logo };
+        setPreset(slotIndex, { name: st.name, url: st.url, m3u8: st.m3u8, logo: st.logo });
     } else {
         const url = evalTF('[%path%]', np);
         const name = evalTF('[%title%]') || 'Radio Station';
-        presets[slotIndex] = { name: name, url: url, m3u8: '', logo: '' };
+        setPreset(slotIndex, { name: name, url: url, m3u8: '', logo: '' });
     }
-    savePresets();
-    repaintAll();
 }
 
 function repaintZone(z) {
@@ -367,12 +377,10 @@ function on_mouse_rbtn_up(x, y) {
     else if (c === 2 && z && presets[z.slotIndex]) {
         try {
             const nm = utils.InputBox(window.ID, 'Preset label:', 'Rename Preset', presets[z.slotIndex].name, true);
-            if (nm && nm.trim()) { presets[z.slotIndex].name = nm.trim(); savePresets(); repaintAll(); }
+            if (nm && nm.trim()) setPreset(z.slotIndex, { ...presets[z.slotIndex], name: nm.trim() });
         } catch (e) {}
     } else if (c === 3 && z) {
-        presets[z.slotIndex] = null;
-        savePresets();
-        repaintAll();
+        setPreset(z.slotIndex, null);
     } else if (c === 4) {
         window.ShowConfigure();
     }
@@ -385,8 +393,12 @@ function syncPresetLogos(force) {
     let changed = false;
     for (const preset of presets) {
         if (!preset || !preset.url) continue;
-        const station = catalog.find(s => s && urlsMatch(s.url, preset.url));
-        if (!station || (!force && !station.logo) || (station.logo || '') === (preset.logo || '')) continue;
+        // A station keeps its file when it moves to a better stream or back
+        const station = catalog.find(s => s && urlsMatch(s.url, preset.url)) ||
+            (preset.m3u8 && catalog.find(s => s && s.m3u8 === preset.m3u8));
+        if (!station) continue;
+        if (!urlsMatch(station.url, preset.url)) { preset.url = station.url; changed = true; }
+        if ((!force && !station.logo) || (station.logo || '') === (preset.logo || '')) continue;
         preset.logo = station.logo || '';
         changed = true;
     }
@@ -410,11 +422,9 @@ function on_notify_data(name, info) {
     if (name === 'footuner_pin_preset' && info) {
         try {
             const st = JSON.parse(String(info));
-            let target = presets.findIndex((p) => !p);
-            if (target < 0) target = 0;
-            presets[target] = { name: st.name, url: st.url, m3u8: st.m3u8, logo: st.logo };
-            savePresets();
-            repaintAll();
+            const target = presets.findIndex((p) => !p);
+            if (target < 0) window.NotifyOthers('notify', 'All ' + TOTAL_SLOTS + ' presets are in use. Right-click one and clear it first.');
+            else setPreset(target, { name: st.name, url: st.url, m3u8: st.m3u8, logo: st.logo });
         } catch (e) {}
     }
 }

@@ -2,6 +2,24 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v3.6.1] - 2026-12-28
+
+New stations start at once, and presets, clicks and saves are safer.
+
+### Changed
+- **A new station starts at once.** The search for a better stream now runs while the station plays, and the better stream is used the next time you start it. In v3.6.0 the search could hold up the start by up to 3 seconds.
+- `☰` has a new **Station Directories** menu, so RadioBrowser, TuneIn, Live365 and Icecast stay within reach when the window is too narrow for their buttons.
+- The header says `BUFFERING` until there is sound. Before, it could say `ON AIR` while the station was still connecting.
+
+### Fixed
+- **Pinning a station no longer replaces your first preset** when all 100 are in use. FooTuner tells you to clear one first.
+- **A click plays the station you pressed**, even if a scan result moves the list before you let go of the button. The history list had the same problem.
+- **Failed saves are reported.** If stations or presets can't be written to disk, FooTuner says so instead of "Added".
+- **Stations whose addresses differ only in upper and lower case** (`/ROCK` and `/rock`) are no longer mixed up.
+- In narrow windows, some presets could not be reached with the ◀ ▶ buttons.
+- Presets follow their station when it moves to a better stream or back.
+- Changes to local music files no longer make FooTuner check every station in the radio playlists.
+
 ## [v3.6.0] - 2026-12-25
 
 New stations use the best stream FooTuner can find, missing artist names are looked up, and the menu bar matches your theme.

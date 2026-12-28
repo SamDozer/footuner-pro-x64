@@ -285,7 +285,7 @@ const FT_PRO = (function () {
     const _fbRootLow = String(fb.FoobarPath || '').toLowerCase();
     const _profLow = String(fb.ProfilePath || '').toLowerCase();
     const IS_PORTABLE_LAYOUT = !!(_fbRootLow && _profLow.indexOf(_fbRootLow) === 0);
-    const APP_VERSION = '3.6.0';
+    const APP_VERSION = '3.6.1';
     const GITHUB_REPO = 'SamDozer/footuner-pro-x64';
     const USER_DATA_DIR = IS_PORTABLE_LAYOUT ? (fb.FoobarPath + 'user-data\\') : (fb.ProfilePath + 'user-data\\');
     const SETTINGS_INI_PATH = USER_DATA_DIR + 'settings.ini';
@@ -531,8 +531,11 @@ const FT_PRO = (function () {
     let _byStripped = new Map();
 
     function normUrl(u) {
+        // Only the host ignores case: /ROCK and /rock can be two stations. Windows file paths ignore it everywhere.
         // A default port is the same address (foobar2000 reports http://host:80/x as http://host/x)
-        return String(u || '').trim().toLowerCase()
+        const s = String(u || '').trim();
+        const host = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i.exec(s);
+        return (host ? host[0].toLowerCase() + s.slice(host[0].length) : s.toLowerCase())
             .replace(/^(http:\/\/[^/?#]+):80(?=[/?#]|$)/, '$1')
             .replace(/^(https:\/\/[^/?#]+):443(?=[/?#]|$)/, '$1')
             .replace(/\/+$/, '');
@@ -566,6 +569,17 @@ const FT_PRO = (function () {
             }
             if (nm) _byM3u8.set(nm, s);
         }
+        // The address a station had before its better stream still belongs to it
+        for (const s of stations) {
+            const key = stationKey(s && s.picked && s.picked.url);
+            if (key && !_byStripped.has(key)) _byStripped.set(key, s);
+        }
+    }
+
+    // Unlike findStation, never links an unknown address to the station played last
+    function isSavedAddress(url) {
+        loadCatalog(false);
+        return _byStripped.has(stationKey(url));
     }
 
     function loadCatalog(force) {
@@ -625,6 +639,12 @@ const FT_PRO = (function () {
         } catch (e) {
             return false;
         }
+    }
+
+    // NotifyOthers skips the sender, so a message from the header's own panel is set there directly.
+    function tellUser(text) {
+        if (typeof FT_HEADER !== 'undefined') FT_HEADER.setTempStatus(text);
+        else window.NotifyOthers('notify', text);
     }
 
     // The backup address in use, as hashes: { alt: its address, key: the station it stands in for }
@@ -822,6 +842,7 @@ const FT_PRO = (function () {
     // backupUrl plays another address of the same station. It keeps the station's name and logo and is never saved.
     function playStation(station, retry, backupUrl) {
         if (!station) return;
+        if (retry !== true) station = useBetterStream(station);
         const playKey = normUrl(station.url || station.m3u8);
         if (!playKey) return;
         const now = Date.now();
@@ -888,18 +909,40 @@ const FT_PRO = (function () {
     // Once a stream without a name of its own has played, foobar2000 shows its file name. The Stream column of our
     // layouts then shows JSplitter's "first played" text, the only text a panel can store for an item. JSplitter
     // keeps it per title, so two stations with the same file name get none.
+    const STREAM_NAME_TF = '%title%$char(1)%filename_ext%$char(1)[%jsplitter_first_played%]';
+    function streamNameParts(tf, item) {
+        const text = String(tf.EvalWithMetadb(item) || '').split('\u0001');
+        // After a redirect the file name is not the one in the address
+        const lost = text.length >= 3 && (text[0] === text[1] || /^\S+\.(?:mp3|aacp?|ogg|opus|flac|m3u8?|pls)$/i.test(text[0]));
+        return lost ? text : null;
+    }
+
+    // Whether one of these changed items is a stream that shows its file name
+    function needsStreamName(items) {
+        try {
+            const tf = fb.TitleFormat(STREAM_NAME_TF);
+            for (let i = 0; i < items.Count; i++) {
+                if (!/^https?:/i.test(items[i].Path)) continue;
+                const text = streamNameParts(tf, items[i]);
+                if (!text) continue;
+                const station = findStation(items[i]);
+                if (!station || station.name !== text[2]) return true;
+            }
+            return false;
+        } catch (e) { return true; }
+    }
+
     function nameRadioItems() {
         try {
-            const tf = fb.TitleFormat('%title%$char(1)%filename_ext%$char(1)[%jsplitter_first_played%]');
+            const tf = fb.TitleFormat(STREAM_NAME_TF);
             const byTitle = new Map();
             for (const list of ['Internet Radio', 'New Stations']) {
                 const plIdx = plman.FindPlaylist(list);
                 if (plIdx < 0) continue;
                 const items = plman.GetPlaylistItems(plIdx);
                 for (let i = 0; i < items.Count; i++) {
-                    const text = String(tf.EvalWithMetadb(items[i]) || '').split('\u0001');
-                    // After a redirect the file name is not the one in the address
-                    if (text.length < 3 || (text[0] !== text[1] && !/^\S+\.(?:mp3|aacp?|ogg|opus|flac|m3u8?|pls)$/i.test(text[0]))) continue;
+                    const text = streamNameParts(tf, items[i]);
+                    if (!text) continue;
                     const station = findStation(items[i]);
                     const name = station ? station.name : '';
                     const key = text[0].toLowerCase();
@@ -917,6 +960,10 @@ const FT_PRO = (function () {
         const url = String(window.GetProperty('ft_backup_item', '') || '');
         if (!url || urlsMatch(url, playingPath)) return;
         window.SetProperty('ft_backup_item', '');
+        dropRadioItem(url, playingPath);
+    }
+
+    function dropRadioItem(url, playingPath) {
         try {
             const plIdx = plman.FindPlaylist('Internet Radio');
             if (plIdx < 0) return;
@@ -964,7 +1011,7 @@ const FT_PRO = (function () {
                 if (!site || (site !== siteOf(station.url) && !(home && home === siteOf(r.homepage)))) continue;
                 if (hasVolatileAuthToken(url) || /\.(?:pls|m3u|asx|xspf)(?:[?#]|$)/i.test(url)) continue;
                 if (isHls(url) && !isHls(station.url)) continue; // foobar2000 may not play it
-                if (bare(url) === bare(station.url) || findStation({ Path: url })) continue;
+                if (bare(url) === bare(station.url) || isSavedAddress(url)) continue;
                 return url;
             }
         }
@@ -1002,15 +1049,15 @@ const FT_PRO = (function () {
             const url = String(r.url_resolved || r.url || '').trim();
             const score = streamScore(r.codec, r.bitrate);
             if (score < top || (best && score === top) || siteOf(url) !== site || streamStem(url) !== stem) continue;
-            if (hasVolatileAuthToken(url) || /\.(?:pls|m3u8?|asx|xspf)(?:[?#]|$)/i.test(url) || findStation({ Path: url })) continue;
+            if (hasVolatileAuthToken(url) || /\.(?:pls|m3u8?|asx|xspf)(?:[?#]|$)/i.test(url) || isSavedAddress(url)) continue;
             best = { url: url, bitrate: String(r.bitrate), format: String(r.codec) };
             top = score;
         }
         return best;
     }
 
-    // Calls done(better or null) within 3 seconds, so a slow directory cannot hold up the station. Both Radio Browser
-    // servers are asked at once, because one of them sometimes hangs.
+    // Calls done(better or null) within 10 seconds. The station is already saved and playing by then. Both Radio
+    // Browser servers are asked at once, because one of them sometimes hangs.
     function findBetterStream(station, done) {
         const score = streamScore(station.format, station.bitrate);
         if (!station.name || !score || score >= 256 || hasVolatileAuthToken(station.url)) { done(null); return; }
@@ -1022,7 +1069,7 @@ const FT_PRO = (function () {
             for (const cancel of cancels) if (cancel) cancel();
             done(better);
         };
-        const timer = setTimeout(() => finish(null), 3000);
+        const timer = setTimeout(() => finish(null), 10000);
         for (const server of ['de1', 'fi1']) {
             if (!open) break;
             cancels.push(getPlaylistText('https://' + server + '.api.radio-browser.info/json/stations/search?hidebroken=true&limit=60&order=bitrate&reverse=true&name='
@@ -1034,6 +1081,38 @@ const FT_PRO = (function () {
                 if (Array.isArray(results) || !open) finish(pickBetterStream(station, results));
             }));
         }
+    }
+
+    // Keep a better stream for later, so the search never delays or interrupts what is playing.
+    function rememberBetterStream(key, better) {
+        if (!better) return;
+        const list = loadCatalog(true).slice();
+        const i = list.findIndex(s => s && stationKey(s.url) === key);
+        if (i < 0 || list[i].picked) return;
+        list[i] = { ...list[i], better };
+        saveCatalog(list);
+    }
+
+    // A new start of a station switches it to the better stream found earlier.
+    function useBetterStream(station) {
+        _catalogStamp = 0; // another panel may have saved it a moment ago
+        loadCatalog(false);
+        const known = _byStripped.get(stationKey(station.url));
+        if (known && known.picked && !urlsMatch(known.url, station.url)) return known; // switched already
+        if (!known || !known.better || isSavedAddress(known.better.url)) return station;
+        const list = loadCatalog(true).slice();
+        const i = list.findIndex(s => s && s.better && stationKey(s.url) === stationKey(station.url));
+        if (i < 0) return station;
+        const { better, ...was } = list[i];
+        const next = { ...was, ...better, picked: { url: was.url, bitrate: was.bitrate, format: was.format } };
+        list[i] = next;
+        if (!saveCatalog(list)) return station;
+        writeStationFile(next.m3u8, next.name, next.url);
+        const np = fb.GetNowPlaying();
+        dropRadioItem(was.url, np ? np.Path : '');
+        try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
+        if (typeof on_notify_data === 'function') on_notify_data('footuner_reload_stations', '1');
+        return next;
     }
 
     // The better stream failed and the address the user picked works: go back to it.
@@ -1139,8 +1218,8 @@ const FT_PRO = (function () {
                 const idx = list.findIndex((s) => s && (String(s.name || '').toLowerCase() === key || normUrl(s.url) === normUrl(parsedStation.url)));
                 if (idx >= 0) list[idx] = parsedStation;
                 else list.unshift(parsedStation);
-                saveCatalog(list);
-                window.NotifyOthers('footuner_reload_stations', '1');
+                if (saveCatalog(list)) window.NotifyOthers('footuner_reload_stations', '1');
+                else tellUser('Could not save ' + parsedStation.name);
             } catch (e) {}
         }
 
@@ -1495,11 +1574,11 @@ const FT_PRO = (function () {
             const saved = loadCatalog(true).find(s => s && (stationKey(s.url) === key || (s.picked && stationKey(s.picked.url) === key)));
             if (saved && saved.picked) save({ ...info, bitrate: saved.bitrate, format: saved.format }, saved.url);
             else if (saved) save(info, resolved);
-            else findBetterStream({ name: info.name, url: resolved, bitrate: info.bitrate, format: info.format }, better => {
-                if (!better) { save(info, resolved); return; }
-                const picked = { url: resolved, bitrate: String(info.bitrate), format: String(info.format) };
-                save({ ...info, bitrate: better.bitrate, format: better.format, picked }, better.url);
-            });
+            else {
+                save(info, resolved);
+                if (added) findBetterStream({ name: info.name, url: resolved, bitrate: info.bitrate, format: info.format },
+                    better => rememberBetterStream(key, better));
+            }
         });
         return added;
     }
@@ -1539,8 +1618,6 @@ const FT_PRO = (function () {
             logo: String(info.logo || '').trim(),
             logoSource: artworkSource(info.logoSource),
         };
-        if (info.picked) station.picked = info.picked;
-
         const list = loadCatalog(true).slice();
         // Deduplicate strictly by normalized URL so two stations on the same host never overwrite each other
         const key = stationKey(url);
@@ -1553,10 +1630,11 @@ const FT_PRO = (function () {
             if (keepName) list[idx].name = keepName;
         }
         else list.unshift(station);
-        saveCatalog(list);
-        try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
+        const saved = saveCatalog(list);
+        if (saved) try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
         if (playNow) playStation(station);
-        return station;
+        if (!saved) tellUser('Could not save ' + name + '. It will not be in your list.');
+        return saved ? station : null;
     }
 
     function parseStreamUrlList(input) {
@@ -1630,7 +1708,7 @@ const FT_PRO = (function () {
             });
         }
         if (newStations.length) {
-            saveCatalog(newStations.concat(list));
+            if (!saveCatalog(newStations.concat(list))) return { added: 0, skippedExisting: skippedExisting, firstStation: null, failed: true };
             try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
         }
         return {
@@ -1805,7 +1883,7 @@ const FT_PRO = (function () {
 
         if (added > 0) {
             list.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-            saveCatalog(list);
+            if (!saveCatalog(list)) return { ok: false, added: 0, failed: true };
             try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
         }
         return { ok: true, added: added, total: list.length };
@@ -1860,7 +1938,7 @@ const FT_PRO = (function () {
             added++;
         }
         if (added > 0) {
-            saveCatalog(list);
+            if (!saveCatalog(list)) return { ok: false, added: 0, failed: true };
             try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
         }
         return { ok: true, added: added, total: list.length };
@@ -1871,7 +1949,7 @@ const FT_PRO = (function () {
         const kept = list.filter((s) => !(s && s.pack === STATION_PACK_ID));
         const removed = list.length - kept.length;
         if (removed > 0) {
-            saveCatalog(kept);
+            if (!saveCatalog(kept)) return { ok: false, removed: 0 };
             try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
         }
         return { ok: true, removed: removed, total: kept.length };
@@ -1884,6 +1962,7 @@ const FT_PRO = (function () {
             if (!utils.FileTest(STATION_PACK_REQUEST, 'e')) return null;
             const mode = String(utils.ReadTextFile(STATION_PACK_REQUEST) || '').trim().toLowerCase();
             const res = addStationPack();
+            if (res.failed) return res; // keep the request for the next start
             if (res.ok && mode === 'only') {
                 const list = loadCatalog(true);
                 const kept = list.filter((s) => !(s && /^starter_/.test(String(s.id || ''))));
@@ -2407,7 +2486,7 @@ const FT_PRO = (function () {
         evalTF, APP_VERSION, GITHUB_REPO, compareSemver,
         USER_DATA_DIR, STATIONS_DIR, CATALOG_PATH, WISHLIST_PATH, ARTIST_CACHE_DIR, MASTER_M3U_PATH, LYRICS_DIR,
         loadWatchlist, saveWatchlist, addWatchEntry, removeWatchEntry, matchWatchlist,
-        loadCatalog, saveCatalog, findStation, shortUrlHash, playStation, stopPlayback, noteBackup, dropBackupItem, pickBackupUrl, findBackupUrl, pickBetterStream, keepPicked, nameRadioItems, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
+        loadCatalog, saveCatalog, findStation, shortUrlHash, playStation, stopPlayback, noteBackup, dropBackupItem, pickBackupUrl, findBackupUrl, pickBetterStream, keepPicked, nameRadioItems, needsStreamName, stationKey, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, spotifySearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
         useLegacyProbe, requestDirectoryTune, getPlaylistText, handlePlaylistHttpDone, addDirectStation, parseStreamUrlList, addDirectStationsBulk, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,

@@ -1343,8 +1343,8 @@ function refreshNowPlaying(force) {
         const tmp = rawA; rawA = rawT; rawT = tmp;
     }
 
-    const stKey = nextStation ? String(nextStation.url || nextStation.name || '').toLowerCase() : String(np.Path || '').toLowerCase();
-    const newTrackKey = (stKey + '|' + rawA + '|' + rawT + '|' + curReverse).toLowerCase();
+    const stKey = nextStation ? String(nextStation.url || nextStation.name || '') : String(np.Path || '');
+    const newTrackKey = stKey + ('|' + rawA + '|' + rawT + '|' + curReverse).toLowerCase();
     const nextCodec = (evalTF('[%codec%]') || (nextStation && nextStation.format) || '').toUpperCase();
     let nextBitrate = evalTF('[%bitrate%]') || (nextStation && nextStation.bitrate) || '';
     const nextSampleRate = formatSampleRate(evalTF('[%samplerate%]'));
