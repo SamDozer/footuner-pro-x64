@@ -1401,12 +1401,16 @@ function on_playback_stop(reason) {
 }
 function on_playback_dynamic_info() { FT_HEADER.refreshStreamBadge(true); }
 function on_playback_dynamic_info_track() { FT_HEADER.refreshStreamBadge(true); }
-let namesTimer = null;
+let namesTimer = null, streamsToName = [];
 function on_metadb_changed(handles, fromhook) {
-    if (fromhook || namesTimer !== null || (handles && !FT_PRO.needsStreamName(handles))) return;
+    if (fromhook) return;
+    streamsToName.push(...FT_PRO.unnamedStreams(handles));
+    if (!streamsToName.length || namesTimer !== null) return;
     namesTimer = setTimeout(() => {
         namesTimer = null;
-        FT_PRO.nameRadioItems();
+        const items = streamsToName;
+        streamsToName = [];
+        FT_PRO.nameRadioItems(items);
     }, 1000);
 }
 function on_library_items_added() { ml_dirty = true; window.NotifyOthers('footuner_reload_stations', '1'); }

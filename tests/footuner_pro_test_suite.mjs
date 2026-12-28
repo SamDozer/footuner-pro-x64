@@ -3323,13 +3323,13 @@ test('82. v2.50 Broadcast Log Today-in-Numbers stats, Time-Jump filter, and TOP 
   assert.match(txt, /Black Sabbath/);
 });
 
-test('83. v3.6.1 release hygiene: version 3.6.1 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
+test('83. v3.6.2 release hygiene: version 3.6.2 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
   const themeJs = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'), 'utf8');
-  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.6\.1'/);
+  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.6\.2'/);
   const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
-  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.6\.1'/);
+  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.6\.2'/);
   const manifest = fs.readFileSync(path.join(ROOT, 'tools/setup_launcher.manifest'), 'utf8');
-  assert.match(manifest, /version="3\.6\.1\.0"/);
+  assert.match(manifest, /version="3\.6\.2\.0"/);
 
   // Every Pro JS panel must stay pure ASCII (using \uXXXX escapes) to prevent JSplitter CP1252 mojibake
   const proDir = path.join(ROOT, 'profile/themes/footuner/js/pro');
@@ -5412,7 +5412,7 @@ test('A better stream is found after the station starts, used from the next star
     assert.equal(vm.runInContext(`FT_PRO.findStation({ Path: '${picked}' }).name`, env.ctx), 'France Inter', 'the picked address still belongs to the station');
     // A panel that still holds the old address starts the better stream too
     env.metrics.addLocationsAsyncCalls.length = 0;
-    vm.runInContext(`FT_PRO.stopPlayback(); FT_PRO.playStation({ name: 'France Inter', url: '${picked}' })`, env.ctx);
+    vm.runInContext(`FT_PRO.stopPlayback(); { const real = Date.now, t = real(); Date.now = () => t + 16000; FT_PRO.playStation({ name: 'France Inter', url: '${picked}' }); Date.now = real; }`, env.ctx);
     assert.equal(env.metrics.addLocationsAsyncCalls.at(-1).paths[0], list()[0].m3u8, 'the file of the station, which holds the better address');
     // The same station again: no second copy and no second search
     vm.runInContext('add()', env.ctx);
@@ -5526,7 +5526,7 @@ test('The header names a stream that has just played, also when another panel ad
     const file = [...env.writtenFiles.keys()].find((k) => k.endsWith('stations_catalog.json'));
     env.writtenFiles.set(file, JSON.stringify({ version: 2, stations: [{ name: 'New One', url: 'https://a.example/new.aac' }] }));
     const before = new Set(env.metrics.activeTimeouts.keys());
-    vm.runInContext(`on_notify_data('footuner_reload_stations', '1'); on_metadb_changed(null, true); on_metadb_changed(null, false); on_metadb_changed(null, false);`, env.ctx);
+    vm.runInContext(`on_notify_data('footuner_reload_stations', '1'); { const h = Object.assign([item], { Count: 1 }); on_metadb_changed(h, true); on_metadb_changed(h, false); on_metadb_changed(h, false); }`, env.ctx);
     const added = [...env.metrics.activeTimeouts].filter(([id]) => !before.has(id));
     assert.equal(added.length, 1, 'one check for a burst of changes, none for its own');
     added[0][1].fn();
@@ -5645,4 +5645,232 @@ test('The main menu opens every station directory, also when its button does not
         vm.runInContext(`pick(${id})`, env.ctx);
     }
     assert.equal(vm.runInContext('opened.join()', env.ctx), 'RadioBrowser,TuneIn,Live365,Icecast');
+});
+
+test('Stream names: one changed stream is named without going through the playlists again', () => {
+    const items = Array.from({ length: 500 }, (_, i) => ({ Path: `https://s.example/${i}.aac`, title: 'Real ' + i }));
+    items.push({ Path: 'https://b.example/live.aac', title: 'live.aac' });
+    const env = createProSandbox({ playlists: [{ name: 'Internet Radio', items }] });
+    env.sandbox.include(path.join(ROOT, THEME_JS));
+    vm.runInContext(`FT_PRO.saveCatalog([{ name: 'One', url: 'https://a.example/one.aac' }, { name: 'B', url: 'https://b.example/live.aac' }, { name: 'C', url: 'https://c.example/live.aac' }]);
+        var evals = 0, stored = {}, named = {}; // JSplitter stores the text per title
+        fb.TitleFormat = () => ({ Eval: () => '', EvalWithMetadb: (h) => { evals++; const f = h.Path.split('/').pop(); return [h.title, f, stored[h.title] || ''].join('\\u0001'); } });
+        var item = (Path) => ({ Path, title: Path.split('/').pop(), SetFirstPlayed(n) { stored[this.title] = named[Path] = n; } });
+        plman.GetPlaylistItems(0)[500].SetFirstPlayed = (n) => { stored['live.aac'] = named.b = n; };
+        FT_PRO.nameRadioItems(); var first = evals; evals = 0;
+        var change = (h) => FT_PRO.nameRadioItems(FT_PRO.unnamedStreams(Object.assign([h], { Count: 1 })));
+        var one = item('https://a.example/one.aac'); change(one);`, env.ctx);
+    assert.equal(vm.runInContext('named.b', env.ctx), 'B');
+    assert.equal(vm.runInContext(`named['https://a.example/one.aac']`, env.ctx), 'One');
+    assert.ok(vm.runInContext('evals', env.ctx) <= 2, 'only the changed item is read');
+    vm.runInContext(`change(item('https://c.example/live.aac'))`, env.ctx);
+    assert.equal(vm.runInContext(`named['https://c.example/live.aac']`, env.ctx), '', 'two stations share this file name');
+});
+
+test('10,000 stations: typing and preset matching stay fast', () => {
+    const st = createProSandbox({ width: 365, height: 573 });
+    st.sandbox.include(PRO_JS('stations'));
+    const ms = (env, code) => { const t = performance.now(); vm.runInContext(code, env.ctx); return performance.now() - t; };
+    vm.runInContext(`allStations = Array.from({ length: 10000 }, (_, i) => ({ name: 'Radio ' + i, url: 'https://s' + i + '.example/Live', genre: 'Pop' })); on_size(365, 573);
+        for (let i = 0; i < 400; i++) rememberLive(liveKeyFor(allStations[i].url), 'Song ' + i, Date.now());`, st.ctx);
+    const pr = createProSandbox({ width: 1480, height: 118 });
+    pr.sandbox.include(PRO_JS('presets'));
+    vm.runInContext(`var cat = Array.from({ length: 10000 }, (_, i) => ({ name: 'R' + i, url: 'https://s' + i + '.example/Live', logo: 'new' }));
+        for (let i = 0; i < 100; i++) presets[i] = { name: 'P', url: cat[9999 - i].url, logo: 'old' }; FT_PRO.saveCatalog(cat);`, pr.ctx);
+    // Far above the few milliseconds they need, so a busy computer does not fail the test
+    assert.ok(ms(st, `filterQuery = 'song 39'; applyFilter()`) < 500);
+    assert.equal(vm.runInContext('filteredStations.length', st.ctx), 11);
+    assert.ok(ms(pr, 'syncPresetLogos(false)') < 500, 'preset matching');
+    assert.equal(vm.runInContext(`presets.every(p => p.logo === 'new')`, pr.ctx), true);
+});
+
+test('SCAN keeps to the stations a search shows; a song search and "scan all" cover the whole list', () => {
+    const { env, run } = scanFixture(Array.from({ length: 100 }, (_, i) => 'https://radio' + i + '.example/live'));
+    const asked = () => env.metrics.httpAsyncCalls.map((c) => c.url.match(/radio(\d+)/)[1]).join();
+    run(`setQuery('Radio 99')`);
+    assert.equal(run('scanLiveDial()'), 1);
+    assert.equal(asked(), '99');
+    run('stopScan(false)');
+    assert.equal(run('scanLiveDial(true)'), 100, 'scan all');
+    run('stopScan(false)');
+    run(`setQuery('nude')`);
+    assert.equal(run('scanLiveDial()'), 24, 'no station has this name: it is a song');
+    run('stopScan(false)');
+    // The next press goes on with the next stations, also once a song has been found
+    run(`rememberLive(liveKeyFor(allStations[3].url), 'Radiohead - Nude', Date.now()); applyFilter()`);
+    env.metrics.httpAsyncCalls.length = 0;
+    assert.equal(run('scanLiveDial()'), 24);
+    assert.equal(asked(), '24,25,26,27');
+    run('stopScan(false)');
+});
+
+test('A new search starts at the top; a song update keeps the scroll position', () => {
+    const { env, run } = scanFixture(Array.from({ length: 300 }, (_, i) => 'https://radio' + i + '.example/live'));
+    run('scrollY = 3000; applyFilter()');
+    assert.equal(run('scrollY'), 3000, 'an update in the background');
+    run('setSearchFocus(true)');
+    env.sandbox.on_char('r'.charCodeAt(0));
+    assert.equal(run('filterQuery'), 'r');
+    assert.equal(run('scrollY'), 0);
+    run('scrollY = 3000');
+    env.sandbox.on_key_down(8);
+    assert.equal(run('scrollY'), 0);
+});
+
+test('Presets: resizing keeps the same presets in view, and the keyboard reaches and plays them', () => {
+    const env = createProSandbox({ width: 1280, height: 118 });
+    env.sandbox.include(PRO_JS('presets'));
+    const run = (c) => vm.runInContext(c, env.ctx);
+    const shown = () => run('slotZones.map(z => z.slotIndex + 1).join()').split(',').map(Number);
+    run(`on_size(1280, 118); for (let i = 0; i < 100; i++) presets[i] = { name: 'P' + i, url: 'https://p.example/' + i };`);
+    const next = () => run('{ const b = bankZones[1]; on_mouse_lbtn_down(b.x + 1, b.y + 1); on_mouse_lbtn_up(b.x + 1, b.y + 1); }');
+    for (let i = 0; i < 4; i++) next();
+    const first = shown()[0];
+    for (const w of [480, 700, 320]) { run(`on_size(${w}, 118)`); assert.ok(shown().includes(first), `${first} at ${w} px, got ${shown()}`); }
+    run('on_size(1280, 118)');
+    assert.equal(shown()[0], first, 'back to the same page');
+    const key = (k) => run(`on_key_down(${k})`);
+    run('on_focus(true)');
+    key(36); // Home
+    assert.equal(shown()[0], 1);
+    for (let i = 0; i < 14; i++) key(39);
+    assert.ok(shown().includes(15), 'the page follows');
+    key(13);
+    assert.equal(env.metrics.addLocationsAsyncCalls.at(-1).paths[0], 'https://p.example/14');
+    key(35);
+    assert.ok(shown().includes(100));
+    env.runPaint();
+});
+
+test('A station file that cannot be written never points to another address than the catalog', () => {
+    const env = createProSandbox({});
+    env.sandbox.include(path.join(ROOT, THEME_JS));
+    vm.runInContext(`var write = utils.WriteTextFile; utils.WriteTextFile = (p, ...a) => /direct/.test(p) ? false : write(p, ...a);
+        FT_PRO.saveCatalog([]); FT_PRO.addDirectStation({ name: 'A', url: 'https://a.example/x' }, false);`, env.ctx);
+    const st = () => JSON.parse(vm.runInContext('JSON.stringify(FT_PRO.loadCatalog(true)[0])', env.ctx));
+    assert.equal(st().m3u8, '');
+    vm.runInContext(`FT_PRO.saveCatalog([{ name: 'A', url: 'https://a.example/lo.mp3', bitrate: '128', format: 'MP3', m3u8: 'D:\\\\direct\\\\a.m3u8', better: { url: 'https://a.example/hi.aac', bitrate: '192', format: 'AAC' } }]);
+        FT_PRO.playStation(FT_PRO.loadCatalog()[0]);`, env.ctx);
+    assert.equal(st().url, 'https://a.example/hi.aac');
+    assert.equal(st().m3u8, '', 'plays the address itself');
+    vm.runInContext(`FT_PRO.saveCatalog([{ ...FT_PRO.loadCatalog()[0], m3u8: 'D:\\\\direct\\\\a.m3u8' }]); FT_PRO.keepPicked(FT_PRO.loadCatalog()[0]);`, env.ctx);
+    assert.equal(st().url, 'https://a.example/lo.mp3');
+    assert.equal(st().m3u8, '');
+});
+
+test('A stream that goes silent without ending is connected again, a few times at most', () => {
+    const { env, p, run, playing } = backupFixture([{ Path: 'http://a.example/1' }]);
+    const starts = () => env.metrics.execDefaultActionCalls.length;
+    const wait = () => { const id = run('stallTimer'); const t = env.metrics.activeTimeouts.get(id); env.metrics.activeTimeouts.delete(id); t.fn(); };
+    playing('http://a.example/1');
+    p.on_playback_time(2);
+    const first = run('stallTimer');
+    p.on_playback_time(3);
+    assert.notEqual(run('stallTimer'), first, 'each second of sound starts the wait again');
+    assert.equal(env.metrics.activeTimeouts.has(first), false);
+    for (let i = 1; i <= 3; i++) {
+        wait();
+        assert.equal(starts(), i, 'connects again');
+        assert.ok(run('tune && tune.state'), 'and says so');
+        p.on_playback_starting();
+        playing('http://a.example/1');
+        p.on_playback_time(2);
+    }
+    wait();
+    assert.equal(starts(), 3, 'not forever');
+    assert.equal(run('tune.state'), 'Connection failed');
+    p.on_playback_time(9);
+    assert.equal(run('tune'), null, 'sound came back on its own');
+    // An hour of good sound gives it a new set of tries
+    run('connectedAt = Date.now() - 3600000');
+    wait();
+    assert.equal(starts(), 4);
+    p.on_script_unload();
+    assert.equal(run('stallTimer'), null);
+});
+
+test('A pause, a stop, a file and a switched-off reconnect are never taken for a silent stream', () => {
+    const { p, run, playing } = backupFixture([{ Path: 'http://a.example/1' }]);
+    playing('http://a.example/1');
+    p.on_playback_time(2);
+    p.fb.IsPaused = true;
+    p.on_playback_pause(true);
+    assert.equal(run('stallTimer'), null, 'paused');
+    p.fb.IsPaused = false;
+    p.on_playback_pause(false);
+    assert.notEqual(run('stallTimer'), null);
+    p.on_playback_stop(0);
+    assert.equal(run('stallTimer'), null, 'stopped');
+    run('liveRadioTrack = false');
+    p.on_playback_time(5);
+    assert.equal(run('stallTimer'), null, 'a file');
+    run('liveRadioTrack = true; autoReconnect = false');
+    p.on_playback_time(5);
+    assert.equal(run('stallTimer'), null, 'switched off');
+});
+
+test('A stream that is announced but never gives sound gets the next try', () => {
+    const { env, p, run, playing, lookups } = backupFixture([{ Path: 'http://a.example/1' }]);
+    run('playStation(FT_PRO.loadCatalog()[0])');
+    p.on_playback_starting();
+    playing('http://a.example/1');
+    const id = run('stallTimer');
+    env.metrics.activeTimeouts.get(id).fn();
+    assert.equal(run('tune.state'), 'Trying again');
+    run('nextTry()');
+    assert.equal(lookups(), 1, 'and looks for a backup address');
+    p.on_script_unload();
+});
+
+test('Station list: a name that does not fit is shown in full as a tooltip', () => {
+    const env = createProSandbox({ width: 365, height: 573 });
+    env.sandbox.include(PRO_JS('stations'));
+    vm.runInContext(`var tip = { Text: '', on: false, Activate() { this.on = true; }, Deactivate() { this.on = false; } }; window.CreateTooltip = () => tip;
+        allStations = [{ name: 'Short', url: 'https://a.example/x' }, { name: 'A very long station name that can never fit in this narrow list', url: 'https://b.example/x' }];
+        on_size(365, 573); applyFilter(); var at = (i) => HEADER_H + displayRows[i].y + 20;`, env.ctx);
+    env.runPaint();
+    const over = (i) => vm.runInContext(`on_mouse_move(60, at(${i})); tip.on ? tip.Text : ''`, env.ctx);
+    assert.equal(over(0), '');
+    assert.match(over(1), /^A very long station name that can never fit/);
+    assert.equal(over(0), '');
+    over(1);
+    assert.equal(vm.runInContext('on_mouse_leave(); tip.on', env.ctx), false);
+});
+
+test('Switching back and forth between new stations opens each address once, and the last one plays', () => {
+    const env = createProSandbox({ playlists: [{ name: 'Internet Radio', items: [] }] });
+    env.sandbox.include(path.join(ROOT, THEME_JS));
+    const asked = [];
+    env.sandbox.fb.AddLocationsAsync = (paths) => { asked.push(paths[0]); return asked.length; };
+    vm.runInContext(`var a = { name: 'A', url: 'https://a.example/x' }, b = { name: 'B', url: 'https://b.example/x' };
+        FT_PRO.saveCatalog([a, b]); for (let i = 0; i < 20; i++) { FT_PRO.playStation(a); FT_PRO.playStation(b); }`, env.ctx);
+    assert.deepEqual(asked, ['https://a.example/x', 'https://b.example/x']);
+    const added = (id, url) => vm.runInContext(`FT_PRO.handleLocationsAdded(${id}, Object.assign([{ Path: '${url}' }], { Count: 1 }))`, env.ctx);
+    added(1, 'https://a.example/x');
+    assert.equal(env.metrics.execDefaultActionCalls.length, 0, 'A was left again');
+    added(2, 'https://b.example/x');
+    assert.equal(env.metrics.execDefaultActionCalls.length, 1);
+    // A retry opens the address again
+    vm.runInContext(`FT_PRO.saveCatalog([{ name: 'C', url: 'https://c.example/x' }]); var c = FT_PRO.loadCatalog()[0]; FT_PRO.playStation(c); FT_PRO.playStation(c, true);`, env.ctx);
+    assert.equal(asked.filter((u) => u.includes('c.example')).length, 2);
+});
+
+test('Redrawing a panel reuses its picture: new bitmaps are only freed when the script engine gets to it', () => {
+    const env = createProSandbox({ width: 365, height: 573 });
+    env.sandbox.include(path.join(ROOT, THEME_JS));
+    const r = JSON.parse(vm.runInContext(`(() => {
+        let images = 0, raws = 0, blits = 0, draws = 0, base = 0;
+        gdi.CreateImage = (w, h) => { images++; return { Width: w, Height: h, GetGraphics: () => ({}), ReleaseGraphics() {}, CreateRawBitmap: () => { raws++; return { raw: true }; } }; };
+        const gr = { GdiDrawBitmap() { blits++; }, DrawImage() { draws++; }, SetInterpolationMode() {} };
+        const cache = FT_PRO.createPaintCache(() => { base++; });
+        for (let i = 0; i < 50; i++) { cache.invalidate(); cache.paint(gr, 365, 573); }
+        const changing = { images, raws, draws, base };
+        for (let i = 0; i < 50; i++) cache.paint(gr, 365, 573); // the mouse moves over an unchanged panel
+        const still = { images, raws, blits, base };
+        cache.paint(gr, 400, 573);
+        return JSON.stringify({ changing, still, resized: images });
+    })()`, env.ctx));
+    assert.deepEqual(r.changing, { images: 1, raws: 0, draws: 50, base: 50 });
+    assert.deepEqual(r.still, { images: 1, raws: 1, blits: 50, base: 50 });
+    assert.equal(r.resized, 2);
 });

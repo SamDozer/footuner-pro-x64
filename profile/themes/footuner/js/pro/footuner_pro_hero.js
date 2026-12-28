@@ -2156,6 +2156,32 @@ function scheduleReconnect(station) {
     }, delay);
 }
 
+// A stream can go silent without ending. foobar2000 then still says it is playing, but its playback time stands still.
+const STALL_MS = 15000;
+let stallTimer = null;
+function stopSilenceWatch() {
+    if (stallTimer !== null) clearTimeout(stallTimer);
+    stallTimer = null;
+}
+
+function watchForSilence() {
+    stopSilenceWatch();
+    if (autoReconnect && liveRadioTrack && fb.IsPlaying && !fb.IsPaused) stallTimer = setTimeout(onSilence, STALL_MS);
+}
+
+function onSilence() {
+    stallTimer = null;
+    const station = curStation;
+    if (!autoReconnect || !station || !fb.IsPlaying || fb.IsPaused || tune || reconnectTimer !== null) return;
+    if (pendingStation && attempt) { startFailed(station); return; } // never had sound: go on with the next try
+    if (station.url !== reconnectKey || Date.now() - connectedAt > 60000) reconnectAttempts = 0;
+    reconnectKey = station.url;
+    if (reconnectAttempts >= 3) { showTuneFailed(station); return; }
+    reconnectAttempts++;
+    reconnectStarting = true;
+    try { playStation(station, true); } finally { reconnectStarting = false; }
+}
+
 let tune = null, tuneTimer = null, tuneTick = null, retryRect = null, retryDown = null;
 
 // A start that gets stuck or fails is tried again, then from a backup address (see FT_PRO.pickBackupUrl).
@@ -2298,6 +2324,7 @@ function retryTune() {
 
 function on_playback_starting() {
     cancelReconnect();
+    stopSilenceWatch();
     pendingStation = null;
     holdPlaylist(false);
     if (!tune) return;
@@ -2307,6 +2334,8 @@ function on_playback_starting() {
 }
 
 function on_playback_time(time) {
+    watchForSilence();
+    if (tune && tune.retry && time >= 2 && curStation === tune.station) clearTuneStatus(); // the sound came back
     if (!pendingStation || time < 2) return; // a failed connection can still report the first second
     pendingStation = null;
     holdPlaylist(false);
@@ -2329,6 +2358,7 @@ function on_playback_new_track() {
     if (np) FT_PRO.dropBackupItem(np.Path);
     pendingStation = liveRadioTrack ? curStation : null;
     holdPlaylist(!!pendingStation);
+    watchForSilence();
 }
 
 function on_playback_dynamic_info_track() {
@@ -2354,6 +2384,7 @@ function on_playback_dynamic_info() {
 }
 
 function on_playback_pause() {
+    watchForSilence();
     if (curIdSource) publishSmtcState(fb.IsPaused ? 'paused' : 'playing');
     invalidateStaticCard();
     window.Repaint();
@@ -2362,6 +2393,7 @@ function on_playback_pause() {
 function on_playback_stop(reason) {
     if (reason === 0 || reason === 3) FT_PRO.supersedePlayback();
     cancelReconnect();
+    stopSilenceWatch();
     const failed = reason === 1 ? pendingStation : null;
     pendingStation = null;
     holdPlaylist(false);
@@ -2444,6 +2476,7 @@ function on_key_down(vkey) {
 }
 
 function on_script_unload() {
+    stopSilenceWatch();
     holdPlaylist(false);
     setHeroTooltip('');
     stationLogoCache.clear();

@@ -210,38 +210,39 @@ const FT_PRO = (function () {
         }
     }
 
-    // Keeps the finished picture of a panel and copies it with a native GDI blit (0.03 ms, a GDI+ DrawImage of the
-    // same size takes 1.2 ms). drawBase must cover the whole panel and must not draw hover states: those go on top.
+    // Keeps the finished picture of a panel. drawBase must cover the whole panel and must not draw hover states: those
+    // go on top. Bitmaps cannot be freed from a script, only by its garbage collector, which does not know how big they
+    // are. So one picture is reused for every redraw, and the raw copy (0.03 ms to draw instead of 1.2 ms) is only made
+    // once an unchanged picture is drawn again, as when the mouse moves over the panel.
     function createPaintCache(drawBase) {
-        let raw = null, w = 0, h = 0, dirty = true;
+        let bmp = null, raw = null, w = 0, h = 0, dirty = true;
         let usable = typeof gdi.CreateImage === 'function';
-        function render() {
-            try {
-                const bmp = gdi.CreateImage(w, h);
-                const g = bmp.GetGraphics();
-                try { drawBase(g); } finally { bmp.ReleaseGraphics(g); }
-                return bmp.CreateRawBitmap();
-            } catch (e) {
-                usable = false;
-                return null;
-            }
+        function render(nw, nh) {
+            if (!bmp || nw !== w || nh !== h) bmp = gdi.CreateImage(nw, nh);
+            w = nw;
+            h = nh;
+            const g = bmp.GetGraphics();
+            try { drawBase(g); } finally { bmp.ReleaseGraphics(g); }
         }
         return {
             invalidate() { dirty = true; },
-            clear() { raw = null; dirty = true; },
+            clear() { bmp = raw = null; dirty = true; },
             paint(gr, nw, nh) {
-                if (!raw || dirty || nw !== w || nh !== h) {
-                    w = nw;
-                    h = nh;
-                    dirty = false;
-                    raw = usable ? render() : null;
-                }
-                if (raw) {
+                if (usable) {
                     try {
-                        gr.GdiDrawBitmap(raw, 0, 0, w, h, 0, 0, w, h);
+                        if (!bmp || dirty || nw !== w || nh !== h) {
+                            dirty = false;
+                            raw = null;
+                            render(nw, nh);
+                            gr.SetInterpolationMode(0);
+                            gr.DrawImage(bmp, 0, 0, w, h, 0, 0, w, h);
+                        } else {
+                            if (!raw) raw = bmp.CreateRawBitmap();
+                            gr.GdiDrawBitmap(raw, 0, 0, w, h, 0, 0, w, h);
+                        }
                         return;
                     } catch (e) {
-                        raw = null;
+                        bmp = raw = null;
                         usable = false;
                     }
                 }
@@ -285,7 +286,7 @@ const FT_PRO = (function () {
     const _fbRootLow = String(fb.FoobarPath || '').toLowerCase();
     const _profLow = String(fb.ProfilePath || '').toLowerCase();
     const IS_PORTABLE_LAYOUT = !!(_fbRootLow && _profLow.indexOf(_fbRootLow) === 0);
-    const APP_VERSION = '3.6.1';
+    const APP_VERSION = '3.6.2';
     const GITHUB_REPO = 'SamDozer/footuner-pro-x64';
     const USER_DATA_DIR = IS_PORTABLE_LAYOUT ? (fb.FoobarPath + 'user-data\\') : (fb.ProfilePath + 'user-data\\');
     const SETTINGS_INI_PATH = USER_DATA_DIR + 'settings.ini';
@@ -582,6 +583,12 @@ const FT_PRO = (function () {
         return _byStripped.has(stationKey(url));
     }
 
+    // The saved station with this address, or else with this station file
+    function savedStation(url, m3u8) {
+        loadCatalog(false);
+        return _byStripped.get(stationKey(url)) || (m3u8 && _byM3u8.get(normUrl(m3u8))) || null;
+    }
+
     function loadCatalog(force) {
         const now = Date.now();
         if (!force && _catalogCache && (now - _catalogStamp) < 60000) {
@@ -794,10 +801,32 @@ const FT_PRO = (function () {
         }
     }
 
+    const _openTasks = new Map(); // task ID -> { opening: file and address, at }
+    function waitForAdd(taskId, req) {
+        // A missing native callback must not retain requests or start playback much later.
+        if (_pendingAdds.has(taskId)) releaseAdd(taskId);
+        req.timer = setTimeout(() => {
+            if (_pendingAdds.get(taskId) !== req) return;
+            releaseAdd(taskId);
+            tuningEvent('failed', req.ticket);
+        }, req.replace ? 120000 : 30000);
+        _pendingAdds.set(taskId, req);
+    }
+
     function dispatchAddLocations(paths, req) {
         if (req.playOnAdd) req.generation = playGeneration;
         if (typeof fb.AddLocationsAsync !== 'function' || typeof plman.InsertPlaylistItems !== 'function') {
             return false;
+        }
+        // foobar2000 cannot cancel an address it is opening. Going back to a station asked for a moment ago joins that
+        // task, or quick switching piles up tasks and memory. A retry always opens the address again.
+        const opening = req.ticket ? paths[0] + '\n' + req.ticket.address : '';
+        for (const [id, task] of _openTasks) {
+            if (Date.now() - task.at >= 15000) _openTasks.delete(id);
+            else if (opening && !req.retry && task.opening === opening) {
+                waitForAdd(id, req);
+                return true;
+            }
         }
         // The host can re-enter the panel before it returns our task ID.
         // A stale callback must never become the result for the new click.
@@ -816,14 +845,8 @@ const FT_PRO = (function () {
             return true;
         }
         if (typeof taskId === 'number' && taskId >= 0) {
-            // A missing native callback must not retain requests or start playback much later.
-            if (_pendingAdds.has(taskId)) releaseAdd(taskId);
-            req.timer = setTimeout(() => {
-                if (_pendingAdds.get(taskId) !== req) return;
-                releaseAdd(taskId);
-                tuningEvent('failed', req.ticket);
-            }, req.replace ? 120000 : 30000);
-            _pendingAdds.set(taskId, req);
+            if (opening) _openTasks.set(taskId, { opening: opening, at: Date.now() });
+            waitForAdd(taskId, req);
             return true;
         }
         return false;
@@ -894,7 +917,7 @@ const FT_PRO = (function () {
 
         // Resolve missing locations asynchronously through the host.
         try {
-            if (plIdx >= 0 && dispatchAddLocations([target], { plIdx: plIdx, playOnAdd: true, replace: false, ticket })) {
+            if (plIdx >= 0 && dispatchAddLocations([target], { plIdx: plIdx, playOnAdd: true, replace: false, ticket, retry: retry === true })) {
                 return;
             }
         } catch (e) {}
@@ -917,8 +940,9 @@ const FT_PRO = (function () {
         return lost ? text : null;
     }
 
-    // Whether one of these changed items is a stream that shows its file name
-    function needsStreamName(items) {
+    // The changed items that are streams showing their file name
+    function unnamedStreams(items) {
+        const found = [];
         try {
             const tf = fb.TitleFormat(STREAM_NAME_TF);
             for (let i = 0; i < items.Count; i++) {
@@ -926,32 +950,46 @@ const FT_PRO = (function () {
                 const text = streamNameParts(tf, items[i]);
                 if (!text) continue;
                 const station = findStation(items[i]);
-                if (!station || station.name !== text[2]) return true;
+                if (!station || station.name !== text[2]) found.push(items[i]);
             }
-            return false;
-        } catch (e) { return true; }
+        } catch (e) { console.log('FooTuner stream names:', String(e)); }
+        return found;
     }
 
-    function nameRadioItems() {
+    // File name -> station name; '' while the station is unknown, null when two stations share the file name.
+    // Kept until the catalog changes, so naming one stream does not read both playlists again.
+    let streamNames = null, streamNamesFor = null;
+    function nameRadioItems(changed) {
         try {
             const tf = fb.TitleFormat(STREAM_NAME_TF);
-            const byTitle = new Map();
-            for (const list of ['Internet Radio', 'New Stations']) {
+            const catalog = loadCatalog(false);
+            const all = !changed || streamNamesFor !== catalog;
+            if (all) {
+                streamNames = new Map();
+                streamNamesFor = catalog;
+            }
+            const seen = new Map();
+            const add = (item) => {
+                const text = streamNameParts(tf, item);
+                if (!text) return;
+                const station = findStation(item);
+                const name = station ? station.name : '';
+                const key = text[0].toLowerCase();
+                const known = streamNames.get(key);
+                streamNames.set(key, known !== undefined && known !== name && (all || known !== '') ? null : name);
+                if (!seen.has(key)) seen.set(key, { item: item, old: text[2] });
+            };
+            for (const list of all ? ['Internet Radio', 'New Stations'] : []) {
                 const plIdx = plman.FindPlaylist(list);
                 if (plIdx < 0) continue;
                 const items = plman.GetPlaylistItems(plIdx);
-                for (let i = 0; i < items.Count; i++) {
-                    const text = streamNameParts(tf, items[i]);
-                    if (!text) continue;
-                    const station = findStation(items[i]);
-                    const name = station ? station.name : '';
-                    const key = text[0].toLowerCase();
-                    const seen = byTitle.get(key);
-                    if (!seen) byTitle.set(key, { item: items[i], old: text[2], name: name });
-                    else if (seen.name !== name) seen.name = '';
-                }
+                for (let i = 0; i < items.Count; i++) add(items[i]);
             }
-            for (const e of byTitle.values()) if (e.old !== e.name) e.item.SetFirstPlayed(e.name);
+            if (changed) changed.forEach(add);
+            for (const [key, e] of seen) {
+                const name = streamNames.get(key) || '';
+                if (e.old !== name) e.item.SetFirstPlayed(name);
+            }
         } catch (e) { console.log('FooTuner stream names:', String(e)); }
     }
 
@@ -1106,8 +1144,11 @@ const FT_PRO = (function () {
         const { better, ...was } = list[i];
         const next = { ...was, ...better, picked: { url: was.url, bitrate: was.bitrate, format: was.format } };
         list[i] = next;
-        if (!saveCatalog(list)) return station;
-        writeStationFile(next.m3u8, next.name, next.url);
+        if (!writeStationFile(next.m3u8, next.name, next.url)) next.m3u8 = '';
+        if (!saveCatalog(list)) {
+            writeStationFile(was.m3u8, was.name, was.url);
+            return station;
+        }
         const np = fb.GetNowPlaying();
         dropRadioItem(was.url, np ? np.Path : '');
         try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
@@ -1122,17 +1163,21 @@ const FT_PRO = (function () {
         if (i < 0) return;
         const back = { ...list[i], ...list[i].picked };
         delete back.picked;
-        writeStationFile(back.m3u8, back.name, back.url);
+        if (!writeStationFile(back.m3u8, back.name, back.url)) back.m3u8 = '';
         window.SetProperty('ft_backup_item', list[i].url); // its playlist entry goes away with the next station
         list[i] = back;
         saveCatalog(list);
         try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
     }
 
+    // False when the file could not be written. It may then hold an older address, so the station must not refer to it:
+    // without a file, its address is played directly.
     function writeStationFile(path, name, url) {
         try {
-            utils.WriteTextFile(path, '#EXTM3U\r\n#EXTINF:-1,' + name + '\r\n' + url + '\r\n', false);
-        } catch (e) {}
+            return !!path && utils.WriteTextFile(path, '#EXTM3U\r\n#EXTINF:-1,' + name + '\r\n' + url + '\r\n', false) !== false;
+        } catch (e) {
+            return false;
+        }
     }
 
     function findBackupUrl(station, done) {
@@ -1252,6 +1297,7 @@ const FT_PRO = (function () {
     }
 
     function handleLocationsAdded(taskId, handles) {
+        _openTasks.delete(taskId);
         if (_activeAddReq && !_pendingAdds.has(taskId)) {
             if (!_activeAddReq.has(taskId)) _activeAddReq.set(taskId, handles);
             return true;
@@ -1601,7 +1647,7 @@ const FT_PRO = (function () {
         ensureDir(directDir);
         const safeStem = sanitizeFilename(name) || 'station';
         const m3uPath = directDir + safeStem + '_' + hash + '.m3u8';
-        writeStationFile(m3uPath, name, url);
+        const written = writeStationFile(m3uPath, name, url);
 
         const station = {
             id: String(info.id || ('direct_' + hash)),
@@ -1614,7 +1660,7 @@ const FT_PRO = (function () {
             reverse: info.reverse ? 1 : 0,
             online: true,
             folder: directDir.replace(/\\+$/, ''),
-            m3u8: m3uPath,
+            m3u8: written ? m3uPath : '',
             logo: String(info.logo || '').trim(),
             logoSource: artworkSource(info.logoSource),
         };
@@ -1688,9 +1734,7 @@ const FT_PRO = (function () {
             const safeStem = sanitizeFilename(name) || 'station';
             const m3uPath = directDir + safeStem + '_' + hash + '.m3u8';
             if (!newStations.length) ensureDir(directDir);
-            try {
-                utils.WriteTextFile(m3uPath, '#EXTM3U\r\n#EXTINF:-1,' + name + '\r\n' + url + '\r\n', false);
-            } catch (e) {}
+            const written = writeStationFile(m3uPath, name, url);
             newStations.push({
                 id: 'direct_' + hash,
                 name: name,
@@ -1702,7 +1746,7 @@ const FT_PRO = (function () {
                 reverse: 0,
                 online: true,
                 folder: folder,
-                m3u8: m3uPath,
+                m3u8: written ? m3uPath : '',
                 logo: '',
                 logoSource: '',
             });
@@ -1863,7 +1907,7 @@ const FT_PRO = (function () {
             const name = String(item.name || fallbackName).trim() || fallbackName;
             const safeStem = sanitizeFilename(name) || ('station_' + i);
             const m3uPath = directDir + safeStem + '_' + hash + '.m3u8';
-            try { utils.WriteTextFile(m3uPath, '#EXTM3U\r\n#EXTINF:-1,' + name + '\r\n' + item.url + '\r\n', false); } catch (e) {}
+            const written = writeStationFile(m3uPath, name, item.url);
             list.push({
                 id: 'imp_' + hash,
                 name: name,
@@ -1875,7 +1919,7 @@ const FT_PRO = (function () {
                 reverse: 0,
                 online: true,
                 folder: directDir.replace(/\\+$/, ''),
-                m3u8: m3uPath,
+                m3u8: written ? m3uPath : '',
                 logo: '',
             });
             added++;
@@ -2486,7 +2530,7 @@ const FT_PRO = (function () {
         evalTF, APP_VERSION, GITHUB_REPO, compareSemver,
         USER_DATA_DIR, STATIONS_DIR, CATALOG_PATH, WISHLIST_PATH, ARTIST_CACHE_DIR, MASTER_M3U_PATH, LYRICS_DIR,
         loadWatchlist, saveWatchlist, addWatchEntry, removeWatchEntry, matchWatchlist,
-        loadCatalog, saveCatalog, findStation, shortUrlHash, playStation, stopPlayback, noteBackup, dropBackupItem, pickBackupUrl, findBackupUrl, pickBetterStream, keepPicked, nameRadioItems, needsStreamName, stationKey, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
+        loadCatalog, saveCatalog, findStation, shortUrlHash, playStation, stopPlayback, noteBackup, dropBackupItem, pickBackupUrl, findBackupUrl, pickBetterStream, keepPicked, nameRadioItems, unnamedStreams, stationKey, savedStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, spotifySearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
         useLegacyProbe, requestDirectoryTune, getPlaylistText, handlePlaylistHttpDone, addDirectStation, parseStreamUrlList, addDirectStationsBulk, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,

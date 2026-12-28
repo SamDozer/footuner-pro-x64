@@ -15,6 +15,8 @@ const TOTAL_SLOTS = 100;
 
 let ww = 0, wh = 0;
 let bankIdx = 0;
+let anchorSlot = 0; // first preset of the page the user opened: stays in view when the window is resized
+let keySlot = -1;   // preset chosen with the keyboard
 let pageSize = 13;
 let presets = new Array(TOTAL_SLOTS).fill(null);
 let hotZone = null;
@@ -109,8 +111,7 @@ function computeLayout() {
     const visibleCount = Math.min(availW < scalePx(680) ? 7 : (availW < scalePx(1120) ? 10 : 13),
         Math.floor((availW + gap) / (minCardW + gap)));
     pageSize = visibleCount;
-    const maxPages = Math.max(1, Math.ceil(TOTAL_SLOTS / pageSize));
-    if (bankIdx >= maxPages) bankIdx = 0;
+    bankIdx = Math.floor(anchorSlot / pageSize);
 
     const startSlot = bankIdx * pageSize;
     const endSlot = Math.min(TOTAL_SLOTS, startSlot + pageSize);
@@ -141,6 +142,33 @@ function computeLayout() {
     }
 }
 
+function showBank(index) {
+    const pages = Math.ceil(TOTAL_SLOTS / pageSize);
+    anchorSlot = ((index + pages) % pages) * pageSize;
+    computeLayout();
+    repaintAll();
+}
+
+window.DlgCode = 1; // DLGC_WANTARROWS
+
+function on_key_down(vkey) {
+    if (vkey === 13) {
+        if (presets[keySlot]) playStation(presets[keySlot]);
+        return;
+    }
+    const step = { 37: -1, 39: 1, 33: -pageSize, 34: pageSize, 36: -TOTAL_SLOTS, 35: TOTAL_SLOTS }[vkey];
+    if (!step) return;
+    const from = keySlot >= 0 ? keySlot : anchorSlot - (step === 1 ? 1 : 0);
+    keySlot = Math.max(0, Math.min(TOTAL_SLOTS - 1, from + step));
+    showBank(Math.floor(keySlot / pageSize));
+}
+
+function on_focus(focused) {
+    if (focused || keySlot < 0) return;
+    keySlot = -1;
+    window.Repaint();
+}
+
 function zoneKey(z) {
     if (!z) return '';
     return z.kind === 'slot' ? ('slot:' + z.slotIndex) : z.kind;
@@ -154,7 +182,10 @@ function on_size(w, h) {
 
 function on_paint(gr) {
     baseCache.paint(gr, ww, wh);
-    if (!hotZone || ww < 180 || wh < 32) return;
+    if (ww < 180 || wh < 32) return;
+    const keyed = keySlot >= 0 && slotZones.find((z) => z.slotIndex === keySlot);
+    if (keyed) drawSlot(gr, keyed, true);
+    if (!hotZone) return;
     if (hotZone.kind === 'slot') drawSlot(gr, hotZone, true);
     else drawBankButton(gr, hotZone, true);
 }
@@ -336,17 +367,11 @@ function on_mouse_lbtn_up(x, y, mask) {
     if (!z || !wasKey || zoneKey(z) !== wasKey) return;
 
     if (z.kind === 'prev_bank') {
-        const maxPages = Math.max(1, Math.ceil(TOTAL_SLOTS / pageSize));
-        bankIdx = (bankIdx + maxPages - 1) % maxPages;
-        computeLayout();
-        repaintAll();
+        showBank(bankIdx - 1);
         return;
     }
     if (z.kind === 'next_bank') {
-        const maxPages = Math.max(1, Math.ceil(TOTAL_SLOTS / pageSize));
-        bankIdx = (bankIdx + 1) % maxPages;
-        computeLayout();
-        repaintAll();
+        showBank(bankIdx + 1);
         return;
     }
     if (z.kind === 'slot') {
@@ -389,13 +414,12 @@ function on_mouse_rbtn_up(x, y) {
 }
 
 function syncPresetLogos(force) {
-    const catalog = loadCatalog(force);
+    loadCatalog(force);
     let changed = false;
     for (const preset of presets) {
         if (!preset || !preset.url) continue;
         // A station keeps its file when it moves to a better stream or back
-        const station = catalog.find(s => s && urlsMatch(s.url, preset.url)) ||
-            (preset.m3u8 && catalog.find(s => s && s.m3u8 === preset.m3u8));
+        const station = FT_PRO.savedStation(preset.url, preset.m3u8);
         if (!station) continue;
         if (!urlsMatch(station.url, preset.url)) { preset.url = station.url; changed = true; }
         if ((!force && !station.logo) || (station.logo || '') === (preset.logo || '')) continue;

@@ -74,9 +74,16 @@ function liveKeyFor(url) {
     return FT_PRO.stationKey(url);
 }
 
+const liveKeys = new WeakMap(); // asked for every station on each typed letter
+function stationLiveKey(station) {
+    let key = liveKeys.get(station);
+    if (key === undefined) liveKeys.set(station, key = liveKeyFor(station.url));
+    return key;
+}
+
 function getLiveTrackFor(station) {
     if (!liveNowPlaying.size || !station || !station.url) return '';
-    const key = liveKeyFor(station.url);
+    const key = stationLiveKey(station);
     if (liveSeen.has(key) && Date.now() - liveSeen.get(key) >= LIVE_TTL) forgetLive(key);
     return liveNowPlaying.get(key) || '';
 }
@@ -225,9 +232,15 @@ function stopScan(unloading) {
 
 function scanLiveDial(full = false) {
     if (scanActive) { stopScan(false); return 0; }
-    if (planSource !== allStations) {
-        scanPlan = buildScanQueue(allStations, Infinity);
-        planSource = allStations;
+    // A search for stations scans just those. When no station has that name or genre it is a song search, and the
+    // song can be on any station.
+    const q = full ? '' : filterQuery.trim().toLowerCase();
+    const found = q ? allStations.filter((s) => matchesText(s, q)) : [];
+    const source = found.length ? q : allStations;
+    if (planSource !== source) {
+        scanPlan = buildScanQueue(found.length ? found : allStations, Infinity);
+        planSource = source;
+        scanOffset = 0;
     }
     const eligible = scanPlan;
     if (full || scanOffset >= eligible.length) scanOffset = 0;
@@ -247,12 +260,12 @@ function scanLiveDial(full = false) {
     scanPending = requests.length;
     scanActive = scanPending > 0;
     flushScanRows();
-    let cursor = 0, running = 0, pumping = false, found = 0, rendered = 0;
+    let cursor = 0, running = 0, pumping = false, songs = 0, rendered = 0;
     function showProgress() {
         scanFlushTimer = null;
         if (mySeq !== scanSeq) return;
-        if (rendered !== found) {
-            rendered = found;
+        if (rendered !== songs) {
+            rendered = songs;
             applyFilter();
         } else {
             // No new labels. Only the progress bar/count can have changed.
@@ -276,7 +289,7 @@ function scanLiveDial(full = false) {
                             const rec = plan.kind === 'adapter' ? parseLiveMetaPayload(plan.adapter, body)
                                 : parseIcecastStatusText(body, plan.mount, station.name);
                             if (rec && (rec.artist || rec.title)) {
-                                found++;
+                                songs++;
                                 rememberLive(key, [rec.artist, rec.title].filter(Boolean).join(' - '), Date.now());
                             }
                         } catch (e) { /* A malformed station must not stall the queue. */ }
@@ -286,7 +299,7 @@ function scanLiveDial(full = false) {
                     scanActive = false;
                     saveRecentTracks();
                     flushScanRows();
-                    try { window.NotifyOthers('notify', 'Dial scan found ' + found + ' live tracks'); } catch (e) {}
+                    try { window.NotifyOthers('notify', 'Dial scan found ' + songs + ' live tracks'); } catch (e) {}
                 } else {
                     if (scanFlushTimer === null) scanFlushTimer = setTimeout(showProgress, lightScan ? 250 : 100);
                     pump();
@@ -379,6 +392,17 @@ function reloadStations(force) {
     applyFilter();
 }
 
+function matchesText(s, q) {
+    return !!((s.name && s.name.toLowerCase().indexOf(q) !== -1) || (s.genre && s.genre.toLowerCase().indexOf(q) !== -1));
+}
+
+// A search the user changes starts at the top. Updates in the background call applyFilter and stay where they are.
+function setQuery(text) {
+    filterQuery = text;
+    scrollY = 0;
+    applyFilter();
+}
+
 function applyFilter() {
     const selected = displayRows[keyRow];
     const q = filterQuery.trim().toLowerCase();
@@ -386,8 +410,7 @@ function applyFilter() {
         filteredStations = allStations.slice();
     } else {
         filteredStations = allStations.filter((s) => {
-            if ((s.name && s.name.toLowerCase().indexOf(q) !== -1) ||
-                (s.genre && s.genre.toLowerCase().indexOf(q) !== -1)) return true;
+            if (matchesText(s, q)) return true;
             const liveTxt = getLiveTrackFor(s);
             return liveTxt && liveTxt.toLowerCase().indexOf(q) !== -1;
         });
@@ -864,6 +887,7 @@ function drawRow(gr, i, isHot) {
     if (s.genre) subParts.push(s.genre);
     if (s.bitrate) subParts.push(s.bitrate + ' kbps');
     if (s.format) subParts.push(s.format.toUpperCase());
+    row.cut = gr.CalcTextWidth(s.name, fName) > tw;
     const liveTrack = getLiveTrackFor(s);
     const nameCol = isActive ? THEME.accent : (s.online === false ? THEME.textMuted : THEME.textPrimary);
     const subLine = subParts.join(' \u00B7 ') || 'Internet Radio';
@@ -936,12 +960,31 @@ function _ftStationsBaseMouseMove(x, y) {
         hotGroupBtn = inG;
         hotScanBtn = inSc;
         hotRowIdx = idx;
+        showRowTip(displayRows[idx]);
         window.SetCursor((inS || inC || inG || inSc || idx >= 0) ? IDC_HAND : IDC_ARROW);
         window.Repaint();
     }
 }
 
+// Full name of a station whose name is cut off
+let rowTip = null, rowTipText = '';
+function showRowTip(row) {
+    const text = row && row.cut ? row.station.name : '';
+    if (text === rowTipText) return;
+    rowTipText = text;
+    try {
+        if (!rowTip) rowTip = window.CreateTooltip();
+        if (text) {
+            rowTip.Text = text;
+            rowTip.Activate();
+        } else {
+            rowTip.Deactivate();
+        }
+    } catch (e) {}
+}
+
 function _ftStationsBaseMouseLeave() {
+    showRowTip(null);
     panelScroll.up();
     downTarget = '';
     lastMouseX = -1;
@@ -973,8 +1016,7 @@ function _ftStationsBaseMouseUp(x, y) {
     const wasTarget = downTarget;
     downTarget = '';
     if (wasTarget === 'clear' && inClearRect(x, y)) {
-        filterQuery = '';
-        applyFilter();
+        setQuery('');
         return;
     }
     if (wasTarget === 'search' && inSearchRect(x, y)) {
@@ -1010,6 +1052,7 @@ function activateDirectoryRow(row) {
 }
 
 function _ftStationsBaseMouseWheel(step) {
+    showRowTip(null);
     const before = scrollY;
     scrollY -= step * ROW_H;
     clampScroll();
@@ -1153,7 +1196,9 @@ function _ftStationsBaseMouseRight(x, y) {
         m.AppendMenuItem(0, 15, 'Remove "' + st.name + '" from Directory');
         m.AppendMenuItem(0x800, 0, '');
     }
-    m.AppendMenuItem(0, 11, scanActive ? 'Stop scan' : 'Scan Dial (What\'s On Air Now)');
+    const text = filterQuery.trim().toLowerCase();
+    const scanFound = text ? allStations.filter((s) => matchesText(s, text)).length : 0;
+    m.AppendMenuItem(0, 11, scanActive ? 'Stop scan' : (scanFound ? 'Scan the ' + scanFound + ' stations found' : 'Scan Dial (What\'s On Air Now)'));
     if (!scanActive) m.AppendMenuItem(0, 18, 'Scan all eligible stations');
     m.AppendMenuItem(groupMode ? 8 : 0, 7, 'Group Stations by Genre (Collapsible)');
     if (groupMode) {
@@ -1224,7 +1269,7 @@ function _ftStationsBaseMouseRight(x, y) {
         const r = exportCatalogToCsv();
         window.NotifyOthers('notify', r.ok ? ('Exported ' + r.count + ' stations -> stations.csv') : 'Export failed');
     } else if (choice === 3) reloadStations(true);
-    else if (choice === 4) { filterQuery = ''; applyFilter(); }
+    else if (choice === 4) setQuery('');
     else if (choice === 5) window.ShowConfigure();
     });
     return true;
@@ -1233,9 +1278,8 @@ function _ftStationsBaseMouseRight(x, y) {
 function on_char(code) {
     if (!searchFocused) return;
     if (typeof code !== 'number' || code < 32 || code === 127) return;
-    filterQuery += String.fromCharCode(code);
     caretVisible = true;
-    applyFilter();
+    setQuery(filterQuery + String.fromCharCode(code));
 }
 
 function on_key_down(vkey) {
@@ -1267,15 +1311,13 @@ function on_key_down(vkey) {
     }
     if (vkey === 8) { // Backspace
         if (filterQuery) {
-            filterQuery = ctrl ? filterQuery.replace(/\s*\S+\s*$/, '') : filterQuery.slice(0, -1);
             caretVisible = true;
-            applyFilter();
+            setQuery(ctrl ? filterQuery.replace(/\s*\S+\s*$/, '') : filterQuery.slice(0, -1));
         }
     } else if (vkey === 27) { // Escape
         if (filterQuery) {
-            filterQuery = '';
             caretVisible = true;
-            applyFilter();
+            setQuery('');
         } else {
             setSearchFocus(false);
         }
@@ -1285,16 +1327,14 @@ function on_key_down(vkey) {
         try {
             const clip = String(utils.GetClipboardText() || '').replace(/[\r\n]+/g, ' ').trim();
             if (clip) {
-                filterQuery += clip;
                 caretVisible = true;
-                applyFilter();
+                setQuery(filterQuery + clip);
             }
         } catch (e) {}
     } else if (ctrl && vkey === 46) { // Ctrl+Delete clear
         if (filterQuery) {
-            filterQuery = '';
             caretVisible = true;
-            applyFilter();
+            setQuery('');
         }
     }
 }
@@ -1333,6 +1373,7 @@ function on_notify_data(name, info) {
     else if (name === 'footuner_theme_changed') { applyThemePreset(info, false); repaintAll(); }
 }
 function on_script_unload() {
+    showRowTip(null);
     if (_crbPoll) {
         try { clearTimeout(_crbPoll); } catch (e) {}
         _crbPoll = null;

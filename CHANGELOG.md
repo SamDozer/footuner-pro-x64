@@ -2,6 +2,26 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v3.6.2] - 2026-12-28
+
+FooTuner uses much less memory, and a station that goes silent is connected again.
+
+### Added
+- **A station that goes silent is connected again.** Sometimes a stream freezes without ending, and FooTuner used to stay silent. After 15 seconds without sound it now reconnects, up to 3 times, then offers `RETRY`. "Reconnect interrupted live radio" in the receiver menu turns this off.
+- QuickPresets work with the keyboard: arrows, Page Up / Page Down, Home / End and Enter.
+- Station names that are cut off are shown in full when you point at them.
+
+### Changed
+- **Memory stays low.** Every redraw used to leave a full-size picture of each panel behind until the script engine cleaned up. In a test with 150 redraws in a row, FooTuner now stays at 71 MB instead of growing to 911 MB.
+- **SCAN keeps to the stations you searched for.** When your search matches a station name or genre, only those stations are scanned. A search for a song still covers the whole list, and so does "Scan all eligible stations" in the right-click menu.
+- **Much less work with big station lists.** Matching 100 presets to 10,000 stations took 4.3 seconds and now takes about 2 ms (measured outside foobar2000). Naming one stream no longer reads both radio playlists again.
+
+### Fixed
+- A new search starts at the top of the list instead of where you had scrolled to.
+- QuickPresets keep the same presets in view when you resize the window.
+- Switching quickly between stations that are not in the playlist yet no longer opens the same stream many times at once.
+- If a station's playlist file can't be written, FooTuner plays the station's address directly instead of an outdated file.
+
 ## [v3.6.1] - 2026-12-28
 
 New stations start at once, and presets, clicks and saves are safer.
