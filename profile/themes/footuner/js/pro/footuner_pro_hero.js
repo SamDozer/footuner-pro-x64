@@ -2097,12 +2097,15 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuItem(curReverse ? 8 : 0, 2, 'Swap Stream Artist / Title');
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(autoReconnect ? 8 : 0, 15, 'Reconnect interrupted live radio');
+    m.AppendMenuItem(0, 16, 'Audio and playback diagnostics...');
     m.AppendMenuItem(0, 3, 'Configure Tuner Faceplate...');
     m.show(x, y, '', (idx) => {
+    if (idx === 16) { showPlaybackReport(); return; }
     if (idx === 15) {
             autoReconnect = !autoReconnect;
             window.SetProperty('ft_auto_reconnect', autoReconnect);
-            if (!autoReconnect) { cancelReconnect(); endAttempt(); }
+            if (!autoReconnect) { cancelReconnect(); endAttempt(); stopSilenceWatch(); }
+            else watchForSilence();
         } else if (idx === 12) openSavedLyrics();
     else if (idx === 13 && curTrackArtist) {
         if (curWatchMatch) {
@@ -2138,6 +2141,28 @@ let reconnectTimer = null, reconnectAttempts = 0, connectedAt = 0, reconnectKey 
 // True while an automatic retry is the tune in progress, so a failed retry can schedule the next one.
 let reconnecting = false, reconnectStarting = false, reconnectStation = null;
 
+// Session-only measurements. Do not retain URLs, titles or station identifiers.
+const playbackStats = { starts: 0, stalls: 0, delays: [] };
+let measuringStart = null;
+function playbackReport() {
+    const values = playbackStats.delays.slice().sort((a,b) => a - b);
+    const percentile = p => values.length ? values[Math.ceil(values.length * p) - 1] + ' ms' : 'pending';
+    const fmt = [curCodec, curBitrate && curBitrate + ' kbps', curSampleRate, curChannels].filter(Boolean).join(' / ');
+    return [
+        'Current format: ' + (fmt || 'unknown'),
+        'Playback: ' + (fb.IsPaused ? 'paused' : tune ? tune.state : fb.IsPlaying ? 'playing' : 'idle'),
+        'Reconnect: ' + (autoReconnect && !(curStation && curStation.disableReconnect) ? 'on' : 'off'),
+        'Tune attempts: ' + playbackStats.starts + '    Stalls: ' + playbackStats.stalls,
+        'Request to first advancing playback callback (' + values.length + ' samples, includes buffering)',
+        'Median: ' + percentile(0.5) + '    95th percentile: ' + percentile(0.95),
+        'Format may include directory metadata. Timings reset on panel reload.'
+    ].join('\n');
+}
+function showPlaybackReport() {
+    try { fb.ShowPopupMessage(playbackReport(), 'FooTuner | Playback diagnostics'); }
+    catch (e) { window.NotifyOthers('notify', playbackReport()); }
+}
+
 function cancelReconnect() {
     if (reconnectTimer !== null) clearTimeout(reconnectTimer);
     reconnectTimer = null;
@@ -2146,7 +2171,7 @@ function cancelReconnect() {
 // Only retry a live catalog stream at EOF. Respect user stops and playlist changes.
 function scheduleReconnect(station) {
     if (!station && reconnecting) station = reconnectStation; // a failed retry leaves no station in the panel
-    if (!autoReconnect || !station || !/^https?:\/\//i.test(station.url) || (tune && !reconnecting) || reconnectTimer !== null) return;
+    if (!autoReconnect || !station || station.disableReconnect || !/^https?:\/\//i.test(station.url) || (tune && !reconnecting) || reconnectTimer !== null) return;
     if (!reconnecting && (station.url !== reconnectKey || Date.now() - connectedAt > 60000)) reconnectAttempts = 0;
     reconnectKey = station.url;
     reconnectStation = station;
@@ -2154,7 +2179,7 @@ function scheduleReconnect(station) {
     const delay = 2000 * (1 << reconnectAttempts++);
     reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
-        if (!autoReconnect || (tune && !reconnecting) || fb.IsPlaying || fb.IsPaused) return;
+        if (!autoReconnect || station.disableReconnect || (tune && !reconnecting) || fb.IsPlaying || fb.IsPaused) return;
         reconnectStarting = true;
         try { playStation(station, true); } finally { reconnectStarting = false; }
     }, delay);
@@ -2162,7 +2187,7 @@ function scheduleReconnect(station) {
 
 // A stream can go silent without ending. foobar2000 then still says it is playing, but its playback time stands still.
 const STALL_MS = 15000;
-let stallTimer = null;
+let stallTimer = null, lastProgress = -1;
 function stopSilenceWatch() {
     if (stallTimer !== null) clearTimeout(stallTimer);
     stallTimer = null;
@@ -2170,13 +2195,14 @@ function stopSilenceWatch() {
 
 function watchForSilence() {
     stopSilenceWatch();
-    if (autoReconnect && liveRadioTrack && fb.IsPlaying && !fb.IsPaused) stallTimer = setTimeout(onSilence, STALL_MS);
+    if (autoReconnect && !(curStation && curStation.disableReconnect) && liveRadioTrack && fb.IsPlaying && !fb.IsPaused) stallTimer = setTimeout(onSilence, STALL_MS);
 }
 
 function onSilence() {
     stallTimer = null;
     const station = curStation;
-    if (!autoReconnect || !station || !fb.IsPlaying || fb.IsPaused || tune || reconnectTimer !== null) return;
+    if (!autoReconnect || !station || station.disableReconnect || !fb.IsPlaying || fb.IsPaused || tune || reconnectTimer !== null) return;
+    playbackStats.stalls++;
     if (pendingStation && attempt) { startFailed(station); return; } // never had sound: go on with the next try
     if (station.url !== reconnectKey || Date.now() - connectedAt > 60000) reconnectAttempts = 0;
     reconnectKey = station.url;
@@ -2265,12 +2291,14 @@ function clearTuneStatus() {
 function receiveTuneStatus(data, station) {
     if (!data || !data.id) return;
     if (data.state === 'connecting') {
+        playbackStats.starts++;
+        measuringStart = { time: Date.now(), key: data.key, active: false };
         cancelReconnect();
         reconnecting = reconnectStarting;
         if (!tryStarting) {
             endAttempt();
             const known = station || loadCatalog(false).find(s => s && FT_PRO.shortUrlHash(s.url) === data.key);
-            if (autoReconnect && !reconnecting && known) attempt = { station: known, step: 0 };
+            if (autoReconnect && !reconnecting && known && !known.disableReconnect) attempt = { station: known, step: 0 };
         }
         clearTuneStatus();
         tune = { id: data.id, name: data.name, key: data.key, station, state: TRY_LABELS[attempt ? attempt.step : 0], since: Date.now() };
@@ -2338,6 +2366,14 @@ function on_playback_starting() {
 }
 
 function on_playback_time(time) {
+    if (!Number.isFinite(time) || time < 0 || fb.IsPaused || time === lastProgress) return;
+    if (time < lastProgress) { lastProgress = time; return; }
+    lastProgress = time;
+    if (time > 0 && measuringStart && measuringStart.active) {
+        playbackStats.delays.push(Math.max(0, Date.now() - measuringStart.time));
+        if (playbackStats.delays.length > 100) playbackStats.delays.shift();
+        measuringStart = null;
+    }
     watchForSilence();
     if (tune && tune.retry && time >= 2 && curStation === tune.station) clearTuneStatus(); // the sound came back
     if (!pendingStation || time < 2) return; // a failed connection can still report the first second
@@ -2349,6 +2385,7 @@ function on_playback_time(time) {
 }
 
 function on_playback_new_track() {
+    lastProgress = -1;
     cancelReconnect();
     pendingRetry = reconnecting;
     reconnecting = false;
@@ -2361,6 +2398,8 @@ function on_playback_new_track() {
     const np = fb.GetNowPlaying();
     if (np) FT_PRO.dropBackupItem(np.Path);
     pendingStation = liveRadioTrack ? curStation : null;
+    if (measuringStart && pendingStation && measuringStart.key === FT_PRO.shortUrlHash(pendingStation.url)) measuringStart.active = true;
+    else measuringStart = null;
     holdPlaylist(!!pendingStation);
     watchForSilence();
 }
@@ -2388,6 +2427,7 @@ function on_playback_dynamic_info() {
 }
 
 function on_playback_pause() {
+    measuringStart = null;
     watchForSilence();
     if (curIdSource) publishSmtcState(fb.IsPaused ? 'paused' : 'playing');
     invalidateStaticCard();
@@ -2395,6 +2435,7 @@ function on_playback_pause() {
 }
 
 function on_playback_stop(reason) {
+    if (reason !== 2) measuringStart = null;
     if (reason === 0 || reason === 3) FT_PRO.supersedePlayback();
     cancelReconnect();
     stopSilenceWatch();
@@ -2456,6 +2497,17 @@ function on_notify_data(name, info) {
         window.Repaint();
     } else if (name === 'footuner_reload_stations') {
         loadCatalog(true);
+        if (curStation) {
+            const updated = FT_PRO.savedStation(curStation.url, curStation.m3u8);
+            if (updated) {
+                const changed = !!updated.disableReconnect !== !!curStation.disableReconnect;
+                curStation = updated;
+                if (changed) {
+                    if (updated.disableReconnect) { cancelReconnect(); endAttempt(); }
+                    watchForSilence();
+                }
+            }
+        }
         refreshDialStations();
         invalidateStaticCard();
         window.Repaint();

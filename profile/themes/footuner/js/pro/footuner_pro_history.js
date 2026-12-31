@@ -16,7 +16,8 @@ const MAX_HISTORY_ENTRIES = 500;
 ensureDir(STATIONS_DIR);
 
 let ww = 0, wh = 0;
-let entries = [];
+let entries = [], clearedHistory = null, visibleCache = null;
+let focusedSong = null, actionTip = null, tipLabel = '';
 let playCounts = new Map();
 let logStats = { total: 0, unique: 0, topArtist: '', topArtistCount: 0, topSongs: [], topArtists: [] };
 let filterText = '';
@@ -89,6 +90,7 @@ function toggleChartsMode() {
 }
 
 function rebuildPlayCounts() {
+    visibleCache = null;
     playCounts = new Map();
     const songMeta = new Map();
     const artistCounts = new Map();
@@ -136,6 +138,8 @@ function getPlayCount(artist, title) {
 }
 
 function getVisibleEntries() {
+    if (visibleCache && visibleCache.source === entries && visibleCache.count === entries.length &&
+        visibleCache.query === filterText && visibleCache.minute === timeFilterMin) return visibleCache.rows;
     let list = entries;
     if (timeFilterMin >= 0) {
         list = list.filter((e) => {
@@ -153,6 +157,7 @@ function getVisibleEntries() {
             || String(e.station || '').toLowerCase().includes(q)
         );
     }
+    visibleCache = { source: entries, count: entries.length, query: filterText, minute: timeFilterMin, rows: list };
     return list;
 }
 
@@ -167,12 +172,41 @@ function loadHistory() {
     rebuildPlayCounts();
 }
 
-function saveHistory() {
-    if (historyUnreadable) return;
-    try {
-        ensureDir(STATIONS_DIR);
-        saveJsonFile(HISTORY_FILE, JSON.stringify(entries.slice(0, MAX_HISTORY_ENTRIES), null, 2));
-    } catch (e) {}
+function saveHistory(rows = entries) {
+    if (!historyUnreadable) {
+        try {
+            ensureDir(STATIONS_DIR);
+            if (saveJsonFile(HISTORY_FILE, JSON.stringify(rows.slice(0, MAX_HISTORY_ENTRIES), null, 2))) return true;
+        } catch (e) {}
+    }
+    window.NotifyOthers('notify', 'Could not save History. Check folder permissions and free space.');
+    return false;
+}
+
+function replaceHistory(rows) {
+    if (!saveHistory(rows)) return false;
+    entries = rows;
+    lastKey = rows.length ? entryKey(rows[0].artist, rows[0].title) : '';
+    focusedSong = null;
+    hotIdx = hotSpIdx = hotYtIdx = -1;
+    scrollY = 0;
+    rebuildPlayCounts();
+    repaintAll();
+    return true;
+}
+
+function clearHistory() {
+    const previous = entries;
+    if (!previous.length || !replaceHistory([])) return false;
+    clearedHistory = previous;
+    window.NotifyOthers('notify', 'History cleared. Right-click History to undo.');
+    return true;
+}
+
+function undoClearHistory() {
+    if (!clearedHistory || !replaceHistory(entries.concat(clearedHistory).slice(0, MAX_HISTORY_ENTRIES))) return false;
+    clearedHistory = null;
+    return true;
 }
 
 function exportHistoryToFile(format) {
@@ -347,7 +381,7 @@ function getRowMetrics(i, visCount) {
     const cx = 8, cy = ry + 4, cw = Math.max(24, ww - (hasScroll ? 22 : 16)), ch = ROW_H - 8;
     const showYt = cw >= scalePx(160);
     const ytW = showYt ? scalePx(30) : 0;
-    const ytH = scalePx(22);
+    const ytH = scalePx(24);
     const ytRect = showYt ? { idx: i, x: cx + cw - ytW - 6, y: cy + Math.floor((ch - ytH) / 2), w: ytW, h: ytH } : null;
     const spW = cw >= scalePx(275) ? scalePx(62) : scalePx(30);
     const spRight = ytRect ? ytRect.x - scalePx(4) : cx + cw - 6;
@@ -520,6 +554,7 @@ function drawEntry(gr, vis, i, isHot) {
     if (isWatched) gr.FillSolidRect(cx, cy, 3, ch, THEME.amber);
     else if (isTop) gr.FillSolidRect(cx, cy, 3, ch, THEME.accent);
 
+    if (focusedSong === e) gr.DrawRect(cx + 2, cy + 2, cw - 5, ch - 5, scalePx(2), THEME.accent);
     const timeW = scalePx(40);
     const cntLabel = plays > 1 ? ('\u00D7' + plays) : '';
     const cntW = cntLabel ? scalePx(26) : 0;
@@ -633,6 +668,16 @@ function lookupHistorySpotify(idx) {
     return ok;
 }
 
+function historyTip(text) {
+    if (tipLabel === text) return;
+    tipLabel = text;
+    try {
+        if (!actionTip) actionTip = window.CreateTooltip();
+        if (text) { actionTip.Text = text; actionTip.Activate(); }
+        else actionTip.Deactivate();
+    } catch (e) {}
+}
+
 function on_mouse_move(x, y) {
     if (panelScroll.move(x, y)) return;
     lastMouseX = x;
@@ -640,9 +685,13 @@ function on_mouse_move(x, y) {
     const inExp = inExportRect(x, y);
     const inWat = inWatchRect(x, y);
     const inCh = inChartsRect(x, y);
-    const spI = ytIdxAt(x, y, true);
-    const ytI = ytIdxAt(x, y);
     const idx = rowAt(y);
+    const metrics = !chartsMode && idx >= 0 ? getRowMetrics(idx) : null;
+    const hit = r => r && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+    const spI = metrics && hit(metrics.spRect) ? idx : -1;
+    const ytI = metrics && hit(metrics.ytRect) ? idx : -1;
+    historyTip(spI >= 0 ? (spotifyTrackUrl(getVisibleEntries()[idx].spotifyUrl) ? 'Open track on Spotify' : 'Search Spotify by artist and title') :
+        (ytI >= 0 ? 'Search YouTube' : ''));
     if (inExp !== hotExport || inWat !== hotWatch || inCh !== hotCharts || spI !== hotSpIdx || ytI !== hotYtIdx || idx !== hotIdx) {
         hotExport = inExp;
         hotWatch = inWat;
@@ -656,6 +705,7 @@ function on_mouse_move(x, y) {
 }
 
 function on_mouse_leave() {
+    historyTip('');
     panelScroll.up();
     lastMouseX = -1;
     lastMouseY = -1;
@@ -733,14 +783,37 @@ function on_mouse_lbtn_up(x, y) {
     }
 }
 
+// Keep focus attached to the song if a new recognition arrives.
+function on_key_down(key) {
+    if (chartsMode) return;
+    const rows = getVisibleEntries();
+    if (!rows.length) return;
+    let index = rows.indexOf(focusedSong);
+    if (key === 27) { focusedSong = null; repaintAll(); return; }
+    if (key === 13 || key === 83 || key === 89) {
+        if (index < 0) return;
+        if (key === 89) lookupHistoryYouTube(index);
+        else lookupHistorySpotify(index);
+        return;
+    }
+    if (key === 36) index = 0;
+    else if (key === 35) index = rows.length - 1;
+    else if (key === 38 || key === 40) index = Math.max(0, Math.min(rows.length - 1, index + (key === 40 ? 1 : -1)));
+    else return;
+    focusedSong = rows[index];
+    const height = Math.max(ROW_H, wh - LIST_TOP);
+    scrollY = Math.max((index + 1) * ROW_H - height, Math.min(scrollY, index * ROW_H));
+    clampScroll();
+    repaintAll();
+}
+
 function on_mouse_wheel(step) {
     const before = scrollY;
     scrollY -= step * ROW_H;
     clampScroll();
     if (scrollY === before) return;
     if (lastMouseY >= 0) {
-        hotIdx = rowAt(lastMouseY);
-        hotYtIdx = ytIdxAt(lastMouseX, lastMouseY);
+        on_mouse_move(lastMouseX, lastMouseY);
     }
     repaintAll();
 }
@@ -766,7 +839,8 @@ function on_mouse_rbtn_up(x, y) {
     m.AppendMenuItem(0, 5, 'Export Track History (.txt)');
     m.AppendMenuItem(0, 6, 'Export Track History (.csv)');
     m.AppendMenuItem(0x800, 0, '');
-    m.AppendMenuItem(0, 2, 'Clear History');
+    if (clearedHistory) m.AppendMenuItem(0, 14, 'Undo Clear History');
+    m.AppendMenuItem(entries.length ? 0 : 1, 2, 'Clear History');
     m.AppendMenuItem(0, 3, 'Configure History Panel...');
     m.show(x, y, '', (c) => {
     if (c === 1 && row) {
@@ -803,11 +877,9 @@ function on_mouse_rbtn_up(x, y) {
     } else if (c === 6) {
         exportHistoryToFile('csv');
     } else if (c === 2) {
-        entries = [];
-        rebuildPlayCounts();
-        lastKey = '';
-        saveHistory();
-        repaintAll();
+        clearHistory();
+    } else if (c === 14) {
+        undoClearHistory();
     } else if (c === 3) {
         window.ShowConfigure();
     }

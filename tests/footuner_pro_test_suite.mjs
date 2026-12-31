@@ -5376,7 +5376,7 @@ test('A better stream must be the same station, the same address and clearly bet
     const a = { name: 'Mix', url: 'https://x.example/mixtape2', bitrate: '128', format: 'MP3' };
     assert.equal(pick(a, [{ name: 'Mix', url: 'https://x.example/mixtape27', bitrate: 320, codec: 'MP3' }]), '');
     const k = { name: 'KEXP', url: 'https://kexp.example.com/kexp64.aac', bitrate: '64', format: 'AAC' };
-    assert.equal(pick(k, [{ name: 'KEXP', url: 'https://kexp.example.com/kexp160.aac', bitrate: 160, codec: 'AAC' }]), 'https://kexp.example.com/kexp160.aac');
+    assert.equal(pick(k, [{ name: 'KEXP', url: 'https://kexp.example.com/kexp160.aac', bitrate: 160, codec: 'AAC' }]), '', 'bare station numbers are ambiguous');
     vm.runInContext(`FT_PRO.saveCatalog([{ name: 'Other', url: '${hifi.url_resolved}' }])`, env.ctx);
     assert.equal(pick(inter, [hifi]), '', 'already saved');
 });
@@ -5590,9 +5590,9 @@ test('Presets: every slot can be reached at any width, a full dock is not overwr
 test('Presets follow their station when its address changes', () => {
     const env = createProSandbox({ width: 1480, height: 118 });
     env.sandbox.include(PRO_JS('presets'));
-    vm.runInContext(`presets.fill(null); presets[0] = { name: 'Mine', url: 'https://a.example/lo.mp3', m3u8: 'D:\\\\a.m3u8', logo: '' };
-        FT_PRO.saveCatalog([{ name: 'A', url: 'https://a.example/hi.aac', m3u8: 'D:\\\\a.m3u8', logo: '' }]); on_notify_data('footuner_reload_stations', '1');`, env.ctx);
-    assert.equal(vm.runInContext('presets[0].url', env.ctx), 'https://a.example/hi.aac');
+    vm.runInContext(`presets.fill(null); presets[0] = { name: 'Mine', url: 'https://a.example/live-lofi.mp3', m3u8: 'D:\\\\a.m3u8', logo: '' };
+        FT_PRO.saveCatalog([{ name: 'A', url: 'https://a.example/live-hifi.aac', m3u8: 'D:\\\\a.m3u8', logo: '' }]); on_notify_data('footuner_reload_stations', '1');`, env.ctx);
+    assert.equal(vm.runInContext('presets[0].url', env.ctx), 'https://a.example/live-hifi.aac');
     assert.equal(vm.runInContext('presets[0].name', env.ctx), 'Mine');
 });
 
@@ -5749,12 +5749,12 @@ test('A station file that cannot be written never points to another address than
         FT_PRO.saveCatalog([]); FT_PRO.addDirectStation({ name: 'A', url: 'https://a.example/x' }, false);`, env.ctx);
     const st = () => JSON.parse(vm.runInContext('JSON.stringify(FT_PRO.loadCatalog(true)[0])', env.ctx));
     assert.equal(st().m3u8, '');
-    vm.runInContext(`FT_PRO.saveCatalog([{ name: 'A', url: 'https://a.example/lo.mp3', bitrate: '128', format: 'MP3', m3u8: 'D:\\\\direct\\\\a.m3u8', better: { url: 'https://a.example/hi.aac', bitrate: '192', format: 'AAC' } }]);
+    vm.runInContext(`FT_PRO.saveCatalog([{ name: 'A', url: 'https://a.example/live-lofi.mp3', bitrate: '128', format: 'MP3', m3u8: 'D:\\\\direct\\\\a.m3u8', better: { url: 'https://a.example/live-hifi.aac', bitrate: '192', format: 'AAC' } }]);
         FT_PRO.playStation(FT_PRO.loadCatalog()[0]);`, env.ctx);
-    assert.equal(st().url, 'https://a.example/hi.aac');
+    assert.equal(st().url, 'https://a.example/live-hifi.aac');
     assert.equal(st().m3u8, '', 'plays the address itself');
     vm.runInContext(`FT_PRO.saveCatalog([{ ...FT_PRO.loadCatalog()[0], m3u8: 'D:\\\\direct\\\\a.m3u8' }]); FT_PRO.keepPicked(FT_PRO.loadCatalog()[0]);`, env.ctx);
-    assert.equal(st().url, 'https://a.example/lo.mp3');
+    assert.equal(st().url, 'https://a.example/live-lofi.mp3');
     assert.equal(st().m3u8, '');
 });
 
@@ -6049,4 +6049,34 @@ test('History clear commits before changing the view and undo preserves newer so
     assert.equal(run('clearHistory();entries.length'),0);
     assert.equal(run("recordTrackEntry('B','Two','FM');undoClearHistory();entries.map(e=>e.title).join()"),'Two,One');
     assert.equal(run('undoClearHistory();entries.length'),2);
+});
+
+test('Saved locks reject queued upgrades and backup searches',()=>{
+    const e=createProSandbox(); e.sandbox.include(path.join(ROOT,THEME_JS));
+    const p=vm.runInContext('FT_PRO',e.ctx);
+    const station={name:'Channel',url:'https://r.example/fm-128.mp3',format:'MP3',bitrate:128,better:{url:'https://r.example/fm-320.mp3',format:'MP3',bitrate:320}};
+    assert.ok(p.saveCatalog([station]));
+    assert.ok(p.updateStationOptions(station,{lockStream:true,disableReconnect:true}));
+    const saved=p.loadCatalog(true)[0];
+    assert.ok(saved.lockStream && saved.disableReconnect && !saved.better);
+    let url=null;
+    p.findBackupUrl(station,u=>url=u);
+    assert.equal(url,'');
+    p.playStation(station);
+    assert.equal(p.loadCatalog(true)[0].url,station.url);
+});
+test('History keyboard follows a song across new arrivals',()=>{
+    const {run,sandbox,metrics}=historyPanel();
+    run("entries=[];recordTrackEntry('AB','Song','Radio')");
+    sandbox.on_key_down(40);
+    run("recordTrackEntry('CD','New','Radio')");
+    sandbox.on_key_down(13);
+    assert.equal(metrics.utilsRunCalls.at(-1),'https://open.spotify.com/search/AB%20Song');
+});
+test('Resume label, low-data ordering and station filter invalidation',()=>{
+    const {env,click,run}=scanFixture(['https://one.example/live','https://two.example/live']);
+    click();click();env.runPaint();
+    assert.ok(env.drawnTexts.includes('RESUME'));
+    assert.equal(run("lowDataFirst=true; radioResults([{bitrate:0},{bitrate:320},{bitrate:64}])[0].bitrate"),64);
+    assert.equal(run("setQuery('radio 0');allStations[0].name='Other';applyFilter();filteredStations.length"),0);
 });

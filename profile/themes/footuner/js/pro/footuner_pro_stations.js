@@ -91,8 +91,12 @@ function getLiveTrackFor(station) {
 const liveSeen = new Map();
 const LIVE_TTL = 120000, LIVE_LIMIT = 512;
 let lightScan = window.GetProperty('ft_light_scan', false);
+let lowDataFirst = window.GetProperty('ft_low_data_first', false);
 let qualityFirst = window.GetProperty('ft_quality_first', false);
-let unfinishedScan = null;
+let unfinishedScan = null, unfinishedQuery = '';
+function canResumeScan() {
+    return !scanActive && unfinishedScan && unfinishedScan.size && filterQuery.trim().toLowerCase() === unfinishedQuery;
+}
 let scanOffset = 0, keyRow = -1, scanPlan = null, planSource = null;
 const cacheProperty = 'ft_recent_live_v1';
 
@@ -238,7 +242,11 @@ function scanLiveDial(full = false) {
     const q = full ? '' : filterQuery.trim().toLowerCase();
     const found = q ? allStations.filter((s) => matchesText(s, q)) : [];
     const source = found.length ? q : allStations;
-    if (planSource !== source || full) unfinishedScan = null;
+    if (planSource !== source || full || unfinishedQuery !== q) {
+        unfinishedScan = null;
+        scanOffset = 0;
+    }
+    unfinishedQuery = q;
     if (planSource !== source) {
         scanPlan = buildScanQueue(found.length ? found : allStations, Infinity);
         planSource = source;
@@ -399,8 +407,14 @@ function reloadStations(force) {
     applyFilter();
 }
 
+const searchLabels = new WeakMap();
 function matchesText(s, q) {
-    return !!((s.name && s.name.toLowerCase().indexOf(q) !== -1) || (s.genre && s.genre.toLowerCase().indexOf(q) !== -1));
+    let label = searchLabels.get(s);
+    if (!label || label.name !== s.name || label.genre !== s.genre) {
+        label = { name: s.name, genre: s.genre, text: String(s.name || '').toLowerCase() + '\n' + String(s.genre || '').toLowerCase() };
+        searchLabels.set(s, label);
+    }
+    return label.text.includes(q);
 }
 
 // A search the user changes starts at the top. Updates in the background call applyFilter and stay where they are.
@@ -672,6 +686,10 @@ function _crbUiMouseUp(x,y){const h=_crbUiHit(x,y);if(!h){_crbUiClose();return t
 function _crbUiWheel(step){const a=_crbUi.levels[_crbUi.levels.length-1],max=Math.max(0,a.items.length-_crbUiMax);a.scroll=Math.max(0,Math.min(max,(a.scroll||0)-(step>0?3:-3)));_crbUi.hover=-1;window.Repaint();return true;}
 // Rank advertised formats on request. Names alone cannot prove two streams are the same station.
 function radioResults(items) {
+    if (lowDataFirst) {
+        const cost = item => Number(item.bitrate) > 0 ? Number(item.bitrate) : Infinity;
+        return items.slice().sort((a,b) => cost(a) - cost(b));
+    }
     if (!qualityFirst) return items;
     const lossless = s => /^(?:flac|alac|wav|pcm)$/i.test(String(s.codec || '')) ? 1 : 0;
     const rate = s => Math.max(0, Number(s.bitrate) || 0);
@@ -692,7 +710,7 @@ function on_size(w, h) {
     clearRect = { x: searchRect.x + searchRect.w - scalePx(28), y: searchRect.y + 3, w: scalePx(24), h: Math.max(16, searchRect.h - 6) };
     const showGroup = ww >= scalePx(172);
     groupBtnRect = { x: ww - inset - (showGroup ? scalePx(42) : 0), y: scalePx(7), w: showGroup ? scalePx(42) : 0, h: scalePx(21) };
-    scanBtnRect = { x: groupBtnRect.x - scalePx(showGroup ? 50 : 46), y: scalePx(7), w: scalePx(46), h: scalePx(21) };
+    scanBtnRect = { x: groupBtnRect.x - scalePx(showGroup ? 60 : 56), y: scalePx(6), w: scalePx(56), h: scalePx(24) };
     clampScroll();
 }
 
@@ -739,7 +757,7 @@ function drawScanButton(gr, hot) {
         scanActive,
         scanActive ? THEME.amber : (hasLive ? THEME.accent : null)
     );
-    gr.GdiDrawText(scanActive ? 'STOP' : 'SCAN', fGroupBtn, scanActive ? THEME.amber : (hasLive || hot ? THEME.textPrimary : THEME.textSecondary), scanBtnRect.x, scanBtnRect.y, scanBtnRect.w, scanBtnRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    gr.GdiDrawText(scanActive ? 'STOP' : canResumeScan() ? 'RESUME' : 'SCAN', fGroupBtn, scanActive ? THEME.amber : (hasLive || hot ? THEME.textPrimary : THEME.textSecondary), scanBtnRect.x, scanBtnRect.y, scanBtnRect.w, scanBtnRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
 function drawGroupButton(gr, hot) {
@@ -1197,6 +1215,8 @@ function _ftStationsBaseMouseRight(x, y) {
         m.AppendMenuItem(0, 1, 'Play "' + st.name + '"');
         m.AppendMenuItem(0, 2, 'Pin to QuickPresets');
         m.AppendMenuItem(0, 6, 'Copy Stream URL');
+        m.AppendMenuItem(st.lockStream ? 8 : 0, 23, 'Lock current address (no upgrades or backups)');
+        m.AppendMenuItem(st.disableReconnect ? 8 : 0, 24, 'Disable reconnect for this station');
         m.AppendMenuItem(0, 16, st.logo ? 'Change station logo...' : 'Set station logo...');
         if (!st.logo) m.AppendMenuItem(0, 19, 'Fetch directory or website icon');
         if (st.logo) m.AppendMenuItem(0, 17, 'Remove station logo');
@@ -1205,7 +1225,7 @@ function _ftStationsBaseMouseRight(x, y) {
     }
     const text = filterQuery.trim().toLowerCase();
     const scanFound = text ? allStations.filter((s) => matchesText(s, text)).length : 0;
-    m.AppendMenuItem(0, 11, scanActive ? 'Stop scan' : (scanFound ? 'Scan the ' + scanFound + ' stations found' : 'Scan Dial (What\'s On Air Now)'));
+    m.AppendMenuItem(0, 11, scanActive ? 'Stop scan' : canResumeScan() ? 'Resume unfinished scan' : (scanFound ? 'Scan the ' + scanFound + ' stations found' : 'Scan Dial (What\'s On Air Now)'));
     if (!scanActive) m.AppendMenuItem(0, 18, 'Scan all eligible stations');
     m.AppendMenuItem(groupMode ? 8 : 0, 7, 'Group Stations by Genre (Collapsible)');
     if (groupMode) {
@@ -1225,11 +1245,17 @@ function _ftStationsBaseMouseRight(x, y) {
     m.AppendMenuItem(0x800, 0, '');
     m.AppendMenuItem(lightScan ? 8 : 0, 21, 'Light scan (12 stations, 2 requests at a time)');
     m.AppendMenuItem(qualityFirst ? 8 : 0, 22, 'Radio Browser: list lossless and high bitrates first');
+    m.AppendMenuItem(lowDataFirst ? 8 : 0, 25, 'Radio Browser: lower bitrates first');
     m.AppendMenuItem(autoLogos ? 8 : 0, 20, 'Fetch missing icons on playback');
     m.AppendMenuItem(0, 5, 'Configure Station Browser...');
     m.show(x, y, '', (choice) => {
     if (choice === 1 && st) playStation(st);
     else if (choice === 2 && st) window.NotifyOthers('footuner_pin_preset', JSON.stringify(st));
+    else if ((choice === 23 || choice === 24) && st) {
+        const key = choice === 23 ? 'lockStream' : 'disableReconnect';
+        if (FT_PRO.updateStationOptions(st, { [key]: !st[key] })) reloadStations(true);
+        else window.NotifyOthers('notify', 'Could not save station preferences');
+    }
     else if (choice === 6 && st) {
         try {
             utils.SetClipboardText(st.url);
@@ -1240,8 +1266,10 @@ function _ftStationsBaseMouseRight(x, y) {
     else if (choice === 21) {
         lightScan = !lightScan;
         window.SetProperty('ft_light_scan', lightScan);
-    } else if (choice === 22) {
-        qualityFirst = !qualityFirst;
+    } else if (choice === 22 || choice === 25) {
+        lowDataFirst = choice === 25 && !lowDataFirst;
+        qualityFirst = choice === 22 && !qualityFirst;
+        window.SetProperty('ft_low_data_first', lowDataFirst);
         window.SetProperty('ft_quality_first', qualityFirst);
     }
     else if (choice === 19 && st) fetchStationLogo(st, true);
