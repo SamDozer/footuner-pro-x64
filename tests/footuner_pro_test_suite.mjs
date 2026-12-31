@@ -5696,11 +5696,11 @@ test('SCAN keeps to the stations a search shows; a song search and "scan all" co
     run(`setQuery('nude')`);
     assert.equal(run('scanLiveDial()'), 24, 'no station has this name: it is a song');
     run('stopScan(false)');
-    // The next press goes on with the next stations, also once a song has been found
+    // Cancelling before any reply leaves this batch unfinished, even if a cached song matches
     run(`rememberLive(liveKeyFor(allStations[3].url), 'Radiohead - Nude', Date.now()); applyFilter()`);
     env.metrics.httpAsyncCalls.length = 0;
     assert.equal(run('scanLiveDial()'), 24);
-    assert.equal(asked(), '24,25,26,27');
+    assert.equal(asked(), '0,1,2,3');
     run('stopScan(false)');
 });
 
@@ -5925,4 +5925,63 @@ test('Uninstall preview leaves settings, untracked files and modified files behi
     assert.equal(fs.realpathSync.native(result.trim()),fs.realpathSync.native(path.join(dir,'foobar2000.exe')));
     for (const rel of files) assert.ok(fs.existsSync(path.join(dir,rel)));
   } finally { fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}); }
+});
+
+test('A rejected temp write never publishes a stale file', () => {
+    const e=createProSandbox(); e.sandbox.include(path.join(ROOT,THEME_JS));
+    const file=dataFile(e,'stations_catalog.json');
+    e.writtenFiles.set(file,'current'); e.writtenFiles.set(file+'.tmp','stale');
+    e.sandbox.utils.WriteTextFile=()=>false;
+    assert.equal(vm.runInContext('FT_PRO',e.ctx).saveJsonFile(file,'new'),false);
+    assert.equal(e.writtenFiles.get(file),'current');
+});
+test('A failed fallback save puts the playlist back and sends no reload', () => {
+    const e=createProSandbox(); e.sandbox.include(path.join(ROOT,THEME_JS));
+    const p=vm.runInContext('FT_PRO',e.ctx);
+    const station={url:'https://r.example/new',name:'FM',m3u8:dataFile(e,'x.m3u8'),picked:{url:'https://r.example/old'}};
+    assert.ok(p.saveCatalog([station]));
+    const write=e.sandbox.utils.WriteTextFile;
+    e.sandbox.utils.WriteTextFile=(f,...args)=>f===station.m3u8 && write(f,...args);
+    e.metrics.notifyCalls.length=0;
+    p.keepPicked(station);
+    assert.ok(e.writtenFiles.get(station.m3u8).includes(station.url));
+    assert.ok(!e.metrics.notifyCalls.some(c=>c.name==='footuner_reload_stations'));
+});
+test('Automatic preset sync keeps the saved logo on write failure',()=>{
+    const e=createProSandbox(); e.sandbox.include(PRO_JS('presets'));
+    vm.runInContext("presets[0]={url:'https://r.example/a',logo:'old'}; FT_PRO.saveCatalog([{...presets[0],logo:'new'}])",e.ctx);
+    e.sandbox.utils.WriteTextFile=()=>false;
+    assert.equal(vm.runInContext('syncPresetLogos(true);presets[0].logo',e.ctx),'old');
+    assert.ok(e.metrics.notifyCalls.some(c=>c.name==='notify'));
+});
+test('Both directory replies count regardless of response order',()=>{
+    for(const pair of [[0,320],[192,320],[320,192],[320,0]]) {
+        const e=createProSandbox({httpHandler:()=>{const bitrate=pair.shift();return {status:200,responseText:JSON.stringify(bitrate?[{name:'FM',url:'https://r.example/live-'+bitrate+'.mp3',codec:'MP3',bitrate}]:[])};}});
+        e.sandbox.include(path.join(ROOT,THEME_JS));
+        vm.runInContext("FT_PRO.saveCatalog([]);FT_PRO.addDirectStation({name:'FM',url:'https://r.example/live-128.mp3',format:'MP3',bitrate:'128'},false,()=>{})",e.ctx);
+        assert.equal(vm.runInContext('FT_PRO.loadCatalog(true)[0].better.bitrate',e.ctx),'320');
+    }
+});
+test('Resume retries outstanding requests, including out of order replies',()=>{
+    const {env,run,reply}=scanFixture(Array.from({length:25},(_,i)=>'https://s'+i+'.example/live'));
+    run('scanLiveDial()'); reply(2,{artist:'A',title:'B'});
+    run('stopScan(false)');env.metrics.httpAsyncCalls.length=0;
+    assert.equal(run('scanLiveDial()'),23);
+    assert.deepEqual(env.metrics.httpAsyncCalls.map(c=>c.url.split('.')[0]),['https://s0','https://s1','https://s3','https://s4']);
+});
+test('History Spotify opens a known track, searches older songs and follows the pressed entry',()=>{
+    for(const width of [210,340,520]){
+        const e=createProSandbox({width,height:420,enableUtilsRun:true});
+        e.sandbox.include(PRO_JS('history'));e.sandbox.on_size(width,420);
+        const run=code=>vm.runInContext(code,e.ctx);
+        const add=(title,spotifyUrl)=>e.sandbox.on_notify_data('footuner_identified_track',JSON.stringify({artist:'Rush',title,spotifyUrl}));
+        const hit=()=>{const r=run('getRowMetrics(0).spRect');assert.ok(r && r.x>=0 && r.x+r.w<=width);return [r.x+2,r.y+2];};
+        const url='https://open.spotify.com/track/0123456789ABCDEFGHIJKL';
+        add('Time',url); e.runPaint();
+        assert.ok(e.drawnTexts.some(t=>t==='SP'||t==='Spotify'));
+        const xy=hit(); e.sandbox.on_mouse_lbtn_down(...xy);add('Next','https://example.org/fake');e.sandbox.on_mouse_lbtn_up(...xy);
+        assert.equal(e.metrics.utilsRunCalls.at(-1),url);
+        e.sandbox.on_mouse_lbtn_down(...hit());e.sandbox.on_mouse_lbtn_up(...hit());
+        assert.equal(e.metrics.utilsRunCalls.at(-1),'https://open.spotify.com/search/Rush%20Next');
+    }
 });
