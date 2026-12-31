@@ -6080,3 +6080,40 @@ test('Resume label, low-data ordering and station filter invalidation',()=>{
     assert.equal(run("lowDataFirst=true; radioResults([{bitrate:0},{bitrate:320},{bitrate:64}])[0].bitrate"),64);
     assert.equal(run("setQuery('radio 0');allStations[0].name='Other';applyFilter();filteredStations.length"),0);
 });
+
+test('Two generations recover a catalog when primary and newest backup are damaged',()=>{
+    const e=createProSandbox();e.sandbox.include(path.join(ROOT,THEME_JS));
+    const p=vm.runInContext('FT_PRO',e.ctx);
+    const file=dataFile(e,'stations_catalog.json');
+    for (const name of ['first','second','third']) assert.ok(p.saveCatalog([{name,url:'https://station.example/fm'}]));
+    e.writtenFiles.set(file,'{');
+    e.writtenFiles.set(file+'.bak','{');
+    assert.equal(p.loadCatalog(true)[0].name,'first');
+    assert.equal(JSON.parse(e.writtenFiles.get(file)).stations[0].name,'first');
+});
+test('Manual quality lookup coalesces requests and locks a restored address',()=>{
+    const e=createProSandbox({deferAsyncCallbacks:true});e.sandbox.include(path.join(ROOT,THEME_JS));
+    const p=vm.runInContext("function on_http_request_done(){};FT_PRO",e.ctx);
+    const st={name:'Stream',url:'https://a.example/radio-hifi.mp3',format:'MP3',bitrate:320};
+    p.saveCatalog([st]);
+    p.checkStationQuality(st);p.checkStationQuality(st);
+    assert.equal(e.metrics.httpAsyncCalls.length,2);
+    const flac='https://a.example/radio-hifi.flac';
+    for(const req of e.metrics.httpAsyncCalls)p.handlePlaylistHttpDone(req.taskId,true,JSON.stringify([{name:'Stream',url:flac,codec:'FLAC',bitrate:950}]),200);
+    assert.equal(p.loadCatalog(true)[0].better.url,flac);
+    p.playStation(st);
+    assert.ok(p.keepPicked(p.loadCatalog(true)[0],true));
+    assert.equal(p.loadCatalog(true)[0].url,st.url);
+    assert.equal(p.loadCatalog(true)[0].lockStream,true);
+});
+test('Diagnostics keep bounded timings and omit stream addresses',()=>{
+    const {p,run,playing}=backupFixture([{Path:'http://a.example/1'}]);
+    for(let i=0;i<105;i++){
+        run("receiveTuneStatus({id:'q',state:'connecting',key:FT_PRO.shortUrlHash('http://a.example/1')})");
+        playing('http://a.example/1');p.on_playback_time(1);
+    }
+    assert.equal(run('playbackStats.delays.length'),100);
+    assert.doesNotMatch(run('playbackReport()'),/http|example/);
+    assert.match(run('playbackReport()'),/95th percentile/);
+    p.on_script_unload();
+});

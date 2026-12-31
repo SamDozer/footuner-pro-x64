@@ -472,6 +472,11 @@ const FT_PRO = (function () {
             if (utils.WriteTextFile(tmp, text, false) === false ||
                 !fso.FileExists(tmp) || !fso.GetFile(tmp).Size) return false;
             if (fso.FileExists(filePath)) {
+                // Rotate by rename so large catalogs need only one full backup copy.
+                if (fso.FileExists(bak)) {
+                    if (fso.FileExists(bak + '.2')) fso.DeleteFile(bak + '.2', true);
+                    fso.MoveFile(bak, bak + '.2');
+                }
                 fso.CopyFile(filePath, bak, true);
                 fso.DeleteFile(filePath, true);
                 removed = true;
@@ -509,10 +514,12 @@ const FT_PRO = (function () {
             }
             sharedFso().CopyFile(filePath, filePath + '.damaged-' + Date.now(), true);
         }
-        if (utils.FileTest(bak, 'e')) {
-            const data = parseJsonFile(bak, isValid);
+        for (const snapshot of [bak, bak + '.2']) {
+            if (!utils.FileTest(snapshot, 'e')) continue;
+            const data = parseJsonFile(snapshot, isValid);
             if (data) {
-                sharedFso().CopyFile(bak, filePath, true);
+                sharedFso().CopyFile(snapshot, filePath, true);
+                if (snapshot !== bak) sharedFso().CopyFile(snapshot, bak, true);
                 console.log('FooTuner: restored ' + filePath + ' from its backup');
                 return data;
             }
@@ -875,6 +882,7 @@ const FT_PRO = (function () {
     function playStation(station, retry, backupUrl) {
         if (!station) return;
         if (retry !== true) station = useBetterStream(station);
+        else if (backupUrl && (savedStation(station.url, station.m3u8) || station).lockStream) backupUrl = '';
         const playKey = normUrl(station.url || station.m3u8);
         if (!playKey) return;
         const now = Date.now();
@@ -1064,7 +1072,7 @@ const FT_PRO = (function () {
                 if (channel(url) !== channel(station.url)) continue;
                 // A numbered mount on the same server may be an entirely different channel.
                 if (alternative.split('/')[0] === original.split('/')[0] &&
-                    /\d/.test(original.slice(original.indexOf('/'))) &&
+                    /\d/.test(original.slice(original.indexOf('/')).replace(/\.[a-z0-9]+$/i, '')) &&
                     !sameChannel(station, { url, bitrate: r.bitrate })) continue;
                 return url;
             }
@@ -1072,12 +1080,13 @@ const FT_PRO = (function () {
         return '';
     }
 
-    // Quality on the MP3 scale, or 0 when it is unknown. The newer codecs sound better at the same bitrate.
+    // Directory metadata ranks candidates, never promises perceived sound quality.
+    // Prefer an explicitly lossless format; otherwise compare declared bitrates.
     function streamScore(codec, bitrate) {
         const c = String(codec || '').trim();
         const rate = parseInt(bitrate, 10) || 0;
         if (rate < 16 || rate > 1500 || !/^(?:mp3|aac\+?|he-?aac|ogg|vorbis|opus|flac)$/i.test(c)) return 0;
-        return /^mp3$/i.test(c) ? rate : rate * 1.3;
+        return /^flac$/i.test(c) ? 2000 + rate : rate;
     }
 
     // Only strip an explicit final encoding/quality suffix. Path case, host, port,
@@ -1106,7 +1115,9 @@ const FT_PRO = (function () {
         const site = siteOf(station.url);
         const stem = streamStem(station.url, station.bitrate);
         let best = null;
-        let top = streamScore(station.format, station.bitrate) * 1.25;
+        const current = streamScore(station.format, station.bitrate);
+        if (current >= 2000) return null;
+        let top = current * 1.25;
         if (station.lockStream || hasVolatileAuthToken(station.url) || !name || !site || !stem || !top || !Array.isArray(results)) return null;
         for (const r of results) {
             if (!r || Number(r.hls) || plainName(r.name) !== name) continue;
@@ -1122,16 +1133,25 @@ const FT_PRO = (function () {
 
     // Calls done(better or null) within 10 seconds. The station is already saved and playing by then. Both Radio
     // Browser servers are asked at once, because one of them sometimes hangs.
-    function findBetterStream(station, done) {
+    const qualityRequests = new Map();
+    function findBetterStream(station, done, manual = false) {
+        const key = stationKey(station.url);
+        const pending = qualityRequests.get(key);
+        if (pending) { pending.push(done); return; }
+        // Keep automatic work bounded per JSplitter panel. Playback never waits.
+        if (qualityRequests.size >= 2 || station.lockStream) { done(null); return; }
         const score = streamScore(station.format, station.bitrate);
-        if (!station.name || !score || score >= 256 || hasVolatileAuthToken(station.url)) { done(null); return; }
+        if (!station.name || !score || score >= 2000 || (!manual && score >= 256) || hasVolatileAuthToken(station.url)) { done(null); return; }
         const cancels = [];
+        const listeners = [done];
+        qualityRequests.set(key, listeners);
         let open = 2, best = null;
         const finish = (better) => {
             open = 0;
             clearTimeout(timer);
             for (const cancel of cancels) if (cancel) cancel();
-            done(better);
+            qualityRequests.delete(key);
+            for (const callback of listeners) callback(better);
         };
         const timer = setTimeout(() => finish(best), 10000);
         for (const server of ['de1', 'fi1']) {
@@ -1151,12 +1171,22 @@ const FT_PRO = (function () {
 
     // Keep a better stream for later, so the search never delays or interrupts what is playing.
     function rememberBetterStream(key, better) {
-        if (!better) return;
+        if (!better) return false;
         const list = loadCatalog(true).slice();
         const i = list.findIndex(s => s && stationKey(s.url) === key);
         if (i < 0 || list[i].picked || list[i].lockStream || !sameChannel(list[i], better)) return;
         list[i] = { ...list[i], better };
-        saveCatalog(list);
+        return saveCatalog(list);
+    }
+
+    function checkStationQuality(station) {
+        findBetterStream(station, better => {
+            if (!better) { tellUser('No verified higher-quality alternative found'); return; }
+            if (rememberBetterStream(stationKey(station.url), better)) {
+                tellUser('Next start: ' + better.format + ' ' + better.bitrate + ' kbps');
+                window.NotifyOthers('footuner_reload_stations', '1');
+            } else tellUser('Could not save alternative. Check the station and its lock.');
+        }, true);
     }
 
     function updateStationOptions(station, options) {
@@ -1202,12 +1232,13 @@ const FT_PRO = (function () {
     }
 
     // The better stream failed and the address the user picked works: go back to it.
-    function keepPicked(station) {
+    function keepPicked(station, lockOriginal = false) {
         const list = loadCatalog(true).slice();
         const i = list.findIndex(s => s && s.picked && stationKey(s.url) === stationKey(station.url));
         if (i < 0) return;
         const back = { ...list[i], ...list[i].picked };
         delete back.picked;
+        if (lockOriginal) back.lockStream = true;
         const previous = list[i];
         const written = writeStationFile(back.m3u8, back.name, back.url);
         if (!written) back.m3u8 = '';
@@ -1219,6 +1250,7 @@ const FT_PRO = (function () {
         }
         window.SetProperty('ft_backup_item', previous.url);
         try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
+        return true;
     }
 
     // False when the file could not be written. It may then hold an older address, so the station must not refer to it:
@@ -2582,7 +2614,7 @@ const FT_PRO = (function () {
         evalTF, APP_VERSION, GITHUB_REPO, compareSemver,
         USER_DATA_DIR, STATIONS_DIR, CATALOG_PATH, WISHLIST_PATH, ARTIST_CACHE_DIR, MASTER_M3U_PATH, LYRICS_DIR,
         loadWatchlist, saveWatchlist, addWatchEntry, removeWatchEntry, matchWatchlist,
-        loadCatalog, saveCatalog, updateStationOptions, findStation, shortUrlHash, playStation, stopPlayback, noteBackup, dropBackupItem, pickBackupUrl, findBackupUrl, pickBetterStream, keepPicked, nameRadioItems, unnamedStreams, stationKey, savedStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
+        loadCatalog, saveCatalog, updateStationOptions, checkStationQuality, findStation, shortUrlHash, playStation, stopPlayback, noteBackup, dropBackupItem, pickBackupUrl, findBackupUrl, pickBetterStream, keepPicked, nameRadioItems, unnamedStreams, stationKey, savedStation, addPlaylistFileNative, openAddedStation, handleLocationsAdded,
         urlsMatch, initialsFromName, colorFromString, ensureDir, sanitizeFilename, cleanRadioMeta,
         openUrlExternal, youtubeSearchUrl, spotifySearchUrl, openSpotifySearch, splitIcyArtistTitle, formatSampleRate, deriveStationNameFromUrl,
         useLegacyProbe, requestDirectoryTune, getPlaylistText, handlePlaylistHttpDone, addDirectStation, parseStreamUrlList, addDirectStationsBulk, cancelPlaylists, hasVolatileAuthToken, exportCatalogToM3u, exportCatalogToCsv, parseM3uText, parseCsvText, importStationsFromFile,

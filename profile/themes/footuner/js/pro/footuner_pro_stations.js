@@ -1215,6 +1215,8 @@ function _ftStationsBaseMouseRight(x, y) {
         m.AppendMenuItem(0, 1, 'Play "' + st.name + '"');
         m.AppendMenuItem(0, 2, 'Pin to QuickPresets');
         m.AppendMenuItem(0, 6, 'Copy Stream URL');
+        if (st.picked) m.AppendMenuItem(0, 27, 'Restore and lock original address');
+        else if (!st.lockStream && st.bitrate && st.format) m.AppendMenuItem(0, 26, 'Check for higher quality on next play');
         m.AppendMenuItem(st.lockStream ? 8 : 0, 23, 'Lock current address (no upgrades or backups)');
         m.AppendMenuItem(st.disableReconnect ? 8 : 0, 24, 'Disable reconnect for this station');
         m.AppendMenuItem(0, 16, st.logo ? 'Change station logo...' : 'Set station logo...');
@@ -1251,6 +1253,8 @@ function _ftStationsBaseMouseRight(x, y) {
     m.show(x, y, '', (choice) => {
     if (choice === 1 && st) playStation(st);
     else if (choice === 2 && st) window.NotifyOthers('footuner_pin_preset', JSON.stringify(st));
+    else if (choice === 26 && st) FT_PRO.checkStationQuality(st);
+    else if (choice === 27 && st && FT_PRO.keepPicked(st, true)) reloadStations(true);
     else if ((choice === 23 || choice === 24) && st) {
         const key = choice === 23 ? 'lockStream' : 'disableReconnect';
         if (FT_PRO.updateStationOptions(st, { [key]: !st[key] })) reloadStations(true);
