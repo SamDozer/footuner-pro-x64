@@ -23,3 +23,14 @@ jobs:
 
       - name: Verify FCL layout generator reproduces valid FCL
         run: node tools/build_footuner_pro_layout.mjs
+
+      - name: Build Windows review installer
+        shell: powershell
+        run: .\tools\build_release.ps1 -Version HEAD -OutDir "$env:RUNNER_TEMP\footuner"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FooTuner-Windows-review
+          path: ${{ runner.temp }}/footuner/
+          if-no-files-found: error
+          retention-days: 14

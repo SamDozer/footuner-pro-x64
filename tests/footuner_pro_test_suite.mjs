@@ -5882,3 +5882,30 @@ test('Portable setup bundles tracked files and validates extraction without laun
     assert.match(fs.readFileSync(path.join(out,'SHA256SUMS.txt'),'utf8'), /FooTuner-Setup\.exe/);
   } finally { fs.rmSync(out, {recursive:true, force:true, maxRetries:5}); }
 });
+
+test('Repair without network preserves station files and only requires the two core components', {skip:process.platform !== 'win32'}, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft upgrade '));
+  try {
+    const write = (rel, value) => {
+      const file = path.join(dir,rel);
+      fs.mkdirSync(path.dirname(file),{recursive:true});
+      fs.writeFileSync(file,value);
+    };
+    // Real x64 PE headers for installer checks only. Never launch the stand-ins.
+    const native = fs.readFileSync(path.join(process.env.SystemRoot,'System32','where.exe'));
+    write('foobar2000.exe',native);
+    write('portable_mode_enabled','');
+    for (const id of ['foo_ui_columns','foo_uie_jsplitter'])
+      write('profile/user-components-x64/'+id+'/'+id+'.dll',native);
+    const files = ['user-data/settings.ini','user-data/stations/stations_catalog.json','user-data/stations/presets.json','profile/config.sqlite'];
+    for (const file of files) write(file,'preserve me');
+    const args = ['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(ROOT,'install.ps1'),'-NonInteractive','-SkipDownloads','-SkipImport','-TargetDir',dir];
+    const ps = (...extra) => execFileSync('powershell',args.concat(extra),{encoding:'utf8',timeout:60000,stdio:'pipe'});
+    ps();
+    assert.ok(fs.existsSync(path.join(dir,'profile/themes/footuner/js/pro/footuner_pro_theme.js')));
+    assert.ok(!fs.existsSync(path.join(dir,'FooTuner.files.json')));
+    for (const file of files) assert.equal(fs.readFileSync(path.join(dir,file),'utf8'),'preserve me');
+    write('profile/user-components-x64/foo_uie_jsplitter/.footuner-files.json','[{"path":"missing.dll"}]');
+    assert.throws(()=>ps(),e=>e.status===1 && /MISSING.*JSplitter/.test(e.stdout));
+  } finally { fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}); }
+});
