@@ -5897,7 +5897,7 @@ test('Repair without network preserves station files and only requires the two c
     write('portable_mode_enabled','');
     for (const id of ['foo_ui_columns','foo_uie_jsplitter'])
       write('profile/user-components-x64/'+id+'/'+id+'.dll',native);
-    const files = ['user-data/settings.ini','user-data/stations/stations_catalog.json','user-data/stations/presets.json','profile/config.sqlite'];
+    const files = ['user-data/settings.ini','user-data/stations/stations_catalog.json','user-data/stations/quickpresets_pro.json','profile/config.sqlite'];
     for (const file of files) write(file,'preserve me');
     const args = ['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(ROOT,'install.ps1'),'-NonInteractive','-SkipDownloads','-SkipImport','-TargetDir',dir];
     const ps = (...extra) => execFileSync('powershell',args.concat(extra),{encoding:'utf8',timeout:60000,stdio:'pipe'});
@@ -5907,5 +5907,22 @@ test('Repair without network preserves station files and only requires the two c
     for (const file of files) assert.equal(fs.readFileSync(path.join(dir,file),'utf8'),'preserve me');
     write('profile/user-components-x64/foo_uie_jsplitter/.footuner-files.json','[{"path":"missing.dll"}]');
     assert.throws(()=>ps(),e=>e.status===1 && /MISSING.*JSplitter/.test(e.stdout));
+  } finally { fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}); }
+});
+
+test('Uninstall preview leaves settings, untracked files and modified files behind', {skip:process.platform !== 'win32'}, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'ft ownership '));
+  try {
+    const files = ['foobar2000.exe','modified.txt','profile/config.sqlite','user-data/stations/quickpresets_pro.json','portable_mode_enabled','personal.txt'];
+    const records = files.map(rel=>{
+      const dst = path.join(dir,rel);
+      fs.mkdirSync(path.dirname(dst),{recursive:true});
+      fs.writeFileSync(dst,rel==='modified.txt'?'changed':'original');
+      return {path:rel.replaceAll('/','\\'),hash:createHash('sha256').update('original').digest('hex')};
+    });
+    fs.writeFileSync(path.join(dir,'FooTuner.files.json'),JSON.stringify({root:dir,id:'a'.repeat(32),files:records.slice(0,-1)}));
+    const result = execFileSync('powershell',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(ROOT,'tools','portable_maintenance.ps1'),'-Directory',dir,'-Preview'],{encoding:'utf8'});
+    assert.equal(result.trim(),path.join(dir,'foobar2000.exe'));
+    for (const rel of files) assert.ok(fs.existsSync(path.join(dir,rel)));
   } finally { fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}); }
 });

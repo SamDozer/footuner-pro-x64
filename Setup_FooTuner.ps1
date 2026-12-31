@@ -866,6 +866,7 @@ $install.Add_Click({
     $script:logPos = 0
     $packVal = $packChoices[$packBox.SelectedIndex].Value
     $psArgs = (Get-SetupArgs $folder $utagBox.Checked $shazamBox.Checked $isNew $packVal $eslBox.Checked $panoBox.Checked)
+    if ($utagBox.Checked) { $psArgs += ' -Utag' }
     $psExe = Join-Path $PSHOME 'powershell.exe'
     $psi = New-InstallProcessStartInfo $psExe $psArgs $script:logFile
     $script:proc = [Diagnostics.Process]::Start($psi)

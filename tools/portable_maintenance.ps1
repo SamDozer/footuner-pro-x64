@@ -26,11 +26,14 @@ function Get-OwnedCandidates($dir) {
 }
 if ($Register) {
     $known = @{}
-    foreach ($record in $old.files) { $known[$record.path] = $true }
+    foreach ($record in $old.files) { $known[$record.path] = $record.hash }
     $files = foreach ($file in Get-OwnedCandidates $root) {
         $rel = $file.FullName.Substring($root.Length + 1)
         if (!$Fresh -and !$known[$rel]) { continue }
-        @{ path = $rel; hash = (Get-FileHash -LiteralPath $file.FullName).Hash }
+        $hash = if ($Fresh -or $rel -match '^profile\\(themes\\footuner\\|layouts\\FooTuner_)') {
+            (Get-FileHash -LiteralPath $file.FullName).Hash
+        } else { $known[$rel] }
+        @{ path = $rel; hash = $hash }
     }
     Copy-Item -LiteralPath $PSCommandPath -Destination $scriptFile -Force
     @{ root = $root; id = $id; files = @($files) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifest -Encoding UTF8

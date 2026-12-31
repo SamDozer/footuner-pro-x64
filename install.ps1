@@ -15,6 +15,7 @@ param(
     [switch]$SkipDownloads,
     [switch]$NonInteractive,
     [switch]$Shazam,      # install shazamio without asking (the setup window's checkbox)
+    [switch]$Utag,        # opt into the extra station directory plugin
     [switch]$SkipUtag,    # leave out the optional foo_utag station search
     [switch]$DetectOnly,  # print the foobar2000 folder setup would use, and change nothing
     [string]$NewPortableDir = '',  # install the official foobar2000 here as a portable copy, then FooTuner into it
@@ -263,7 +264,8 @@ function Install-GitHubComponent {
         $inventory = foreach ($item in Get-ChildItem -LiteralPath $tmpBase) {
             if ($item.Name -in @('x64','arm64')) { continue }
             Copy-Item -LiteralPath $item.FullName -Destination $destDir -Recurse -Force
-            foreach ($file in Get-ChildItem -LiteralPath $item.FullName -File -Recurse) {
+            $files = if ($item.PSIsContainer) { Get-ChildItem -LiteralPath $item.FullName -File -Recurse } else { $item }
+            foreach ($file in $files) {
                 @{ path = $file.FullName.Substring($tmpBase.Length + 1) }
             }
         }
@@ -353,6 +355,10 @@ if (-not $SkipImport) {
     }
 }
 
+if (Get-Process foobar2000 -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($_.Path -ieq $fbExe) }) {
+    throw 'Close the selected player and retry. Setup cannot safely replace active plugins.'
+}
+
 # Auto-install missing x64 components from official GitHub Releases
 $compRoot = Join-Path $profileDir 'user-components-x64'
 New-Item -ItemType Directory -Path $compRoot -Force | Out-Null
@@ -375,7 +381,7 @@ if ($ESLyric) {
     }
 }
 $allReady = $true
-if ($SkipUtag) { $components = @($components | Where-Object { $_.Id -ne 'foo_utag' }) }
+if ($SkipUtag -or -not $Utag) { $components = @($components | Where-Object { $_.Id -ne 'foo_utag' }) }
 foreach ($c in $components) {
     try {
     $ok = Install-GitHubComponent -Id $c.Id -DisplayName $c.Name -Repo $c.Repo -PageUrl $c.Page -FallbackUrl $c.Fallback -CompRoot $compRoot
@@ -394,7 +400,7 @@ foreach ($c in $components) {
 
 if (-not $allReady) {
     Write-Host "`n[!] One or more components could not be downloaded automatically (check internet connection)." -ForegroundColor Yellow
-    Write-Host "    Download them manually from the links above, then double-click Setup_FooTuner.bat again."
+    Write-Host "    Run Setup again and select Update / repair existing for this folder: $fbDir"
     exit 1
 }
 
