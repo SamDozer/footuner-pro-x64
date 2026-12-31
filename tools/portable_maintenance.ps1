@@ -10,7 +10,7 @@ if ($Fresh -and $Register) {
 } else {
     $old = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
     $id = $old.id
-    if ($id -notmatch '^[a-f0-9]{32}$' -or $old.root -ine $root) { throw 'Installation record does not match this folder.' }
+    if ($id -notmatch '^[a-f0-9]{32}$' -or (Get-Item -LiteralPath $old.root -Force).FullName.TrimEnd('\') -ine $root) { throw 'Installation record does not match this folder.' }
 }
 $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FooTuner-$id"
 

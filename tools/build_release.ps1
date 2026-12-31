@@ -55,8 +55,8 @@ finally { $archive.Dispose() }
 
 # Same tracked payload as the archive, with no third-party binaries added.
 $bundle = Join-Path $OutDir 'FooTuner-Setup.exe'
-$bundleArgs = @($cscArgs | Where-Object { $_ -notlike '/out:*' })
-$bundleArgs += @('/define:BUNDLE', "/r:$([IO.Compression.ZipArchive].Assembly.Location)", "/r:$([IO.Compression.ZipFile].Assembly.Location)", "/out:$bundle", "/resource:$zip,FooTuner.zip")
+$bundleArgs = @($cscArgs | Where-Object { $_ -notlike '/out:*' -and $_ -notlike '*.cs' })
+$bundleArgs += @('/define:BUNDLE', "/r:$([IO.Compression.ZipArchive].Assembly.Location)", "/r:$([IO.Compression.ZipFile].Assembly.Location)", "/out:$bundle", "/resource:$zip,FooTuner.zip", (Join-Path $PSScriptRoot 'setup_launcher.cs'))
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" @bundleArgs | ForEach-Object { [Console]::Error.WriteLine($_) }
 if ($LASTEXITCODE -ne 0) { throw 'Could not build the single-file installer' }
 Sign-Setup $bundle

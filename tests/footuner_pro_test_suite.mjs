@@ -5922,7 +5922,7 @@ test('Uninstall preview leaves settings, untracked files and modified files behi
     });
     fs.writeFileSync(path.join(dir,'FooTuner.files.json'),JSON.stringify({root:dir,id:'a'.repeat(32),files:records.slice(0,-1)}));
     const result = execFileSync('powershell',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(ROOT,'tools','portable_maintenance.ps1'),'-Directory',dir,'-Preview'],{encoding:'utf8'});
-    assert.equal(result.trim(),path.join(dir,'foobar2000.exe'));
+    assert.equal(fs.realpathSync.native(result.trim()),fs.realpathSync.native(path.join(dir,'foobar2000.exe')));
     for (const rel of files) assert.ok(fs.existsSync(path.join(dir,rel)));
   } finally { fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}); }
 });
