@@ -5905,6 +5905,16 @@ test('Repair without network preserves station files and only requires the two c
     assert.ok(fs.existsSync(path.join(dir,'profile/themes/footuner/js/pro/footuner_pro_theme.js')));
     assert.ok(!fs.existsSync(path.join(dir,'FooTuner.files.json')));
     for (const file of files) assert.equal(fs.readFileSync(path.join(dir,file),'utf8'),'preserve me');
+    // Force a late layout-copy error after the old script has been replaced.
+    const rel='profile/themes/footuner/js/pro/footuner_pro_theme.js';
+    const layout=path.join(dir,'profile/layouts/FooTuner_Pro_x64.fcl');
+    write(rel,'previous installed script');
+    fs.unlinkSync(layout);
+    fs.mkdirSync(layout);
+    assert.throws(()=>ps(),e=>e.status===1);
+    assert.equal(fs.readFileSync(path.join(dir,rel),'utf8'),'previous installed script');
+    for (const file of files) assert.equal(fs.readFileSync(path.join(dir,file),'utf8'),'preserve me');
+    fs.rmdirSync(layout);
     const inv='profile/user-components-x64/foo_uie_jsplitter/.footuner-files.json';
     const hash=createHash('sha256').update(native).digest('hex');
     write(inv,JSON.stringify([{path:'foo_uie_jsplitter.dll',sha256:hash}]));

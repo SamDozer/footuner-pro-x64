@@ -423,28 +423,67 @@ New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $userDataDir 'stations') -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $profileDir 'lyrics') -Force | Out-Null
 
+# Journal only the package files touched by this invocation. Do not replace an entire
+# user theme directory: personal files and the player's own database are out of scope.
 $srcTheme = Join-Path $SourceRoot 'profile\themes\footuner'
-$dstTheme = Join-Path $profileDir 'themes\footuner'
-if ((Test-Path $srcTheme) -and ([IO.Path]::GetFullPath($srcTheme).TrimEnd('\') -ine [IO.Path]::GetFullPath($dstTheme).TrimEnd('\'))) {
-    Write-Host "[..] Installing FooTuner Pro theme files..." -ForegroundColor Cyan
-    New-Item -ItemType Directory -Path (Split-Path -Parent $dstTheme) -Force | Out-Null
-    Copy-Item -Path $srcTheme -Destination (Split-Path -Parent $dstTheme) -Recurse -Force
-    $themeRoot = (Get-Item -LiteralPath $srcTheme).FullName
-    foreach ($sourceFile in Get-ChildItem -LiteralPath $themeRoot -File -Recurse) {
-        $installedPaths['profile\themes\footuner\' + $sourceFile.FullName.Substring($themeRoot.Length + 1)] = $true
-    }
-}
-
 $dstLayouts = Join-Path $profileDir 'layouts'
 $dstFcl = Join-Path $dstLayouts 'FooTuner_Pro_x64.fcl'
-foreach ($fclName in 'FooTuner_Pro_x64.fcl', 'FooTuner_Pro_x64_ESLyric.fcl', 'FooTuner_Pro_x64_Lyrics.fcl', 'FooTuner_Pro_x64_Recordings.fcl', 'FooTuner_Colors_Slate.fcl', 'FooTuner_Colors_WarmTube.fcl') {
-    $srcFcl = Join-Path $SourceRoot "profile\layouts\$fclName"
-    $outFcl = Join-Path $dstLayouts $fclName
-    if ((Test-Path $srcFcl) -and ([IO.Path]::GetFullPath($srcFcl) -ine [IO.Path]::GetFullPath($outFcl))) {
-        New-Item -ItemType Directory -Path $dstLayouts -Force | Out-Null
-        Copy-Item -Path $srcFcl -Destination $outFcl -Force
-        $installedPaths["profile\layouts\$fclName"] = $true
+$journal = New-Object System.Collections.Stack
+function Install-ProfileFile([string]$Relative) {
+    $source = Join-Path (Join-Path $SourceRoot 'profile') $Relative
+    $target = Join-Path $profileDir $Relative
+    if ([IO.Path]::GetFullPath($source) -ieq [IO.Path]::GetFullPath($target)) { return }
+    $installedPaths["profile\$Relative"] = $true
+    $parent = Split-Path -Parent $target
+    [void][IO.Directory]::CreateDirectory($parent)
+    $expected = Get-FooTunerFileDigest $source
+    $exists = [IO.File]::Exists($target)
+    if ($exists -and (Get-FooTunerFileDigest $target) -eq $expected) { return }
+    $temp = Join-Path $parent ('.ft-' + [guid]::NewGuid().ToString('N'))
+    $backup = $null
+    try {
+        [IO.File]::Copy($source, $temp)
+        if ((Get-FooTunerFileDigest $temp) -ne $expected) { throw "Incomplete copy: $Relative" }
+        if ($exists) {
+            $backup = $temp + '.previous'
+            [IO.File]::Move($target, $backup)
+        }
+        $journal.Push(@{ Target = $target; Backup = $backup; Expected = $expected })
+        [IO.File]::Move($temp, $target)
+    } finally {
+        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
     }
+}
+$themeRoot = (Get-Item -LiteralPath $srcTheme).FullName
+$layoutNames = @('FooTuner_Pro_x64.fcl','FooTuner_Pro_x64_ESLyric.fcl','FooTuner_Pro_x64_Lyrics.fcl','FooTuner_Pro_x64_Recordings.fcl','FooTuner_Colors_Slate.fcl','FooTuner_Colors_WarmTube.fcl')
+if (!(Test-Path -LiteralPath "$themeRoot\js\pro\footuner_pro_theme.js" -PathType Leaf) -or
+    !(Test-Path -LiteralPath "$SourceRoot\profile\layouts\FooTuner_Pro_x64.fcl" -PathType Leaf)) {
+    throw 'Incomplete package. Download the full installer again.'
+}
+try {
+    foreach ($sourceFile in Get-ChildItem -LiteralPath $themeRoot -File -Recurse) {
+        Install-ProfileFile ('themes\footuner\' + $sourceFile.FullName.Substring($themeRoot.Length + 1))
+    }
+    foreach ($name in $layoutNames) {
+        if (Test-Path -LiteralPath "$SourceRoot\profile\layouts\$name" -PathType Leaf) {
+            Install-ProfileFile "layouts\$name"
+        }
+    }
+} catch {
+    $failure = $_
+    foreach ($entry in $journal) {
+        try {
+            if ([IO.File]::Exists($entry.Target)) {
+                if ((Get-FooTunerFileDigest $entry.Target) -ne $entry.Expected) { throw 'File changed during setup' }
+                [IO.File]::Delete($entry.Target)
+            }
+            if ($entry.Backup) { [IO.File]::Move($entry.Backup, $entry.Target) }
+        } catch { Write-Warning "Check $($entry.Target). Previous file: $($entry.Backup). $($_.Exception.Message)" }
+    }
+    throw $failure
+}
+foreach ($entry in $journal) {
+    if ($entry.Backup) { Remove-Item -LiteralPath $entry.Backup -Force -ErrorAction SilentlyContinue }
 }
 Write-Host "[OK] Theme and layout files ready." -ForegroundColor Green
 
