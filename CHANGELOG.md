@@ -2,7 +2,7 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
-## [v3.7.1] - Unreleased
+## [v3.7.1] - 2026-12-31
 
 - Automatic upgrades preserve path case, channel queries, ports and ambiguous station numbers. Unmarked numeric suffixes such as kexp64 and kexp160 no longer qualify automatically. Keep the preferred URL with the station lock.
 - Added manual high-quality checks, lower-bitrate directory sorting, per-station reconnect settings and local playback diagnostics. Repeated identical timestamps no longer postpone stall recovery.
@@ -14,7 +14,7 @@ All notable changes to **FooTuner Pro x64** are documented here.
 - Interrupted batch scans resume unfinished stations. Stream upgrades compare both directory responses within the existing timeout.
 - Failed saves no longer promote stale temporary files. Presets revert on failed sync and a failed stream restoration rolls back its playlist change.
 
-## [v3.7.0] - Unreleased
+## [v3.7.0] - 2026-12-31 (released together with v3.7.1)
 
 - Setup needs only Columns UI and JSplitter in addition to foobar2000 x64. Existing plugins are left installed.
 - Prefer a dedicated portable copy, with explicit repair for existing installations. Station directory plugin is opt-in.
