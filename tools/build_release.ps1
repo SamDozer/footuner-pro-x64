@@ -13,6 +13,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+function Get-FooTunerFileDigest([string]$Path) {
+    $reader = [IO.File]::OpenRead($Path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($reader)).Replace('-', '').ToLowerInvariant() }
+    finally { $reader.Dispose(); $sha.Dispose() }
+}
 $root = Split-Path -Parent $PSScriptRoot
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
@@ -63,6 +69,6 @@ Sign-Setup $bundle
 $probe = Start-Process -FilePath $bundle -ArgumentList '--verify' -PassThru -Wait
 if ($probe.ExitCode -ne 0) { throw 'Installer payload verification failed' }
 
-$sums = foreach ($f in $zip, $fcl, $bundle) { '{0}  {1}' -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path -Leaf $f) }
+$sums = foreach ($f in $zip, $fcl, $bundle) { '{0}  {1}' -f (Get-FooTunerFileDigest $f), (Split-Path -Leaf $f) }
 [IO.File]::WriteAllText((Join-Path $OutDir 'SHA256SUMS.txt'), (($sums -join "`n") + "`n"))
 $sums

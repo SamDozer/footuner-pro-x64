@@ -1,5 +1,11 @@
 param([switch]$Register, [string]$Directory = $PSScriptRoot, [switch]$Fresh, [switch]$Preview)
 $ErrorActionPreference = 'Stop'
+function Get-FooTunerFileDigest([string]$Path) {
+    $reader = [IO.File]::OpenRead($Path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($reader)).Replace('-', '').ToLowerInvariant() }
+    finally { $reader.Dispose(); $sha.Dispose() }
+}
 $root = (Get-Item -LiteralPath $Directory -Force).FullName.TrimEnd('\')
 if ($root -notmatch '^[A-Za-z]:\\.' -or !(Test-Path -LiteralPath "$root\portable_mode_enabled")) { throw 'Expected a dedicated portable installation.' }
 $manifest = Join-Path $root 'FooTuner.files.json'
@@ -31,7 +37,7 @@ if ($Register) {
         $rel = $file.FullName.Substring($root.Length + 1)
         if (!$Fresh -and !$known[$rel]) { continue }
         $hash = if ($Fresh -or $rel -match '^profile\\(themes\\footuner\\|layouts\\FooTuner_)') {
-            (Get-FileHash -LiteralPath $file.FullName).Hash
+            (Get-FooTunerFileDigest $file.FullName)
         } else { $known[$rel] }
         @{ path = $rel; hash = $hash }
     }
@@ -47,7 +53,7 @@ $owned = @{}
 foreach ($record in $old.files) { $owned[$record.path] = $record.hash }
 $remove = foreach ($file in Get-OwnedCandidates $root) {
     $rel = $file.FullName.Substring($root.Length + 1)
-    if ($owned[$rel] -and $owned[$rel] -eq (Get-FileHash -LiteralPath $file.FullName).Hash) { $file.FullName }
+    if ($owned[$rel] -and $owned[$rel] -eq (Get-FooTunerFileDigest $file.FullName)) { $file.FullName }
 }
 if ($Preview) { return $remove }
 Add-Type -AssemblyName System.Windows.Forms
