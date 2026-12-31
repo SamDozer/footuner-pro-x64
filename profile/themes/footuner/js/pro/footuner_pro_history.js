@@ -25,7 +25,7 @@ let timeFilterLabel = '';
 let chartsMode = false;
 let scrollY = 0;
 let hotIdx = -1;
-let hotYtIdx = -1;
+let hotYtIdx = -1, hotSpIdx = -1;
 let hotExport = false;
 let hotWatch = false;
 let hotCharts = false;
@@ -221,11 +221,22 @@ function entryKey(artist, title) {
 // "Artist - Title", or just the title when the station did not name the artist
 function songLabel(e) { return [e.artist, e.title].filter(Boolean).join(' - '); }
 
-function recordTrackEntry(effArtist, effTitle, stationName) {
+function spotifyTrackUrl(value) {
+    const match = /^(?:https:\/\/open\.spotify\.com\/track\/|spotify:track:)([A-Za-z0-9]{22})(?:[?#].*)?$/i.exec(String(value || '').trim());
+    return match ? 'https://open.spotify.com/track/' + match[1] : '';
+}
+
+function recordTrackEntry(effArtist, effTitle, stationName, link) {
     const a = String(effArtist || '').trim();
     const t = String(effTitle || '').trim();
     if (!a && !t) return false;
     const key = entryKey(a, t);
+    const spotifyUrl = spotifyTrackUrl(link);
+    if (spotifyUrl && entries.length && entryKey(entries[0].artist, entries[0].title) === key && !entries[0].spotifyUrl) {
+        entries[0].spotifyUrl = spotifyUrl;
+        saveHistory();
+        repaintAll();
+    }
     if (key === lastKey) return false;
     if (entries.length > 0 && entryKey(entries[0].artist, entries[0].title) === key) {
         lastKey = key;
@@ -241,6 +252,7 @@ function recordTrackEntry(effArtist, effTitle, stationName) {
         title: t || (stationName || 'Unknown Track'),
         artist: a,
         station: stationName || 'Stream',
+        ...(spotifyUrl ? { spotifyUrl } : {}),
     });
     if (entries.length > MAX_HISTORY_ENTRIES) entries.length = MAX_HISTORY_ENTRIES;
     rebuildPlayCounts();
@@ -337,7 +349,11 @@ function getRowMetrics(i, visCount) {
     const ytW = showYt ? scalePx(30) : 0;
     const ytH = scalePx(22);
     const ytRect = showYt ? { idx: i, x: cx + cw - ytW - 6, y: cy + Math.floor((ch - ytH) / 2), w: ytW, h: ytH } : null;
-    return { ry, cx, cy, cw, ch, showYt, ytW, ytRect };
+    const spW = cw >= scalePx(275) ? scalePx(62) : scalePx(30);
+    const spRight = ytRect ? ytRect.x - scalePx(4) : cx + cw - 6;
+    const spRect = cw >= scalePx(110) ? { x: spRight - spW, y: cy + Math.floor((ch - ytH) / 2), w: spW, h: ytH } : null;
+    const actionsW = spRect ? cx + cw - spRect.x : 0;
+    return { ry, cx, cy, cw, ch, showYt, ytW, ytRect, spRect, actionsW };
 }
 
 const panelScroll = FT_PRO.createScrollbar(value => {
@@ -494,7 +510,7 @@ function drawEntry(gr, vis, i, isHot) {
     const e = vis[i];
     const rm = getRowMetrics(i, vis.length);
     if (rm.ry + ROW_H < LIST_TOP || rm.ry > wh) return;
-    const { cx, cy, cw, ch, showYt, ytW, ytRect } = rm;
+    const { cx, cy, cw, ch, ytRect, spRect, actionsW } = rm;
     const isTop = (i === 0 && !filterText && !timeFilterLabel);
     const isWatched = !!matchWatchlist(e.artist, e.title);
     const plays = getPlayCount(e.artist, e.title);
@@ -507,13 +523,14 @@ function drawEntry(gr, vis, i, isHot) {
     const timeW = scalePx(40);
     const cntLabel = plays > 1 ? ('\u00D7' + plays) : '';
     const cntW = cntLabel ? scalePx(26) : 0;
-    const rightMetaW = (cw >= 80 ? (timeW + cntW + 4) : 0) + (showYt ? (ytW + 6) : 0);
+    const showTime = cw - actionsW >= scalePx(100) + cntW;
+    const rightMetaW = (showTime ? timeW + cntW + 4 : 0) + actionsW;
     const rowTitleW = Math.max(16, cw - rightMetaW - 18);
 
     const displayTitle = isWatched ? ('\u2605 ' + e.title) : e.title;
     gr.GdiDrawText(displayTitle, fTitle, isWatched ? THEME.amber : (isTop ? THEME.accent : THEME.textPrimary), cx + 10, cy + scalePx(6), rowTitleW, scalePx(20), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-    if (cw >= 80) {
-        const timeX = showYt ? (cx + cw - ytW - timeW - 10) : (cx + cw - timeW - 8);
+    if (showTime) {
+        const timeX = cx + cw - actionsW - timeW - 5;
         gr.GdiDrawText(e.time, fTime, THEME.textMuted, timeX, cy + scalePx(6), timeW, scalePx(20), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         if (cntLabel) {
             gr.GdiDrawText(cntLabel, fBtn, THEME.amber, timeX - cntW - 2, cy + scalePx(6), cntW, scalePx(20), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
@@ -525,7 +542,13 @@ function drawEntry(gr, vis, i, isHot) {
         gr.GdiDrawText('YT', fBtn, ytHot ? THEME.textPrimary : THEME.textSecondary, ytRect.x, ytRect.y, ytRect.w, ytRect.h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
-    const subW = Math.max(16, cw - (showYt ? (ytW + 22) : 20));
+    if (spRect) {
+        const hot = isHot && hotSpIdx === i;
+        const { x, y, w, h } = spRect;
+        drawBevelButton(gr, x, y, w, h, hot ? THEME.surface3 : THEME.surface2, hot ? THEME.accent : THEME.border, false, null);
+        gr.GdiDrawText(w >= scalePx(60) ? 'Spotify' : 'SP', fBtn, THEME.accent, x, y, w, h, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    const subW = Math.max(16, cw - actionsW - 20);
     gr.GdiDrawText([e.artist, e.station].filter(Boolean).join('  \u00B7  '), fSub, THEME.textSecondary, cx + 10, cy + scalePx(29), subW, scalePx(18), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 }
 
@@ -541,11 +564,12 @@ function rowAt(y) {
     return (idx >= 0 && idx < vis.length) ? idx : -1;
 }
 
-function ytIdxAt(x, y) {
+function ytIdxAt(x, y, spotify = false) {
     if (chartsMode) return -1;
     const idx = rowAt(y);
     if (idx < 0) return -1;
-    const r = getRowMetrics(idx).ytRect;
+    const metrics = getRowMetrics(idx);
+    const r = spotify ? metrics.spRect : metrics.ytRect;
     if (r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return idx;
     return -1;
 }
@@ -603,7 +627,8 @@ function lookupHistoryYouTube(idx) {
 function lookupHistorySpotify(idx) {
     const e = getVisibleEntries()[idx];
     if (!e) return false;
-    const ok = openSpotifySearch(e.artist, e.title);
+    const link = spotifyTrackUrl(e.spotifyUrl);
+    const ok = (link && openUrlExternal(link)) || openSpotifySearch(e.artist, e.title);
     if (ok) window.NotifyOthers('notify', 'Spotify: ' + songLabel(e));
     return ok;
 }
@@ -615,12 +640,14 @@ function on_mouse_move(x, y) {
     const inExp = inExportRect(x, y);
     const inWat = inWatchRect(x, y);
     const inCh = inChartsRect(x, y);
+    const spI = ytIdxAt(x, y, true);
     const ytI = ytIdxAt(x, y);
     const idx = rowAt(y);
-    if (inExp !== hotExport || inWat !== hotWatch || inCh !== hotCharts || ytI !== hotYtIdx || idx !== hotIdx) {
+    if (inExp !== hotExport || inWat !== hotWatch || inCh !== hotCharts || spI !== hotSpIdx || ytI !== hotYtIdx || idx !== hotIdx) {
         hotExport = inExp;
         hotWatch = inWat;
         hotCharts = inCh;
+        hotSpIdx = spI;
         hotYtIdx = ytI;
         hotIdx = idx;
         window.SetCursor((inExp || inWat || inCh || ytI >= 0 || idx >= 0) ? IDC_HAND : IDC_ARROW);
@@ -635,6 +662,7 @@ function on_mouse_leave() {
     downTarget = '';
     if (hotIdx !== -1 || hotYtIdx !== -1 || hotExport || hotWatch || hotCharts) {
         hotIdx = -1;
+        hotSpIdx = -1;
         hotYtIdx = -1;
         hotExport = false;
         hotWatch = false;
@@ -651,6 +679,7 @@ function on_mouse_lbtn_down(x, y) {
     if (inExportRect(x, y)) { downTarget = 'export'; return; }
     downEntry = getVisibleEntries()[rowAt(y)];
     const ytI = ytIdxAt(x, y);
+    if (ytIdxAt(x, y, true) >= 0) { downTarget = 'spotify'; return; }
     if (ytI >= 0) { downTarget = 'yt:' + ytI; return; }
     const idx = rowAt(y);
     downTarget = idx >= 0 ? ('row:' + idx) : '';
@@ -674,6 +703,10 @@ function on_mouse_lbtn_up(x, y) {
         return;
     }
     const ytI = ytIdxAt(x, y);
+    if (wasTarget === 'spotify') {
+        if (ytIdxAt(x, y, true) >= 0) lookupHistorySpotify(getVisibleEntries().indexOf(downEntry));
+        return;
+    }
     if (ytI >= 0 && wasTarget === ('yt:' + ytI)) {
         lookupHistoryYouTube(getVisibleEntries().indexOf(downEntry));
         return;
@@ -715,12 +748,12 @@ function on_mouse_wheel(step) {
 function on_mouse_rbtn_up(x, y) {
     const idx = rowAt(y);
     const vis = getVisibleEntries();
-    const row = (idx >= 0 && idx < vis.length) ? vis[idx] : null;
+    const row = (!chartsMode && idx >= 0 && idx < vis.length) ? vis[idx] : null;
     const m = FT_MENU.create();
     if (row) {
         m.AppendMenuItem(0, 1, 'Copy Artist - Title');
         m.AppendMenuItem(0, 4, 'Search on YouTube');
-        m.AppendMenuItem(0, 13, 'Search on Spotify');
+        m.AppendMenuItem(0, 13, spotifyTrackUrl(row.spotifyUrl) ? 'Open track on Spotify' : 'Search on Spotify');
         if (row.artist) m.AppendMenuItem(0, 7, 'Watch Artist "' + row.artist + '" (Alert)');
         m.AppendMenuItem(0x800, 0, '');
     }
@@ -800,7 +833,7 @@ function on_notify_data(name, info) {
     try {
         const data = (typeof info === 'string') ? JSON.parse(info) : info;
         if (!data || (!data.artist && !data.title)) return;
-        recordTrackEntry(data.artist, data.title, data.station || 'Stream');
+        recordTrackEntry(data.artist, data.title, data.station || 'Stream', data.spotifyUrl);
     } catch (e) {}
 }
 

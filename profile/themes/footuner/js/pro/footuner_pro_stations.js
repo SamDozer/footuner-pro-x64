@@ -92,6 +92,7 @@ const liveSeen = new Map();
 const LIVE_TTL = 120000, LIVE_LIMIT = 512;
 let lightScan = window.GetProperty('ft_light_scan', false);
 let qualityFirst = window.GetProperty('ft_quality_first', false);
+let unfinishedScan = null;
 let scanOffset = 0, keyRow = -1, scanPlan = null, planSource = null;
 const cacheProperty = 'ft_recent_live_v1';
 
@@ -237,6 +238,7 @@ function scanLiveDial(full = false) {
     const q = full ? '' : filterQuery.trim().toLowerCase();
     const found = q ? allStations.filter((s) => matchesText(s, q)) : [];
     const source = found.length ? q : allStations;
+    if (planSource !== source || full) unfinishedScan = null;
     if (planSource !== source) {
         scanPlan = buildScanQueue(found.length ? found : allStations, Infinity);
         planSource = source;
@@ -245,13 +247,17 @@ function scanLiveDial(full = false) {
     const eligible = scanPlan;
     if (full || scanOffset >= eligible.length) scanOffset = 0;
     const concurrency = lightScan ? 2 : 4;
-    const queue = full ? eligible : eligible.slice(scanOffset, scanOffset + (lightScan ? 12 : 24));
-    scanOffset = (scanOffset + queue.length) % Math.max(1, eligible.length);
+    // Interrupted batches retain only unanswered requests, in their original order.
+    const resume = unfinishedScan && unfinishedScan.size;
+    const queue = resume ? Array.from(unfinishedScan.values()).flat() :
+        (full ? eligible : eligible.slice(scanOffset, scanOffset + (lightScan ? 12 : 24)));
+    if (!resume) scanOffset = (scanOffset + queue.length) % Math.max(1, eligible.length);
     const groups = new Map();
     for (const job of queue) {
         if (!groups.has(job.plan.url)) groups.set(job.plan.url, []);
         groups.get(job.plan.url).push(job);
     }
+    unfinishedScan = full ? null : groups;
     const requests = Array.from(groups.entries());
     const mySeq = ++scanSeq;
     // Keep existing song labels until a fresh probe returns a new track, so STOP or transient errors never blank them out.
@@ -282,6 +288,7 @@ function scanLiveDial(full = false) {
             scanHttpGet(url, (status, body) => {
                 if (mySeq !== scanSeq) return;
                 running--;
+                groups.delete(url);
                 scanCompleted += jobs.length;
                 if (status >= 200 && status < 300 && body) {
                     for (const { plan, station, key } of jobs) {
@@ -382,7 +389,7 @@ let restoreLiveOnStartup = true;
 function reloadStations(force) {
     if (scanActive) stopScan(true);
     scanOffset = 0;
-    scanPlan = planSource = null;
+    unfinishedScan = scanPlan = planSource = null;
     allStations = loadCatalog(!!force);
     // Restore cached labels once, before the first layout pass.
     if (restoreLiveOnStartup) {

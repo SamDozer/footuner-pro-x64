@@ -17,6 +17,8 @@
 
 > **Built Together With zeremy (`smoralis`):** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** by **[smoralis / zeremy](https://github.com/smoralis/footuner)** — and **v3.0.0** directly incorporates zeremy's own contributed **themed overlay menu engine**, **themed `CONSOLE` tab**, **themed `+ Stream` popup**, and **`foobar2000 Menu...`** integration, alongside his ongoing testing, bug reports, and UX feedback. Huge thank you, zeremy!
 
+In **History**, click **Spotify** (or **SP** on narrow panels) for a saved song. A supplied Spotify track link opens directly. Older entries and songs without a track link open an artist and title search. Right-click for the same action. Clicking the song text still copies it.
+
 ### Classic Slate — Live Radio, EM34 Magic Eye, Album Art & Themed Console (`v3.0.0`)
 ![FooTuner Pro x64 v3.0.0 — Classic Slate 1480x820](docs/screenshots/footuner-pro-x64-full.png)
 

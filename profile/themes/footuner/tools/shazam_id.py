@@ -14,6 +14,7 @@ import asyncio
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -256,6 +257,27 @@ def capture_error(exc: BaseException) -> tuple[str, str]:
     return "capture_failed", "Could not read stream audio"
 
 
+def spotify_track_url(track: dict) -> str:
+    """Only accept a track identifier supplied by the provider, never a search URL."""
+    def walk(value):
+        if isinstance(value, dict):
+            for child in value.values():
+                yield from walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from walk(child)
+        elif isinstance(value, str):
+            match = re.fullmatch(r"(?:spotify:track:|https://open\.spotify\.com/track/)([A-Za-z0-9]{22})(?:[?#].*)?", value.strip())
+            if match:
+                yield "https://open.spotify.com/track/" + match.group(1)
+
+    for key in ("spotifyUrl", "hub", "share"):
+        link = next(walk(track.get(key)), "")
+        if link:
+            return link
+    return ""
+
+
 def extract_album(track: dict) -> str:
     for sec in track.get("sections") or []:
         for meta in sec.get("metadata") or []:
@@ -351,6 +373,7 @@ async def run(args: argparse.Namespace) -> int:
                 "title": title,
                 "album": extract_album(track),
                 "coverUrl": cover_url,
+                "spotifyUrl": spotify_track_url(track),
                 "shazamUrl": str(track.get("url") or "").strip(),
             },
         )

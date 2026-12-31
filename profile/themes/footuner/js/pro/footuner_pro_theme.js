@@ -286,7 +286,7 @@ const FT_PRO = (function () {
     const _fbRootLow = String(fb.FoobarPath || '').toLowerCase();
     const _profLow = String(fb.ProfilePath || '').toLowerCase();
     const IS_PORTABLE_LAYOUT = !!(_fbRootLow && _profLow.indexOf(_fbRootLow) === 0);
-    const APP_VERSION = '3.7.0';
+    const APP_VERSION = '3.7.1';
     const GITHUB_REPO = 'SamDozer/footuner-pro-x64';
     const USER_DATA_DIR = IS_PORTABLE_LAYOUT ? (fb.FoobarPath + 'user-data\\') : (fb.ProfilePath + 'user-data\\');
     const SETTINGS_INI_PATH = USER_DATA_DIR + 'settings.ini';
@@ -461,20 +461,29 @@ const FT_PRO = (function () {
     // save cannot destroy the only copy.
     function saveJsonFile(filePath, text) {
         const tmp = filePath + '.tmp';
+        const bak = filePath + '.bak';
+        let fso, removed = false;
+        try { fso = sharedFso(); } catch (e) {
+            // Native-only installations cannot stage a rename.
+            try { return utils.WriteTextFile(filePath, text, false) !== false; } catch (err) { return false; }
+        }
         try {
-            const fso = sharedFso();
-            utils.WriteTextFile(tmp, text, false);
-            if (fso.FileExists(tmp) && fso.GetFile(tmp).Size > 0) {
-                if (fso.FileExists(filePath)) {
-                    fso.CopyFile(filePath, filePath + '.bak', true);
-                    fso.DeleteFile(filePath, true);
-                }
-                fso.MoveFile(tmp, filePath);
-                return true;
+            if (fso.FileExists(tmp)) fso.DeleteFile(tmp, true);
+            if (utils.WriteTextFile(tmp, text, false) === false ||
+                !fso.FileExists(tmp) || !fso.GetFile(tmp).Size) return false;
+            if (fso.FileExists(filePath)) {
+                fso.CopyFile(filePath, bak, true);
+                fso.DeleteFile(filePath, true);
+                removed = true;
             }
-        } catch (e) {}
-        return utils.WriteTextFile(filePath, text, false) !== false;
+            fso.MoveFile(tmp, filePath);
+            return true;
+        } catch (e) {
+            try { if (removed && !fso.FileExists(filePath)) fso.CopyFile(bak, filePath, false); } catch (err) {}
+            return false;
+        }
     }
+
 
     function parseJsonFile(filePath, isValid) {
         const raw = String(utils.ReadTextFile(filePath) || '').replace(/^\uFEFF/, '');
@@ -1100,14 +1109,14 @@ const FT_PRO = (function () {
         const score = streamScore(station.format, station.bitrate);
         if (!station.name || !score || score >= 256 || hasVolatileAuthToken(station.url)) { done(null); return; }
         const cancels = [];
-        let open = 2;
+        let open = 2, best = null;
         const finish = (better) => {
             open = 0;
             clearTimeout(timer);
             for (const cancel of cancels) if (cancel) cancel();
             done(better);
         };
-        const timer = setTimeout(() => finish(null), 10000);
+        const timer = setTimeout(() => finish(best), 10000);
         for (const server of ['de1', 'fi1']) {
             if (!open) break;
             cancels.push(getPlaylistText('https://' + server + '.api.radio-browser.info/json/stations/search?hidebroken=true&limit=60&order=bitrate&reverse=true&name='
@@ -1116,7 +1125,9 @@ const FT_PRO = (function () {
                 open--;
                 let results = null;
                 try { results = JSON.parse(body); } catch (e) {}
-                if (Array.isArray(results) || !open) finish(pickBetterStream(station, results));
+                const candidate = pickBetterStream(station, results);
+                if (candidate && (!best || streamScore(candidate.format, candidate.bitrate) > streamScore(best.format, best.bitrate))) best = candidate;
+                if (!open) finish(best);
             }));
         }
     }
@@ -1163,10 +1174,16 @@ const FT_PRO = (function () {
         if (i < 0) return;
         const back = { ...list[i], ...list[i].picked };
         delete back.picked;
-        if (!writeStationFile(back.m3u8, back.name, back.url)) back.m3u8 = '';
-        window.SetProperty('ft_backup_item', list[i].url); // its playlist entry goes away with the next station
+        const previous = list[i];
+        const written = writeStationFile(back.m3u8, back.name, back.url);
+        if (!written) back.m3u8 = '';
         list[i] = back;
-        saveCatalog(list);
+        if (!saveCatalog(list)) {
+            const restored = !written || writeStationFile(previous.m3u8, previous.name, previous.url);
+            window.NotifyOthers('notify', restored ? 'Could not save the original stream' : 'Could not restore the station playlist. Check the station address.');
+            return false;
+        }
+        window.SetProperty('ft_backup_item', previous.url);
         try { window.NotifyOthers('footuner_reload_stations', '1'); } catch (e) {}
     }
 

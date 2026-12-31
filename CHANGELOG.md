@@ -2,6 +2,12 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v3.7.1] - Unreleased
+
+- History adds a Spotify button for recognized songs, including previous sessions. Exact provider track links are kept when available, otherwise the button searches.
+- Interrupted batch scans resume unfinished stations. Stream upgrades compare both directory responses within the existing timeout.
+- Failed saves no longer promote stale temporary files. Presets revert on failed sync and a failed stream restoration rolls back its playlist change.
+
 ## [v3.7.0] - Unreleased
 
 - Setup needs only Columns UI and JSplitter in addition to foobar2000 x64. Existing plugins are left installed.

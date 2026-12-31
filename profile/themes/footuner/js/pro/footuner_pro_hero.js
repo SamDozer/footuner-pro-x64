@@ -1088,12 +1088,15 @@ function applyIdentifiedTrack(rec, token) {
             publishLyrics('idle');
         }
         publishSmtcState(fb.IsPaused ? 'paused' : 'playing');
+    }
+    if (nextKey !== prevKey || rec.spotifyUrl) {
         try {
             window.NotifyOthers('footuner_identified_track', JSON.stringify({
                 artist: artist,
                 title: title,
                 station: curStation ? curStation.name : 'Stream',
                 source: curIdSource,
+                spotifyUrl: rec.spotifyUrl,
                 url: getActiveStreamUrl(),
             }));
         } catch (e) {}
@@ -1187,6 +1190,7 @@ function launchShazamIdentify(streamUrl, token) {
                             title: data.title,
                             album: data.album,
                             coverUrl: data.coverUrl,
+                            spotifyUrl: data.spotifyUrl,
                             source: 'shazam',
                             nextRefreshSec: 65,
                         }, token);

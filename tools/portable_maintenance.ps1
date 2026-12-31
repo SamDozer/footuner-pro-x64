@@ -45,7 +45,7 @@ if ($Register) {
     @{ root = $root; id = $id; files = @($files) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifest -Encoding UTF8
     New-Item -Path $key -Force | Out-Null
     $command = '"' + $PSHOME + '\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "' + $scriptFile + '"'
-    $props = @{ DisplayName = 'FooTuner Pro x64 (portable)'; DisplayVersion = '3.7.0'; InstallLocation = $root; DisplayIcon = $exe; UninstallString = $command }
+    $props = @{ DisplayName = 'FooTuner Pro x64 (portable)'; DisplayVersion = '3.7.1'; InstallLocation = $root; DisplayIcon = $exe; UninstallString = $command }
     foreach ($name in $props.Keys) { Set-ItemProperty -LiteralPath $key -Name $name -Value $props[$name] }
     return
 }
