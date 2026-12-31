@@ -10,7 +10,7 @@
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?logo=windows)](https://www.foobar2000.org/download)
 [![foobar2000 v2.26+ x64](https://img.shields.io/badge/foobar2000-v2.26%2B%20x64-22c55e)](https://www.foobar2000.org/)
 [![Columns UI + JSplitter](https://img.shields.io/badge/UI-Columns%20UI%20%2B%20JSplitter%20v4.4-f59e0b)](https://github.com/dima-lur/jsplitter)
-[![Tests: 159 Passing](https://img.shields.io/badge/Tests-159%20Automated%20Passing-22c55e)](tests/footuner_pro_test_suite.mjs)
+[Windows test results](https://github.com/SamDozer/footuner-pro-x64/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
 
 > **Windows setup** — [Releases](https://github.com/SamDozer/footuner-pro-x64/releases/latest) · Run `FooTuner-Setup.exe` when available, or extract the ZIP and start `Setup_FooTuner.exe`. A fresh portable installation downloads foobar2000 x64, Columns UI and JSplitter automatically. Internet access is required.
@@ -18,6 +18,16 @@
 > **Built Together With zeremy (`smoralis`):** Built on top of the original **[FooTuner](https://github.com/smoralis/footuner)** by **[smoralis / zeremy](https://github.com/smoralis/footuner)** — and **v3.0.0** directly incorporates zeremy's own contributed **themed overlay menu engine**, **themed `CONSOLE` tab**, **themed `+ Stream` popup**, and **`foobar2000 Menu...`** integration, alongside his ongoing testing, bug reports, and UX feedback. Huge thank you, zeremy!
 
 In **History**, click **Spotify** (or **SP** on narrow panels) for a saved song. A supplied Spotify track link opens directly. Older entries and songs without a track link open an artist and title search. Right-click for the same action. Clicking the song text still copies it.
+
+### Playback and recovery controls in the 3.7.1 preview
+
+- **Station directory** — Right-click a saved station to lock its address or turn off reconnect for that station. Locking also disables backup addresses. If FooTuner has already upgraded a stream, choose **Restore and lock original address** for the next start.
+- **Audio quality** — For an unlocked station with known format and bitrate, choose **Check for higher quality on next play**. This searches in the background. Directory codec and bitrate are estimates. The lower-bitrate sort changes the Radio Browser list only.
+- **History** — Use Up, Down, Home or End to select a song, Enter or S for Spotify, Y for YouTube, and Escape to clear keyboard focus. Right-click to undo the last clear during this panel session. New songs stay first, up to 500 entries. Clearing the list does not erase recovery files.
+- **Receiver** — Right-click and select **Audio and playback diagnostics**. Session counts and the last 100 request-to-playback samples stay in memory. The first advancing player callback can precede audible output.
+- **Scanning** — Stop a quick scan and choose **Resume** on the same search to retry missing replies. Changing the search and starting another scan or selecting Scan all starts a different batch.
+
+See [release checks and future improvements](FUTURE_APPS.md) for limits, native test plans and deferred work.
 
 ### Classic Slate — Live Radio, EM34 Magic Eye, Album Art & Themed Console (`v3.0.0`)
 ![FooTuner Pro x64 v3.0.0 — Classic Slate 1480x820](docs/screenshots/footuner-pro-x64-full.png)

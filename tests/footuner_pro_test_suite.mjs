@@ -5905,6 +5905,9 @@ test('Repair without network preserves station files and only requires the two c
     assert.ok(fs.existsSync(path.join(dir,'profile/themes/footuner/js/pro/footuner_pro_theme.js')));
     assert.ok(!fs.existsSync(path.join(dir,'FooTuner.files.json')));
     for (const file of files) assert.equal(fs.readFileSync(path.join(dir,file),'utf8'),'preserve me');
+    for(const name of fs.readdirSync(path.join(ROOT,'profile/layouts')).filter(n=>/^FooTuner_.*\.fcl$/i.test(n))){
+        assert.ok(fs.existsSync(path.join(dir,'profile/layouts',name)), 'installed layout '+name);
+    }
     // Force a late layout-copy error after the old script has been replaced.
     const rel='profile/themes/footuner/js/pro/footuner_pro_theme.js';
     const layout=path.join(dir,'profile/layouts/FooTuner_Pro_x64.fcl');
@@ -6125,5 +6128,42 @@ test('Diagnostics keep bounded timings and omit stream addresses',()=>{
     assert.equal(run('playbackStats.delays.length'),100);
     assert.doesNotMatch(run('playbackReport()'),/http|example/);
     assert.match(run('playbackReport()'),/95th percentile/);
+    p.on_script_unload();
+});
+
+test('Report Windows harness search and dispatch timings separately from stream latency',()=>{
+    const samples = (action,n=60) => {
+        const times=[];
+        for(let i=0;i<n+5;i++){
+            const start=performance.now();
+            action(i);
+            if(i>=5)times.push(performance.now()-start);
+        }
+        times.sort((a,b)=>a-b);
+        return +times[Math.ceil(n*.95)-1].toFixed(3);
+    };
+    const e=createProSandbox({width:360,height:610});
+    e.sandbox.include(PRO_JS('stations'));
+    vm.runInContext("on_size(360,610);allStations=Array.from({length:10000},(_,i)=>({name:'Radio '+i,genre:i%2?'Rock':'Jazz',url:'https://s'+i+'.example/live'}));applyFilter()",e.ctx);
+    const query = new vm.Script('setQuery(queryText)');
+    const search = samples(i=>{
+        e.sandbox.queryText=['radio 96','jazz','radio 18','missing','rock'][i%5];
+        query.runInContext(e.ctx);
+    });
+    const p=createProSandbox({deferAsyncCallbacks:true});
+    p.sandbox.include(path.join(ROOT,THEME_JS));
+    const dispatch = new vm.Script("FT_PRO.playStation({name:'Test',url:'https://r.example/live/'+stationId})");
+    const delay = samples(i=>{p.sandbox.stationId=i;dispatch.runInContext(p.ctx)});
+    assert.equal(p.metrics.addLocationsAsyncCalls.length,65);
+    console.log('Windows mock p95 ms (10k filter, dispatch)', search, delay);
+    assert.ok(search<500 && delay<500, 'gross regression in the simulated player');
+});
+test('Station preferences suppress reconnect without disabling other stations',()=>{
+    const {playing,p,run}=backupFixture([{Path:'http://a.example/1'},{Path:'http://b.example/2'}]);
+    run("FT_PRO.updateStationOptions(FT_PRO.loadCatalog()[0],{disableReconnect:true})");
+    playing('http://a.example/1');p.on_playback_time(2);
+    assert.equal(run('stallTimer'),null);
+    playing('http://b.example/2');p.on_playback_time(2);
+    assert.notEqual(run('stallTimer'),null);
     p.on_script_unload();
 });

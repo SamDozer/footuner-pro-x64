@@ -4,6 +4,11 @@ All notable changes to **FooTuner Pro x64** are documented here.
 
 ## [v3.7.1] - Unreleased
 
+- Automatic upgrades preserve path case, channel queries, ports and ambiguous station numbers. Unmarked numeric suffixes such as kexp64 and kexp160 no longer qualify automatically. Keep the preferred URL with the station lock.
+- Added manual high-quality checks, lower-bitrate directory sorting, per-station reconnect settings and local playback diagnostics. Repeated identical timestamps no longer postpone stall recovery.
+- History caches filter results, supports keyboard shortcuts and tooltips, and can undo the last successful clear within the session. Failed clears leave the list visible.
+- Setup restores previously changed theme and layout files on copy errors. JSON saves with Windows filesystem support retain two rolling recovery copies.
+
 - History adds a Spotify button for recognized songs, including previous sessions. Exact provider track links are kept when available, otherwise the button searches.
 - Setup tracks newly installed files on upgrades and checks hashes for newly installed plugin binaries during repair.
 - Interrupted batch scans resume unfinished stations. Stream upgrades compare both directory responses within the existing timeout.

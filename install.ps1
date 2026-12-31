@@ -455,7 +455,6 @@ function Install-ProfileFile([string]$Relative) {
     }
 }
 $themeRoot = (Get-Item -LiteralPath $srcTheme).FullName
-$layoutNames = @('FooTuner_Pro_x64.fcl','FooTuner_Pro_x64_ESLyric.fcl','FooTuner_Pro_x64_Lyrics.fcl','FooTuner_Pro_x64_Recordings.fcl','FooTuner_Colors_Slate.fcl','FooTuner_Colors_WarmTube.fcl')
 if (!(Test-Path -LiteralPath "$themeRoot\js\pro\footuner_pro_theme.js" -PathType Leaf) -or
     !(Test-Path -LiteralPath "$SourceRoot\profile\layouts\FooTuner_Pro_x64.fcl" -PathType Leaf)) {
     throw 'Incomplete package. Download the full installer again.'
@@ -464,9 +463,9 @@ try {
     foreach ($sourceFile in Get-ChildItem -LiteralPath $themeRoot -File -Recurse) {
         Install-ProfileFile ('themes\footuner\' + $sourceFile.FullName.Substring($themeRoot.Length + 1))
     }
-    foreach ($name in $layoutNames) {
-        if (Test-Path -LiteralPath "$SourceRoot\profile\layouts\$name" -PathType Leaf) {
-            Install-ProfileFile "layouts\$name"
+    foreach ($fclName in @('FooTuner_Pro_x64.fcl','FooTuner_Pro_x64_ESLyric.fcl','FooTuner_Pro_x64_Lyrics.fcl','FooTuner_Pro_x64_Recordings.fcl','FooTuner_Colors_Slate.fcl','FooTuner_Colors_WarmTube.fcl')) {
+        if (Test-Path -LiteralPath "$SourceRoot\profile\layouts\$fclName" -PathType Leaf) {
+            Install-ProfileFile "layouts\$fclName"
         }
     }
 } catch {
