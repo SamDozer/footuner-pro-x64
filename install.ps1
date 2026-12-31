@@ -186,6 +186,13 @@ function New-FooTunerShortcuts([string]$Exe, [string]$IconPath = '') {
     }
 }
 
+function Get-FooTunerFileDigest([string]$Path) {
+    $reader = [IO.File]::OpenRead($Path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($reader)).Replace('-', '').ToLowerInvariant() }
+    finally { $reader.Dispose(); $sha.Dispose() }
+}
+$installedPaths = @{}
 # Track only files supplied by the component. Users can add their own files.
 function Test-ComponentFiles($Dir) {
     $inventory = Join-Path $Dir '.footuner-files.json'
@@ -195,6 +202,7 @@ function Test-ComponentFiles($Dir) {
         foreach ($file in $files) {
             $p = Join-Path $Dir $file.path
             if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return $false }
+            if ($file.sha256 -and (Get-FooTunerFileDigest $p) -ne $file.sha256) { return $false }
         }
         return $files.Count -gt 0
     } catch { return $false }
@@ -266,11 +274,17 @@ function Install-GitHubComponent {
             Copy-Item -LiteralPath $item.FullName -Destination $destDir -Recurse -Force
             $files = if ($item.PSIsContainer) { Get-ChildItem -LiteralPath $item.FullName -File -Recurse } else { $item }
             foreach ($file in $files) {
-                @{ path = $file.FullName.Substring($tmpBase.Length + 1) }
+                $rel = $file.FullName.Substring($tmpBase.Length + 1)
+                $installedPaths["profile\user-components-x64\$Id\$rel"] = $true
+                $record = @{ path = $rel }
+                # Only immutable binaries. User-editable settings can change legitimately.
+                if ($file.Extension -in @('.dll','.exe')) { $record.sha256 = Get-FooTunerFileDigest $file.FullName }
+                $record
             }
         }
         ConvertTo-Json -InputObject @($inventory) | Set-Content -LiteralPath (Join-Path $destDir '.footuner-files.json') -Encoding UTF8
-        if (-not (Test-PeX64 $destDll)) { throw "Invalid installed $Id.dll" }
+        $installedPaths["profile\user-components-x64\$Id\.footuner-files.json"] = $true
+        if (-not (Test-PeX64 $destDll) -or -not (Test-ComponentFiles $destDir)) { throw "Invalid installed $Id payload" }
         Write-Host "[OK] Installed x64 component: $DisplayName" -ForegroundColor Green
         return $true
     } catch {
@@ -415,6 +429,10 @@ if ((Test-Path $srcTheme) -and ([IO.Path]::GetFullPath($srcTheme).TrimEnd('\') -
     Write-Host "[..] Installing FooTuner Pro theme files..." -ForegroundColor Cyan
     New-Item -ItemType Directory -Path (Split-Path -Parent $dstTheme) -Force | Out-Null
     Copy-Item -Path $srcTheme -Destination (Split-Path -Parent $dstTheme) -Recurse -Force
+    $themeRoot = (Get-Item -LiteralPath $srcTheme).FullName
+    foreach ($sourceFile in Get-ChildItem -LiteralPath $themeRoot -File -Recurse) {
+        $installedPaths['profile\themes\footuner\' + $sourceFile.FullName.Substring($themeRoot.Length + 1)] = $true
+    }
 }
 
 $dstLayouts = Join-Path $profileDir 'layouts'
@@ -425,6 +443,7 @@ foreach ($fclName in 'FooTuner_Pro_x64.fcl', 'FooTuner_Pro_x64_ESLyric.fcl', 'Fo
     if ((Test-Path $srcFcl) -and ([IO.Path]::GetFullPath($srcFcl) -ine [IO.Path]::GetFullPath($outFcl))) {
         New-Item -ItemType Directory -Path $dstLayouts -Force | Out-Null
         Copy-Item -Path $srcFcl -Destination $outFcl -Force
+        $installedPaths["profile\layouts\$fclName"] = $true
     }
 }
 Write-Host "[OK] Theme and layout files ready." -ForegroundColor Green
@@ -543,7 +562,7 @@ if ($PanoScrobbler -and -not $SkipDownloads) {
 }
 
 if ($NewPortableDir -or ($isPortable -and (Test-Path -LiteralPath (Join-Path $fbDir 'FooTuner.files.json')))) {
-    & (Join-Path $SourceRoot 'tools\portable_maintenance.ps1') -Register -Directory $fbDir -Fresh:([bool]$NewPortableDir)
+    & (Join-Path $SourceRoot 'tools\portable_maintenance.ps1') -Register -Directory $fbDir -InstalledPaths $installedPaths -Fresh:([bool]$NewPortableDir)
 }
 
 if ($Shortcuts) {

@@ -5,6 +5,7 @@ All notable changes to **FooTuner Pro x64** are documented here.
 ## [v3.7.1] - Unreleased
 
 - History adds a Spotify button for recognized songs, including previous sessions. Exact provider track links are kept when available, otherwise the button searches.
+- Setup tracks newly installed files on upgrades and checks hashes for newly installed plugin binaries during repair.
 - Interrupted batch scans resume unfinished stations. Stream upgrades compare both directory responses within the existing timeout.
 - Failed saves no longer promote stale temporary files. Presets revert on failed sync and a failed stream restoration rolls back its playlist change.
 

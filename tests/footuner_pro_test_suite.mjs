@@ -5905,7 +5905,13 @@ test('Repair without network preserves station files and only requires the two c
     assert.ok(fs.existsSync(path.join(dir,'profile/themes/footuner/js/pro/footuner_pro_theme.js')));
     assert.ok(!fs.existsSync(path.join(dir,'FooTuner.files.json')));
     for (const file of files) assert.equal(fs.readFileSync(path.join(dir,file),'utf8'),'preserve me');
-    write('profile/user-components-x64/foo_uie_jsplitter/.footuner-files.json','[{"path":"missing.dll"}]');
+    const inv='profile/user-components-x64/foo_uie_jsplitter/.footuner-files.json';
+    const hash=createHash('sha256').update(native).digest('hex');
+    write(inv,JSON.stringify([{path:'foo_uie_jsplitter.dll',sha256:hash}]));
+    ps();
+    write(inv,JSON.stringify([{path:'foo_uie_jsplitter.dll',sha256:'0'.repeat(64)}]));
+    assert.throws(()=>ps(),e=>e.status===1 && /MISSING.*JSplitter/.test(e.stdout));
+    write(inv,'[{"path":"missing.dll"}]');
     assert.throws(()=>ps(),e=>e.status===1 && /MISSING.*JSplitter/.test(e.stdout));
   } finally { fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}); }
 });
@@ -5984,4 +5990,17 @@ test('History Spotify opens a known track, searches older songs and follows the 
         e.sandbox.on_mouse_lbtn_down(...hit());e.sandbox.on_mouse_lbtn_up(...hit());
         assert.equal(e.metrics.utilsRunCalls.at(-1),'https://open.spotify.com/search/Rush%20Next');
     }
+});
+
+test('Shazam track links accept only Spotify track identifiers', {skip:process.platform!=='win32'},()=>{
+    const helper=path.join(ROOT,'profile/themes/footuner/tools/shazam_id.py');
+    const code=[
+        'import runpy,sys',
+        'extract=runpy.run_path(sys.argv[1])["spotify_track_url"]',
+        'key="0123456789ABCDEFGHIJKL"',
+        'assert extract({"hub":{"providers":[{"actions":[{"uri":"spotify:track:"+key}]}]}})=="https://open.spotify.com/track/"+key',
+        'assert not extract({"hub":{"uri":"spotify:search:artist"}})',
+        'assert not extract({"spotifyUrl":"https://example.org/track/"+key})',
+    ].join('\n');
+    execFileSync('python',['-c',code,helper]);
 });

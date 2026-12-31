@@ -1,4 +1,4 @@
-param([switch]$Register, [string]$Directory = $PSScriptRoot, [switch]$Fresh, [switch]$Preview)
+param([switch]$Register, [string]$Directory = $PSScriptRoot, [switch]$Fresh, [switch]$Preview, [hashtable]$InstalledPaths = @{})
 $ErrorActionPreference = 'Stop'
 function Get-FooTunerFileDigest([string]$Path) {
     $reader = [IO.File]::OpenRead($Path)
@@ -35,9 +35,9 @@ if ($Register) {
     foreach ($record in $old.files) { $known[$record.path] = $record.hash }
     $files = foreach ($file in Get-OwnedCandidates $root) {
         $rel = $file.FullName.Substring($root.Length + 1)
-        if (!$Fresh -and !$known[$rel]) { continue }
-        $hash = if ($Fresh -or $rel -match '^profile\\(themes\\footuner\\|layouts\\FooTuner_)') {
-            (Get-FooTunerFileDigest $file.FullName)
+        if (!$Fresh -and !$known[$rel] -and !$InstalledPaths[$rel]) { continue }
+        $hash = if ($Fresh -or $InstalledPaths[$rel]) {
+            Get-FooTunerFileDigest $file.FullName
         } else { $known[$rel] }
         @{ path = $rel; hash = $hash }
     }
