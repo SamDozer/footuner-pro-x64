@@ -6004,3 +6004,49 @@ test('Shazam track links accept only Spotify track identifiers', {skip:process.p
     ].join('\n');
     execFileSync('python',['-c',code,helper]);
 });
+
+test('Upgrades preserve channel identity across case, query, port and numeric station names',()=>{
+    const e=createProSandbox(); e.sandbox.include(path.join(ROOT,THEME_JS));
+    const p=vm.runInContext('FT_PRO',e.ctx);
+    const score=(a,b)=>p.pickBetterStream({name:'FM',url:'https://x.example'+a,bitrate:'128',format:'MP3'},[{name:'FM',url:'https://x.example'+b,codec:'MP3',bitrate:320}]);
+    for(const [a,b] of [['/ROCK','/rock'],['/radio96','/radio128'],['/a/b','/a-b'],['/a','/a?channel=2'],[':8000/a',':8001/a'],['/radio128','/radio320']]) assert.equal(score(a,b),null,a);
+    for(let n=0;n<100;n++){
+        assert.equal(score('/live?channel='+n,'/live?channel='+(n+1)),null);
+        assert.ok(score('/ch'+n+'-128.mp3','/ch'+n+'-320.mp3'));
+    }
+});
+test('Same timestamp cannot indefinitely delay recovery',()=>{
+    const {env,p,run,playing}=backupFixture([{Path:'http://a.example/1'}]);
+    playing('http://a.example/1'); p.on_playback_time(5);
+    const id=run('stallTimer');
+    for(let i=0;i<30;i++) p.on_playback_time(5);
+    assert.equal(run('stallTimer'),id);
+    env.metrics.activeTimeouts.get(id).fn();
+    assert.equal(env.metrics.execDefaultActionCalls.length,1);
+    p.on_script_unload();
+});
+function historyPanel(){
+    const e=createProSandbox({width:340,height:420,enableUtilsRun:true});
+    e.sandbox.include(PRO_JS('history'));e.sandbox.on_size(340,420);
+    return {...e,run:code=>vm.runInContext(code,e.ctx)};
+}
+test('Filtered history never re-filters during pointer movement and reacts to changes',()=>{
+    const {run,sandbox}=historyPanel();
+    run("let reads=0;entries=Array.from({length:500},()=>({get title(){reads++;return 'Song'},artist:'A'}));filterText='song';rebuildPlayCounts();getVisibleEntries();reads=0");
+    for(let x=1;x<=320;x++)sandbox.on_mouse_move(x,90);
+    assert.equal(run('reads'),0);
+    assert.equal(run("filterText='missing';getVisibleEntries().length"),0);
+    run("recordTrackEntry('B','Missing','FM')");
+    assert.equal(run('getVisibleEntries().length'),1);
+});
+test('History clear commits before changing the view and undo preserves newer songs',()=>{
+    const {run,sandbox}=historyPanel();
+    run("entries=[];recordTrackEntry('A','One','FM')");
+    const write=sandbox.utils.WriteTextFile;
+    sandbox.utils.WriteTextFile=()=>false;
+    assert.equal(run('clearHistory();entries.length'),1);
+    sandbox.utils.WriteTextFile=write;
+    assert.equal(run('clearHistory();entries.length'),0);
+    assert.equal(run("recordTrackEntry('B','Two','FM');undoClearHistory();entries.map(e=>e.title).join()"),'Two,One');
+    assert.equal(run('undoClearHistory();entries.length'),2);
+});
