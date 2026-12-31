@@ -415,8 +415,10 @@ function on_mouse_rbtn_up(x, y) {
 
 function syncPresetLogos(force) {
     loadCatalog(force);
+    const before = presets;
     let changed = false;
-    for (const preset of presets) {
+    const updated = presets.map(p => p ? { ...p } : p);
+    for (const preset of updated) {
         if (!preset || !preset.url) continue;
         // A station keeps its file when it moves to a better stream or back
         const station = FT_PRO.savedStation(preset.url, preset.m3u8);
@@ -426,7 +428,13 @@ function syncPresetLogos(force) {
         preset.logo = station.logo || '';
         changed = true;
     }
-    if (changed) savePresets();
+    if (changed) {
+        presets = updated;
+        if (!savePresets()) {
+            presets = before;
+            window.NotifyOthers('notify', 'Could not save preset updates');
+        }
+    }
 }
 
 function on_notify_data(name, info) {

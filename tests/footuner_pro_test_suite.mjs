@@ -3323,13 +3323,13 @@ test('82. v2.50 Broadcast Log Today-in-Numbers stats, Time-Jump filter, and TOP 
   assert.match(txt, /Black Sabbath/);
 });
 
-test('83. v3.7.0 release hygiene: version 3.7.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
+test('83. v3.7.1 release hygiene: version 3.7.1 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
   const themeJs = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'), 'utf8');
-  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.7\.0'/);
+  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.7\.1'/);
   const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
-  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.7\.0'/);
+  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.7\.1'/);
   const manifest = fs.readFileSync(path.join(ROOT, 'tools/setup_launcher.manifest'), 'utf8');
-  assert.match(manifest, /version="3\.7\.0\.0"/);
+  assert.match(manifest, /version="3\.7\.1\.0"/);
 
   // Every Pro JS panel must stay pure ASCII (using \uXXXX escapes) to prevent JSplitter CP1252 mojibake
   const proDir = path.join(ROOT, 'profile/themes/footuner/js/pro');
@@ -5376,7 +5376,7 @@ test('A better stream must be the same station, the same address and clearly bet
     const a = { name: 'Mix', url: 'https://x.example/mixtape2', bitrate: '128', format: 'MP3' };
     assert.equal(pick(a, [{ name: 'Mix', url: 'https://x.example/mixtape27', bitrate: 320, codec: 'MP3' }]), '');
     const k = { name: 'KEXP', url: 'https://kexp.example.com/kexp64.aac', bitrate: '64', format: 'AAC' };
-    assert.equal(pick(k, [{ name: 'KEXP', url: 'https://kexp.example.com/kexp160.aac', bitrate: 160, codec: 'AAC' }]), 'https://kexp.example.com/kexp160.aac');
+    assert.equal(pick(k, [{ name: 'KEXP', url: 'https://kexp.example.com/kexp160.aac', bitrate: 160, codec: 'AAC' }]), '', 'bare station numbers are ambiguous');
     vm.runInContext(`FT_PRO.saveCatalog([{ name: 'Other', url: '${hifi.url_resolved}' }])`, env.ctx);
     assert.equal(pick(inter, [hifi]), '', 'already saved');
 });
@@ -5590,9 +5590,9 @@ test('Presets: every slot can be reached at any width, a full dock is not overwr
 test('Presets follow their station when its address changes', () => {
     const env = createProSandbox({ width: 1480, height: 118 });
     env.sandbox.include(PRO_JS('presets'));
-    vm.runInContext(`presets.fill(null); presets[0] = { name: 'Mine', url: 'https://a.example/lo.mp3', m3u8: 'D:\\\\a.m3u8', logo: '' };
-        FT_PRO.saveCatalog([{ name: 'A', url: 'https://a.example/hi.aac', m3u8: 'D:\\\\a.m3u8', logo: '' }]); on_notify_data('footuner_reload_stations', '1');`, env.ctx);
-    assert.equal(vm.runInContext('presets[0].url', env.ctx), 'https://a.example/hi.aac');
+    vm.runInContext(`presets.fill(null); presets[0] = { name: 'Mine', url: 'https://a.example/live-lofi.mp3', m3u8: 'D:\\\\a.m3u8', logo: '' };
+        FT_PRO.saveCatalog([{ name: 'A', url: 'https://a.example/live-hifi.aac', m3u8: 'D:\\\\a.m3u8', logo: '' }]); on_notify_data('footuner_reload_stations', '1');`, env.ctx);
+    assert.equal(vm.runInContext('presets[0].url', env.ctx), 'https://a.example/live-hifi.aac');
     assert.equal(vm.runInContext('presets[0].name', env.ctx), 'Mine');
 });
 
@@ -5696,11 +5696,11 @@ test('SCAN keeps to the stations a search shows; a song search and "scan all" co
     run(`setQuery('nude')`);
     assert.equal(run('scanLiveDial()'), 24, 'no station has this name: it is a song');
     run('stopScan(false)');
-    // The next press goes on with the next stations, also once a song has been found
+    // Cancelling before any reply leaves this batch unfinished, even if a cached song matches
     run(`rememberLive(liveKeyFor(allStations[3].url), 'Radiohead - Nude', Date.now()); applyFilter()`);
     env.metrics.httpAsyncCalls.length = 0;
     assert.equal(run('scanLiveDial()'), 24);
-    assert.equal(asked(), '24,25,26,27');
+    assert.equal(asked(), '0,1,2,3');
     run('stopScan(false)');
 });
 
@@ -5749,12 +5749,12 @@ test('A station file that cannot be written never points to another address than
         FT_PRO.saveCatalog([]); FT_PRO.addDirectStation({ name: 'A', url: 'https://a.example/x' }, false);`, env.ctx);
     const st = () => JSON.parse(vm.runInContext('JSON.stringify(FT_PRO.loadCatalog(true)[0])', env.ctx));
     assert.equal(st().m3u8, '');
-    vm.runInContext(`FT_PRO.saveCatalog([{ name: 'A', url: 'https://a.example/lo.mp3', bitrate: '128', format: 'MP3', m3u8: 'D:\\\\direct\\\\a.m3u8', better: { url: 'https://a.example/hi.aac', bitrate: '192', format: 'AAC' } }]);
+    vm.runInContext(`FT_PRO.saveCatalog([{ name: 'A', url: 'https://a.example/live-lofi.mp3', bitrate: '128', format: 'MP3', m3u8: 'D:\\\\direct\\\\a.m3u8', better: { url: 'https://a.example/live-hifi.aac', bitrate: '192', format: 'AAC' } }]);
         FT_PRO.playStation(FT_PRO.loadCatalog()[0]);`, env.ctx);
-    assert.equal(st().url, 'https://a.example/hi.aac');
+    assert.equal(st().url, 'https://a.example/live-hifi.aac');
     assert.equal(st().m3u8, '', 'plays the address itself');
     vm.runInContext(`FT_PRO.saveCatalog([{ ...FT_PRO.loadCatalog()[0], m3u8: 'D:\\\\direct\\\\a.m3u8' }]); FT_PRO.keepPicked(FT_PRO.loadCatalog()[0]);`, env.ctx);
-    assert.equal(st().url, 'https://a.example/lo.mp3');
+    assert.equal(st().url, 'https://a.example/live-lofi.mp3');
     assert.equal(st().m3u8, '');
 });
 
@@ -5905,7 +5905,26 @@ test('Repair without network preserves station files and only requires the two c
     assert.ok(fs.existsSync(path.join(dir,'profile/themes/footuner/js/pro/footuner_pro_theme.js')));
     assert.ok(!fs.existsSync(path.join(dir,'FooTuner.files.json')));
     for (const file of files) assert.equal(fs.readFileSync(path.join(dir,file),'utf8'),'preserve me');
-    write('profile/user-components-x64/foo_uie_jsplitter/.footuner-files.json','[{"path":"missing.dll"}]');
+    for(const name of fs.readdirSync(path.join(ROOT,'profile/layouts')).filter(n=>/^FooTuner_.*\.fcl$/i.test(n))){
+        assert.ok(fs.existsSync(path.join(dir,'profile/layouts',name)), 'installed layout '+name);
+    }
+    // Force a late layout-copy error after the old script has been replaced.
+    const rel='profile/themes/footuner/js/pro/footuner_pro_theme.js';
+    const layout=path.join(dir,'profile/layouts/FooTuner_Pro_x64.fcl');
+    write(rel,'previous installed script');
+    fs.unlinkSync(layout);
+    fs.mkdirSync(layout);
+    assert.throws(()=>ps(),e=>e.status===1);
+    assert.equal(fs.readFileSync(path.join(dir,rel),'utf8'),'previous installed script');
+    for (const file of files) assert.equal(fs.readFileSync(path.join(dir,file),'utf8'),'preserve me');
+    fs.rmdirSync(layout);
+    const inv='profile/user-components-x64/foo_uie_jsplitter/.footuner-files.json';
+    const hash=createHash('sha256').update(native).digest('hex');
+    write(inv,JSON.stringify([{path:'foo_uie_jsplitter.dll',sha256:hash}]));
+    ps();
+    write(inv,JSON.stringify([{path:'foo_uie_jsplitter.dll',sha256:'0'.repeat(64)}]));
+    assert.throws(()=>ps(),e=>e.status===1 && /MISSING.*JSplitter/.test(e.stdout));
+    write(inv,'[{"path":"missing.dll"}]');
     assert.throws(()=>ps(),e=>e.status===1 && /MISSING.*JSplitter/.test(e.stdout));
   } finally { fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}); }
 });
@@ -5925,4 +5944,226 @@ test('Uninstall preview leaves settings, untracked files and modified files behi
     assert.equal(fs.realpathSync.native(result.trim()),fs.realpathSync.native(path.join(dir,'foobar2000.exe')));
     for (const rel of files) assert.ok(fs.existsSync(path.join(dir,rel)));
   } finally { fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}); }
+});
+
+test('A rejected temp write never publishes a stale file', () => {
+    const e=createProSandbox(); e.sandbox.include(path.join(ROOT,THEME_JS));
+    const file=dataFile(e,'stations_catalog.json');
+    e.writtenFiles.set(file,'current'); e.writtenFiles.set(file+'.tmp','stale');
+    e.sandbox.utils.WriteTextFile=()=>false;
+    assert.equal(vm.runInContext('FT_PRO',e.ctx).saveJsonFile(file,'new'),false);
+    assert.equal(e.writtenFiles.get(file),'current');
+});
+test('A failed fallback save puts the playlist back and sends no reload', () => {
+    const e=createProSandbox(); e.sandbox.include(path.join(ROOT,THEME_JS));
+    const p=vm.runInContext('FT_PRO',e.ctx);
+    const station={url:'https://r.example/new',name:'FM',m3u8:dataFile(e,'x.m3u8'),picked:{url:'https://r.example/old'}};
+    assert.ok(p.saveCatalog([station]));
+    const write=e.sandbox.utils.WriteTextFile;
+    e.sandbox.utils.WriteTextFile=(f,...args)=>f===station.m3u8 && write(f,...args);
+    e.metrics.notifyCalls.length=0;
+    p.keepPicked(station);
+    assert.ok(e.writtenFiles.get(station.m3u8).includes(station.url));
+    assert.ok(!e.metrics.notifyCalls.some(c=>c.name==='footuner_reload_stations'));
+});
+test('Automatic preset sync keeps the saved logo on write failure',()=>{
+    const e=createProSandbox(); e.sandbox.include(PRO_JS('presets'));
+    vm.runInContext("presets[0]={url:'https://r.example/a',logo:'old'}; FT_PRO.saveCatalog([{...presets[0],logo:'new'}])",e.ctx);
+    e.sandbox.utils.WriteTextFile=()=>false;
+    assert.equal(vm.runInContext('syncPresetLogos(true);presets[0].logo',e.ctx),'old');
+    assert.ok(e.metrics.notifyCalls.some(c=>c.name==='notify'));
+});
+test('Both directory replies count regardless of response order',()=>{
+    for(const pair of [[0,320],[192,320],[320,192],[320,0]]) {
+        const e=createProSandbox({httpHandler:()=>{const bitrate=pair.shift();return {status:200,responseText:JSON.stringify(bitrate?[{name:'FM',url:'https://r.example/live-'+bitrate+'.mp3',codec:'MP3',bitrate}]:[])};}});
+        e.sandbox.include(path.join(ROOT,THEME_JS));
+        vm.runInContext("FT_PRO.saveCatalog([]);FT_PRO.addDirectStation({name:'FM',url:'https://r.example/live-128.mp3',format:'MP3',bitrate:'128'},false,()=>{})",e.ctx);
+        assert.equal(vm.runInContext('FT_PRO.loadCatalog(true)[0].better.bitrate',e.ctx),'320');
+    }
+});
+test('Resume retries outstanding requests, including out of order replies',()=>{
+    const {env,run,reply}=scanFixture(Array.from({length:25},(_,i)=>'https://s'+i+'.example/live'));
+    run('scanLiveDial()'); reply(2,{artist:'A',title:'B'});
+    run('stopScan(false)');env.metrics.httpAsyncCalls.length=0;
+    assert.equal(run('scanLiveDial()'),23);
+    assert.deepEqual(env.metrics.httpAsyncCalls.map(c=>c.url.split('.')[0]),['https://s0','https://s1','https://s3','https://s4']);
+});
+test('History Spotify opens a known track, searches older songs and follows the pressed entry',()=>{
+    for(const width of [210,340,520]){
+        const e=createProSandbox({width,height:420,enableUtilsRun:true});
+        e.sandbox.include(PRO_JS('history'));e.sandbox.on_size(width,420);
+        const run=code=>vm.runInContext(code,e.ctx);
+        const add=(title,spotifyUrl)=>e.sandbox.on_notify_data('footuner_identified_track',JSON.stringify({artist:'Rush',title,spotifyUrl}));
+        const hit=()=>{const r=run('getRowMetrics(0).spRect');assert.ok(r && r.x>=0 && r.x+r.w<=width);return [r.x+2,r.y+2];};
+        const url='https://open.spotify.com/track/0123456789ABCDEFGHIJKL';
+        add('Time',url); e.runPaint();
+        assert.ok(e.drawnTexts.some(t=>t==='SP'||t==='Spotify'));
+        const xy=hit(); e.sandbox.on_mouse_lbtn_down(...xy);add('Next','https://example.org/fake');e.sandbox.on_mouse_lbtn_up(...xy);
+        assert.equal(e.metrics.utilsRunCalls.at(-1),url);
+        e.sandbox.on_mouse_lbtn_down(...hit());e.sandbox.on_mouse_lbtn_up(...hit());
+        assert.equal(e.metrics.utilsRunCalls.at(-1),'https://open.spotify.com/search/Rush%20Next');
+    }
+});
+
+test('Shazam track links accept only Spotify track identifiers', {skip:process.platform!=='win32'},()=>{
+    const helper=path.join(ROOT,'profile/themes/footuner/tools/shazam_id.py');
+    const code=[
+        'import runpy,sys',
+        'extract=runpy.run_path(sys.argv[1])["spotify_track_url"]',
+        'key="0123456789ABCDEFGHIJKL"',
+        'assert extract({"hub":{"providers":[{"actions":[{"uri":"spotify:track:"+key}]}]}})=="https://open.spotify.com/track/"+key',
+        'assert not extract({"hub":{"uri":"spotify:search:artist"}})',
+        'assert not extract({"spotifyUrl":"https://example.org/track/"+key})',
+    ].join('\n');
+    execFileSync('python',['-c',code,helper]);
+});
+
+test('Upgrades preserve channel identity across case, query, port and numeric station names',()=>{
+    const e=createProSandbox(); e.sandbox.include(path.join(ROOT,THEME_JS));
+    const p=vm.runInContext('FT_PRO',e.ctx);
+    const score=(a,b)=>p.pickBetterStream({name:'FM',url:'https://x.example'+a,bitrate:'128',format:'MP3'},[{name:'FM',url:'https://x.example'+b,codec:'MP3',bitrate:320}]);
+    for(const [a,b] of [['/ROCK','/rock'],['/radio96','/radio128'],['/a/b','/a-b'],['/a','/a?channel=2'],[':8000/a',':8001/a'],['/radio128','/radio320']]) assert.equal(score(a,b),null,a);
+    for(let n=0;n<100;n++){
+        assert.equal(score('/live?channel='+n,'/live?channel='+(n+1)),null);
+        assert.ok(score('/ch'+n+'-128.mp3','/ch'+n+'-320.mp3'));
+    }
+});
+test('Same timestamp cannot indefinitely delay recovery',()=>{
+    const {env,p,run,playing}=backupFixture([{Path:'http://a.example/1'}]);
+    playing('http://a.example/1'); p.on_playback_time(5);
+    const id=run('stallTimer');
+    for(let i=0;i<30;i++) p.on_playback_time(5);
+    assert.equal(run('stallTimer'),id);
+    env.metrics.activeTimeouts.get(id).fn();
+    assert.equal(env.metrics.execDefaultActionCalls.length,1);
+    p.on_script_unload();
+});
+function historyPanel(){
+    const e=createProSandbox({width:340,height:420,enableUtilsRun:true});
+    e.sandbox.include(PRO_JS('history'));e.sandbox.on_size(340,420);
+    return {...e,run:code=>vm.runInContext(code,e.ctx)};
+}
+test('Filtered history never re-filters during pointer movement and reacts to changes',()=>{
+    const {run,sandbox}=historyPanel();
+    run("let reads=0;entries=Array.from({length:500},()=>({get title(){reads++;return 'Song'},artist:'A'}));filterText='song';rebuildPlayCounts();getVisibleEntries();reads=0");
+    for(let x=1;x<=320;x++)sandbox.on_mouse_move(x,90);
+    assert.equal(run('reads'),0);
+    assert.equal(run("filterText='missing';getVisibleEntries().length"),0);
+    run("recordTrackEntry('B','Missing','FM')");
+    assert.equal(run('getVisibleEntries().length'),1);
+});
+test('History clear commits before changing the view and undo preserves newer songs',()=>{
+    const {run,sandbox}=historyPanel();
+    run("entries=[];recordTrackEntry('A','One','FM')");
+    const write=sandbox.utils.WriteTextFile;
+    sandbox.utils.WriteTextFile=()=>false;
+    assert.equal(run('clearHistory();entries.length'),1);
+    sandbox.utils.WriteTextFile=write;
+    assert.equal(run('clearHistory();entries.length'),0);
+    assert.equal(run("recordTrackEntry('B','Two','FM');undoClearHistory();entries.map(e=>e.title).join()"),'Two,One');
+    assert.equal(run('undoClearHistory();entries.length'),2);
+});
+
+test('Saved locks reject queued upgrades and backup searches',()=>{
+    const e=createProSandbox(); e.sandbox.include(path.join(ROOT,THEME_JS));
+    const p=vm.runInContext('FT_PRO',e.ctx);
+    const station={name:'Channel',url:'https://r.example/fm-128.mp3',format:'MP3',bitrate:128,better:{url:'https://r.example/fm-320.mp3',format:'MP3',bitrate:320}};
+    assert.ok(p.saveCatalog([station]));
+    assert.ok(p.updateStationOptions(station,{lockStream:true,disableReconnect:true}));
+    const saved=p.loadCatalog(true)[0];
+    assert.ok(saved.lockStream && saved.disableReconnect && !saved.better);
+    let url=null;
+    p.findBackupUrl(station,u=>url=u);
+    assert.equal(url,'');
+    p.playStation(station);
+    assert.equal(p.loadCatalog(true)[0].url,station.url);
+});
+test('History keyboard follows a song across new arrivals',()=>{
+    const {run,sandbox,metrics}=historyPanel();
+    run("entries=[];recordTrackEntry('AB','Song','Radio')");
+    sandbox.on_key_down(40);
+    run("recordTrackEntry('CD','New','Radio')");
+    sandbox.on_key_down(13);
+    assert.equal(metrics.utilsRunCalls.at(-1),'https://open.spotify.com/search/AB%20Song');
+});
+test('Resume label, low-data ordering and station filter invalidation',()=>{
+    const {env,click,run}=scanFixture(['https://one.example/live','https://two.example/live']);
+    click();click();env.runPaint();
+    assert.ok(env.drawnTexts.includes('RESUME'));
+    assert.equal(run("lowDataFirst=true; radioResults([{bitrate:0},{bitrate:320},{bitrate:64}])[0].bitrate"),64);
+    assert.equal(run("setQuery('radio 0');allStations[0].name='Other';applyFilter();filteredStations.length"),0);
+});
+
+test('Two generations recover a catalog when primary and newest backup are damaged',()=>{
+    const e=createProSandbox();e.sandbox.include(path.join(ROOT,THEME_JS));
+    const p=vm.runInContext('FT_PRO',e.ctx);
+    const file=dataFile(e,'stations_catalog.json');
+    for (const name of ['first','second','third']) assert.ok(p.saveCatalog([{name,url:'https://station.example/fm'}]));
+    e.writtenFiles.set(file,'{');
+    e.writtenFiles.set(file+'.bak','{');
+    assert.equal(p.loadCatalog(true)[0].name,'first');
+    assert.equal(JSON.parse(e.writtenFiles.get(file)).stations[0].name,'first');
+});
+test('Manual quality lookup coalesces requests and locks a restored address',()=>{
+    const e=createProSandbox({deferAsyncCallbacks:true});e.sandbox.include(path.join(ROOT,THEME_JS));
+    const p=vm.runInContext("function on_http_request_done(){};FT_PRO",e.ctx);
+    const st={name:'Stream',url:'https://a.example/radio-hifi.mp3',format:'MP3',bitrate:320};
+    p.saveCatalog([st]);
+    p.checkStationQuality(st);p.checkStationQuality(st);
+    assert.equal(e.metrics.httpAsyncCalls.length,2);
+    const flac='https://a.example/radio-hifi.flac';
+    for(const req of e.metrics.httpAsyncCalls)p.handlePlaylistHttpDone(req.taskId,true,JSON.stringify([{name:'Stream',url:flac,codec:'FLAC',bitrate:950}]),200);
+    assert.equal(p.loadCatalog(true)[0].better.url,flac);
+    p.playStation(st);
+    assert.ok(p.keepPicked(p.loadCatalog(true)[0],true));
+    assert.equal(p.loadCatalog(true)[0].url,st.url);
+    assert.equal(p.loadCatalog(true)[0].lockStream,true);
+});
+test('Diagnostics keep bounded timings and omit stream addresses',()=>{
+    const {p,run,playing}=backupFixture([{Path:'http://a.example/1'}]);
+    for(let i=0;i<105;i++){
+        run("receiveTuneStatus({id:'q',state:'connecting',key:FT_PRO.shortUrlHash('http://a.example/1')})");
+        playing('http://a.example/1');p.on_playback_time(1);
+    }
+    assert.equal(run('playbackStats.delays.length'),100);
+    assert.doesNotMatch(run('playbackReport()'),/http|example/);
+    assert.match(run('playbackReport()'),/95th percentile/);
+    p.on_script_unload();
+});
+
+test('Report Windows harness search and dispatch timings separately from stream latency',()=>{
+    const samples = (action,n=60) => {
+        const times=[];
+        for(let i=0;i<n+5;i++){
+            const start=performance.now();
+            action(i);
+            if(i>=5)times.push(performance.now()-start);
+        }
+        times.sort((a,b)=>a-b);
+        return +times[Math.ceil(n*.95)-1].toFixed(3);
+    };
+    const e=createProSandbox({width:360,height:610});
+    e.sandbox.include(PRO_JS('stations'));
+    vm.runInContext("on_size(360,610);allStations=Array.from({length:10000},(_,i)=>({name:'Radio '+i,genre:i%2?'Rock':'Jazz',url:'https://s'+i+'.example/live'}));applyFilter()",e.ctx);
+    const query = new vm.Script('setQuery(queryText)');
+    const search = samples(i=>{
+        e.sandbox.queryText=['radio 96','jazz','radio 18','missing','rock'][i%5];
+        query.runInContext(e.ctx);
+    });
+    const p=createProSandbox({deferAsyncCallbacks:true});
+    p.sandbox.include(path.join(ROOT,THEME_JS));
+    const dispatch = new vm.Script("FT_PRO.playStation({name:'Test',url:'https://r.example/live/'+stationId})");
+    const delay = samples(i=>{p.sandbox.stationId=i;dispatch.runInContext(p.ctx)});
+    assert.equal(p.metrics.addLocationsAsyncCalls.length,65);
+    console.log('Windows mock p95 ms (10k filter, dispatch)', search, delay);
+    assert.ok(search<500 && delay<500, 'gross regression in the simulated player');
+});
+test('Station preferences suppress reconnect without disabling other stations',()=>{
+    const {playing,p,run}=backupFixture([{Path:'http://a.example/1'},{Path:'http://b.example/2'}]);
+    run("FT_PRO.updateStationOptions(FT_PRO.loadCatalog()[0],{disableReconnect:true})");
+    playing('http://a.example/1');p.on_playback_time(2);
+    assert.equal(run('stallTimer'),null);
+    playing('http://b.example/2');p.on_playback_time(2);
+    assert.notEqual(run('stallTimer'),null);
+    p.on_script_unload();
 });
