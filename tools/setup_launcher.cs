@@ -12,9 +12,34 @@ using System.Windows.Forms;
 static class SetupLauncher
 {
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
-        string dir = AppDomain.CurrentDomain.BaseDirectory;
+#if BUNDLE
+        string temp = Path.Combine(Path.GetTempPath(), "FooTuner-" + Guid.NewGuid().ToString("N"));
+        try {
+            Directory.CreateDirectory(temp);
+            using (Stream payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("FooTuner.zip"))
+            using (var archive = new System.IO.Compression.ZipArchive(payload))
+                System.IO.Compression.ZipFileExtensions.ExtractToDirectory(archive, temp);
+            string[] roots = Directory.GetDirectories(temp);
+            if (roots.Length != 1 || !File.Exists(Path.Combine(roots[0], "install.ps1")))
+                throw new InvalidDataException("Invalid setup archive.");
+            if (args.Length == 1 && args[0] == "--verify")
+                return File.Exists(Path.Combine(roots[0], "Setup_FooTuner.ps1")) ? 0 : 1;
+            return Run(roots[0]);
+        } catch (Exception ex) {
+            if (args.Length == 0) MessageBox.Show(ex.Message, "FooTuner setup");
+            return 1;
+        } finally {
+            try { Directory.Delete(temp, true); } catch (IOException) {} catch (UnauthorizedAccessException) {}
+        }
+#else
+        return Run(AppDomain.CurrentDomain.BaseDirectory);
+#endif
+    }
+
+    static int Run(string dir)
+    {
         string script = Path.Combine(dir, "Setup_FooTuner.ps1");
         if (!File.Exists(script))
         {
@@ -36,7 +61,7 @@ static class SetupLauncher
             // The window could not start: show the .bat, which falls back to the text setup
             string bat = Path.Combine(dir, "Setup_FooTuner.bat");
             if (p.ExitCode != 0 && File.Exists(bat))
-                Process.Start(new ProcessStartInfo(bat) { WorkingDirectory = dir });
+                using (Process fallback = Process.Start(new ProcessStartInfo(bat) { WorkingDirectory = dir })) fallback.WaitForExit();
             return p.ExitCode;
         }
     }
