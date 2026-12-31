@@ -426,7 +426,7 @@ test('1. Native x64 architecture: foobar2000.exe & all required x64 components h
     assert.equal(b.readUInt16LE(pe + 4), 0x8664, `${rel} must be x64 (0x8664)`);
   };
   checkX64('foobar2000.exe');
-  for (const c of ['foo_ui_columns', 'foo_uie_jsplitter', 'foo_openlyrics', 'foo_external_tags', 'foo_vis_vumeter', 'foo_uie_console']) {
+  for (const c of ['foo_ui_columns', 'foo_uie_jsplitter']) {
     checkX64(`profile/user-components-x64/${c}/${c}.dll`);
   }
   assert.ok(!fs.existsSync(path.join(ROOT, 'profile/user-components/foo_uie_eslyric')), 'Legacy crashing ESLyric 0.3.6 must be removed');
@@ -1894,7 +1894,7 @@ test('46. Zero-terminal double-click Setup_FooTuner.bat, curated starter_station
   }
 
   const ps1 = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
-  assert.ok(ps1.includes('reupen/columns_ui') && ps1.includes('dima-lur/jsplitter') && ps1.includes('jacquesh/foo_openlyrics'), 'install.ps1 must auto-fetch all 3 official x64 components');
+  assert.ok(ps1.includes('reupen/columns_ui') && ps1.includes('dima-lur/jsplitter') && !/foo_openlyrics|foo_uie_console/.test(ps1), 'Only Columns UI and JSplitter are required');
   assert.ok(/foobar2000-v2/i.test(ps1) && /Program Files/i.test(ps1), 'install.ps1 must auto-detect standard foobar2000 x64 installs in addition to portable');
 });
 
@@ -2438,7 +2438,7 @@ test('60. Clicking "Lyrics saved" (or the menu item) opens the saved lyrics file
 
 test('61. Setup survives a Python without shazamio: the optional Shazam step never stops the layout import', { skip: process.platform !== 'win32' }, () => {
   const ps1 = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
-  const block = ps1.slice(ps1.indexOf('# Optional (opt-in): universal Shazam'), ps1.indexOf('if (-not $allReady)'));
+  const block = ps1.slice(ps1.indexOf('# Optional (opt-in): universal Shazam'), ps1.indexOf('if ($PanoScrobbler -and'));
   assert.ok(block.includes('shazamio'), 'Shazam block found');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft_py_'));
   try {
@@ -3323,13 +3323,13 @@ test('82. v2.50 Broadcast Log Today-in-Numbers stats, Time-Jump filter, and TOP 
   assert.match(txt, /Black Sabbath/);
 });
 
-test('83. v3.6.2 release hygiene: version 3.6.2 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
+test('83. v3.7.0 release hygiene: version 3.7.0 across codebase, pure ASCII pro panels, and zero external attribution leak', () => {
   const themeJs = fs.readFileSync(path.join(ROOT, 'profile/themes/footuner/js/pro/footuner_pro_theme.js'), 'utf8');
-  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.6\.2'/);
+  assert.match(themeJs, /APP_VERSION\s*=\s*'3\.7\.0'/);
   const setupPs = fs.readFileSync(path.join(ROOT, 'Setup_FooTuner.ps1'), 'utf8');
-  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.6\.2'/);
+  assert.match(setupPs, /\$AppVersion\s*=\s*'3\.7\.0'/);
   const manifest = fs.readFileSync(path.join(ROOT, 'tools/setup_launcher.manifest'), 'utf8');
-  assert.match(manifest, /version="3\.6\.2\.0"/);
+  assert.match(manifest, /version="3\.7\.0\.0"/);
 
   // Every Pro JS panel must stay pure ASCII (using \uXXXX escapes) to prevent JSplitter CP1252 mojibake
   const proDir = path.join(ROOT, 'profile/themes/footuner/js/pro');
@@ -5873,4 +5873,56 @@ test('Redrawing a panel reuses its picture: new bitmaps are only freed when the 
     assert.deepEqual(r.changing, { images: 1, raws: 0, draws: 50, base: 50 });
     assert.deepEqual(r.still, { images: 1, raws: 1, blits: 50, base: 50 });
     assert.equal(r.resized, 2);
+});
+
+test('Portable setup bundles tracked files and validates extraction without launching', {skip:process.platform !== 'win32'}, () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'ft bundle '));
+  try {
+    execFileSync('powershell', ['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(ROOT,'tools','build_release.ps1'),'-OutDir',out,'-Version','HEAD'], {timeout:120000});
+    assert.match(fs.readFileSync(path.join(out,'SHA256SUMS.txt'),'utf8'), /FooTuner-Setup\.exe/);
+  } finally { fs.rmSync(out, {recursive:true, force:true, maxRetries:5}); }
+});
+
+test('Repair without network preserves station files and only requires the two core components', {skip:process.platform !== 'win32'}, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft upgrade '));
+  try {
+    const write = (rel, value) => {
+      const file = path.join(dir,rel);
+      fs.mkdirSync(path.dirname(file),{recursive:true});
+      fs.writeFileSync(file,value);
+    };
+    // Real x64 PE headers for installer checks only. Never launch the stand-ins.
+    const native = fs.readFileSync(path.join(process.env.SystemRoot,'System32','where.exe'));
+    write('foobar2000.exe',native);
+    write('portable_mode_enabled','');
+    for (const id of ['foo_ui_columns','foo_uie_jsplitter'])
+      write('profile/user-components-x64/'+id+'/'+id+'.dll',native);
+    const files = ['user-data/settings.ini','user-data/stations/stations_catalog.json','user-data/stations/quickpresets_pro.json','profile/config.sqlite'];
+    for (const file of files) write(file,'preserve me');
+    const args = ['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(ROOT,'install.ps1'),'-NonInteractive','-SkipDownloads','-SkipImport','-TargetDir',dir];
+    const ps = (...extra) => execFileSync('powershell',args.concat(extra),{encoding:'utf8',timeout:60000,stdio:'pipe'});
+    ps();
+    assert.ok(fs.existsSync(path.join(dir,'profile/themes/footuner/js/pro/footuner_pro_theme.js')));
+    assert.ok(!fs.existsSync(path.join(dir,'FooTuner.files.json')));
+    for (const file of files) assert.equal(fs.readFileSync(path.join(dir,file),'utf8'),'preserve me');
+    write('profile/user-components-x64/foo_uie_jsplitter/.footuner-files.json','[{"path":"missing.dll"}]');
+    assert.throws(()=>ps(),e=>e.status===1 && /MISSING.*JSplitter/.test(e.stdout));
+  } finally { fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}); }
+});
+
+test('Uninstall preview leaves settings, untracked files and modified files behind', {skip:process.platform !== 'win32'}, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'ft ownership '));
+  try {
+    const files = ['foobar2000.exe','modified.txt','profile/config.sqlite','user-data/stations/quickpresets_pro.json','portable_mode_enabled','personal.txt'];
+    const records = files.map(rel=>{
+      const dst = path.join(dir,rel);
+      fs.mkdirSync(path.dirname(dst),{recursive:true});
+      fs.writeFileSync(dst,rel==='modified.txt'?'changed':'original');
+      return {path:rel.replaceAll('/','\\'),hash:createHash('sha256').update('original').digest('hex')};
+    });
+    fs.writeFileSync(path.join(dir,'FooTuner.files.json'),JSON.stringify({root:dir,id:'a'.repeat(32),files:records.slice(0,-1)}));
+    const result = execFileSync('powershell',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(ROOT,'tools','portable_maintenance.ps1'),'-Directory',dir,'-Preview'],{encoding:'utf8'});
+    assert.equal(fs.realpathSync.native(result.trim()),fs.realpathSync.native(path.join(dir,'foobar2000.exe')));
+    for (const rel of files) assert.ok(fs.existsSync(path.join(dir,rel)));
+  } finally { fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}); }
 });

@@ -4,7 +4,7 @@
 .DESCRIPTION
     Just double-click Setup_FooTuner.bat!
     - Auto-detects existing 64-bit foobar2000 (Portable OR Standard C:\Program Files\foobar2000).
-    - Auto-downloads and installs missing x64 components (Columns UI, JSplitter, OpenLyrics, Console panel)
+    - Auto-downloads and installs missing x64 components (Columns UI, JSplitter)
       from their official GitHub Releases / foobar2000.org pages.
     - Copies the dark FM receiver theme, curated ad-free starter stations, and imports FooTuner_Pro_x64.fcl.
     - Asks before installing optional Shazam song ID (only if Python is installed).
@@ -15,6 +15,7 @@ param(
     [switch]$SkipDownloads,
     [switch]$NonInteractive,
     [switch]$Shazam,      # install shazamio without asking (the setup window's checkbox)
+    [switch]$Utag,        # opt into the extra station directory plugin
     [switch]$SkipUtag,    # leave out the optional foo_utag station search
     [switch]$DetectOnly,  # print the foobar2000 folder setup would use, and change nothing
     [string]$NewPortableDir = '',  # install the official foobar2000 here as a portable copy, then FooTuner into it
@@ -185,6 +186,20 @@ function New-FooTunerShortcuts([string]$Exe, [string]$IconPath = '') {
     }
 }
 
+# Track only files supplied by the component. Users can add their own files.
+function Test-ComponentFiles($Dir) {
+    $inventory = Join-Path $Dir '.footuner-files.json'
+    if (-not (Test-Path -LiteralPath $inventory)) { return $true }
+    try {
+        $files = @(Get-Content -LiteralPath $inventory -Raw -Encoding UTF8 | ConvertFrom-Json)
+        foreach ($file in $files) {
+            $p = Join-Path $Dir $file.path
+            if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { return $false }
+        }
+        return $files.Count -gt 0
+    } catch { return $false }
+}
+
 function Install-GitHubComponent {
     param(
         [string]$Id,
@@ -198,12 +213,12 @@ function Install-GitHubComponent {
     $sourceUrl = if ($Repo) { "https://github.com/$Repo/releases/latest" } else { $PageUrl }
     $destDir = Join-Path $CompRoot $Id
     $destDll = Join-Path $destDir "$Id.dll"
-    if (Test-Path $destDll) {
-        if (Test-PeX64 $destDll) {
+    if (Test-Path -LiteralPath $destDll) {
+        if ((Test-PeX64 $destDll) -and (Test-ComponentFiles $destDir)) {
             Write-Host "[OK] Component ready: $DisplayName ($Id)" -ForegroundColor Green
             return $true
         }
-        Write-Host "[!] Found non-x64 $Id.dll — replacing with native x64 release..." -ForegroundColor Yellow
+        Write-Host "[!] Found damaged or non-x64 $Id.dll — replacing with native x64 release..." -ForegroundColor Yellow
     }
 
     if ($SkipDownloads) {
@@ -237,22 +252,25 @@ function Install-GitHubComponent {
         New-Item -ItemType Directory -Path $tmpBase -Force | Out-Null
         Expand-Archive -Path $tmpZip -DestinationPath $tmpBase -Force
 
-        New-Item -ItemType Directory -Path $destDir -Force | Out-Null
-        # Copy support directories & non-arch files first (docs, samples, schemes, etc.)
-        Get-ChildItem -Path $tmpBase | Where-Object { $_.Name -notin @('x64', 'arm64') } | ForEach-Object {
-            Copy-Item -Path $_.FullName -Destination (Join-Path $destDir $_.Name) -Recurse -Force
-        }
-        # Overlay native x64 binaries (replaces root 32-bit DLLs in universal .fb2k-component archives)
-        $x64Sub = Join-Path $tmpBase 'x64'
-        if (Test-Path $x64Sub) {
-            Get-ChildItem -Path $x64Sub | ForEach-Object {
-                Copy-Item -Path $_.FullName -Destination (Join-Path $destDir $_.Name) -Recurse -Force
+        # Validate the native payload before touching an existing component.
+        $native = Join-Path $tmpBase 'x64'
+        if (Test-Path -LiteralPath $native) {
+            foreach ($child in Get-ChildItem -LiteralPath $native) {
+                Copy-Item -LiteralPath $child.FullName -Destination $tmpBase -Recurse -Force
             }
         }
-
-        if (-not (Test-PeX64 $destDll)) {
-            throw "Extracted $Id.dll is missing or not x64 (PE 0x8664)."
+        if (-not (Test-PeX64 (Join-Path $tmpBase "$Id.dll"))) { throw "Missing x64 $Id.dll" }
+        New-Item -ItemType Directory -Path $destDir -Force | Out-Null
+        $inventory = foreach ($item in Get-ChildItem -LiteralPath $tmpBase) {
+            if ($item.Name -in @('x64','arm64')) { continue }
+            Copy-Item -LiteralPath $item.FullName -Destination $destDir -Recurse -Force
+            $files = if ($item.PSIsContainer) { Get-ChildItem -LiteralPath $item.FullName -File -Recurse } else { $item }
+            foreach ($file in $files) {
+                @{ path = $file.FullName.Substring($tmpBase.Length + 1) }
+            }
         }
+        ConvertTo-Json -InputObject @($inventory) | Set-Content -LiteralPath (Join-Path $destDir '.footuner-files.json') -Encoding UTF8
+        if (-not (Test-PeX64 $destDll)) { throw "Invalid installed $Id.dll" }
         Write-Host "[OK] Installed x64 component: $DisplayName" -ForegroundColor Green
         return $true
     } catch {
@@ -276,6 +294,14 @@ Write-Host "   FooTuner Pro x64 - 1-Click Setup" -ForegroundColor Green
 Write-Host "==========================================" -ForegroundColor Green
 
 if ($NewPortableDir) {
+    if ($NewPortableDir -notmatch '^[a-zA-Z]:\\.+') { throw 'Choose an absolute local folder.' }
+    if (Test-Path -LiteralPath $NewPortableDir) {
+        $folder = Get-Item -LiteralPath $NewPortableDir -Force
+        if (-not $folder.PSIsContainer -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-ChildItem -LiteralPath $NewPortableDir -Force | Select-Object -First 1)) {
+            throw 'Choose an empty folder or use Update / repair existing.'
+        }
+    }
     $TargetDir = Install-PortableFoobar $NewPortableDir
     if (-not $TargetDir) { exit 1 }
 }
@@ -329,6 +355,55 @@ if (-not $SkipImport) {
     }
 }
 
+if (Get-Process foobar2000 -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($_.Path -ieq $fbExe) }) {
+    throw 'Close the selected player and retry. Setup cannot safely replace active plugins.'
+}
+
+# Auto-install missing x64 components from official GitHub Releases
+$compRoot = Join-Path $profileDir 'user-components-x64'
+New-Item -ItemType Directory -Path $compRoot -Force | Out-Null
+$components = @(
+    @{ Id = 'foo_ui_columns';    Name = 'Columns UI';  Repo = 'reupen/columns_ui';       Fallback = 'https://github.com/reupen/columns_ui/releases/download/v3.7.1/foo_ui_columns-3.7.1.x86-x64.fb2k-component' },
+    @{ Id = 'foo_uie_jsplitter'; Name = 'JSplitter';   Repo = 'dima-lur/jsplitter';      Fallback = 'https://github.com/dima-lur/jsplitter/releases/download/v4.4.6/foo_uie_jsplitter_4.4.6.fb2k-component' },
+    @{ Id = 'foo_utag';          Name = 'foo_utag (station directory search)'; Repo = 'smoralis/foo_utag'; Fallback = 'https://github.com/smoralis/foo_utag/releases/download/1.0.20/foo_utag.1.0.20.fb2k-component'; Optional = $true }
+)
+$useESLyric = $false
+if ($ESLyric) {
+    $sac = Get-SmartAppControlState
+    if ($sac -eq 'on') {
+        Write-Host "[!] Skipped ESLyric: Smart App Control is on, and Windows blocks ESLyric because it is not code-signed." -ForegroundColor Yellow
+        Write-Host "    FooTuner's own lyrics panel is used instead." -ForegroundColor DarkYellow
+    } else {
+        if ($sac -eq 'evaluation') {
+            Write-Host "[i] Smart App Control is in evaluation mode. If Windows turns it on later, it will block ESLyric; run setup again without ESLyric then." -ForegroundColor DarkGray
+        }
+        $components += @{ Id = 'foo_uie_eslyric'; Name = 'ESLyric (lyrics panel)'; Repo = 'ESLyric/release'; Fallback = 'https://github.com/ESLyric/release/releases/download/1.0.7.0/foo_uie_eslyric_1.0.7.0.fb2k-component'; Optional = $true }
+    }
+}
+$allReady = $true
+if ($SkipUtag -or -not $Utag) { $components = @($components | Where-Object { $_.Id -ne 'foo_utag' }) }
+foreach ($c in $components) {
+    try {
+    $ok = Install-GitHubComponent -Id $c.Id -DisplayName $c.Name -Repo $c.Repo -PageUrl $c.Page -FallbackUrl $c.Fallback -CompRoot $compRoot
+    if (-not $ok -and -not $c.Optional) { $allReady = $false }
+    if ($ok -and $c.Id -eq 'foo_uie_eslyric') {
+        # Lets FooTuner pass identified songs to ESLyric (its script interface is off by default)
+        $eslSwitch = Join-Path (Join-Path $compRoot 'foo_uie_eslyric') 'enable_script_control'
+        if (-not (Test-Path $eslSwitch)) { New-Item -ItemType File -Path $eslSwitch -Force | Out-Null }
+        $useESLyric = $true
+    }
+    } catch {
+        if (-not $c.Optional) { throw }
+        Write-Warning "Skipped optional $($c.Name): $($_.Exception.Message)"
+    }
+}
+
+if (-not $allReady) {
+    Write-Host "`n[!] One or more components could not be downloaded automatically (check internet connection)." -ForegroundColor Yellow
+    Write-Host "    Run Setup again and select Update / repair existing for this folder: $fbDir"
+    exit 1
+}
+
 # Copy FooTuner theme, tools, and FCL layout into the active foobar2000 profile folder
 New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $userDataDir 'stations') -Force | Out-Null
@@ -367,42 +442,6 @@ if ($StationPack) {
     $packFlag = Join-Path $userDataDir 'stations\add_recommended_stations.flag'
     Set-Content -Path $packFlag -Value $StationPack -Encoding ASCII
     Write-Host "[OK] Recommended stations will be added when FooTuner starts." -ForegroundColor Green
-}
-
-# Auto-install missing x64 components from official GitHub Releases
-$compRoot = Join-Path $profileDir 'user-components-x64'
-New-Item -ItemType Directory -Path $compRoot -Force | Out-Null
-$components = @(
-    @{ Id = 'foo_ui_columns';    Name = 'Columns UI';  Repo = 'reupen/columns_ui';       Fallback = 'https://github.com/reupen/columns_ui/releases/download/v3.7.1/foo_ui_columns-3.7.1.x86-x64.fb2k-component' },
-    @{ Id = 'foo_uie_jsplitter'; Name = 'JSplitter';   Repo = 'dima-lur/jsplitter';      Fallback = 'https://github.com/dima-lur/jsplitter/releases/download/v4.4.6/foo_uie_jsplitter_4.4.6.fb2k-component' },
-    @{ Id = 'foo_openlyrics';    Name = 'OpenLyrics';  Repo = 'jacquesh/foo_openlyrics'; Fallback = 'https://github.com/jacquesh/foo_openlyrics/releases/download/v1.14/foo_openlyrics-v1.14.fb2k-component' },
-    @{ Id = 'foo_uie_console';   Name = 'Console panel'; Page = 'https://www.foobar2000.org/components/view/foo_uie_console'; Fallback = 'https://www.foobar2000.org/getcomponent/cb012a1bed244d557245ccf06f1ac401/foo_uie_console-3.1.0.x86-x64.fb2k-component' },
-    @{ Id = 'foo_utag';          Name = 'foo_utag (station directory search)'; Repo = 'smoralis/foo_utag'; Fallback = 'https://github.com/smoralis/foo_utag/releases/download/1.0.20/foo_utag.1.0.20.fb2k-component'; Optional = $true }
-)
-$useESLyric = $false
-if ($ESLyric) {
-    $sac = Get-SmartAppControlState
-    if ($sac -eq 'on') {
-        Write-Host "[!] Skipped ESLyric: Smart App Control is on, and Windows blocks ESLyric because it is not code-signed." -ForegroundColor Yellow
-        Write-Host "    FooTuner's own lyrics panel is used instead." -ForegroundColor DarkYellow
-    } else {
-        if ($sac -eq 'evaluation') {
-            Write-Host "[i] Smart App Control is in evaluation mode. If Windows turns it on later, it will block ESLyric; run setup again without ESLyric then." -ForegroundColor DarkGray
-        }
-        $components += @{ Id = 'foo_uie_eslyric'; Name = 'ESLyric (lyrics panel)'; Repo = 'ESLyric/release'; Fallback = 'https://github.com/ESLyric/release/releases/download/1.0.7.0/foo_uie_eslyric_1.0.7.0.fb2k-component'; Optional = $true }
-    }
-}
-$allReady = $true
-if ($SkipUtag) { $components = @($components | Where-Object { $_.Id -ne 'foo_utag' }) }
-foreach ($c in $components) {
-    $ok = Install-GitHubComponent -Id $c.Id -DisplayName $c.Name -Repo $c.Repo -PageUrl $c.Page -FallbackUrl $c.Fallback -CompRoot $compRoot
-    if (-not $ok -and -not $c.Optional) { $allReady = $false }
-    if ($ok -and $c.Id -eq 'foo_uie_eslyric') {
-        # Lets FooTuner pass identified songs to ESLyric (its script interface is off by default)
-        $eslSwitch = Join-Path (Join-Path $compRoot 'foo_uie_eslyric') 'enable_script_control'
-        if (-not (Test-Path $eslSwitch)) { New-Item -ItemType File -Path $eslSwitch -Force | Out-Null }
-        $useESLyric = $true
-    }
 }
 
 # Build native Windows SMTC / Pano Scrobbler bridge (FooTuner_SMTC.exe) using built-in .NET csc.exe
@@ -503,10 +542,8 @@ if ($PanoScrobbler -and -not $SkipDownloads) {
     }
 }
 
-if (-not $allReady) {
-    Write-Host "`n[!] One or more components could not be downloaded automatically (check internet connection)." -ForegroundColor Yellow
-    Write-Host "    Download them manually from the links above, then double-click Setup_FooTuner.bat again."
-    exit 1
+if ($NewPortableDir -or ($isPortable -and (Test-Path -LiteralPath (Join-Path $fbDir 'FooTuner.files.json')))) {
+    & (Join-Path $SourceRoot 'tools\portable_maintenance.ps1') -Register -Directory $fbDir -Fresh:([bool]$NewPortableDir)
 }
 
 if ($Shortcuts) {

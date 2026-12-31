@@ -2,6 +2,12 @@
 
 All notable changes to **FooTuner Pro x64** are documented here.
 
+## [v3.7.0] - Unreleased
+
+- Setup needs only Columns UI and JSplitter in addition to foobar2000 x64. Existing plugins are left installed.
+- Prefer a dedicated portable copy, with explicit repair for existing installations. Station directory plugin is opt-in.
+- Added a single-file online setup build, optional Authenticode signing, and per-user uninstall for newly created portable copies.
+
 ## [v3.6.2] - 2026-12-28
 
 FooTuner uses much less memory, and a station that goes silent is connected again.

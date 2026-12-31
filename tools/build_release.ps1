@@ -8,10 +8,17 @@
 param(
     [Parameter(Mandatory)][string]$OutDir,
     [string]$Version = '',
+    [string]$SigningThumbprint = '',
     [switch]$ExeOnly
 )
 
 $ErrorActionPreference = 'Stop'
+function Get-FooTunerFileDigest([string]$Path) {
+    $reader = [IO.File]::OpenRead($Path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($reader)).Replace('-', '').ToLowerInvariant() }
+    finally { $reader.Dispose(); $sha.Dispose() }
+}
 $root = Split-Path -Parent $PSScriptRoot
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
@@ -25,6 +32,14 @@ if (Test-Path $icon) { $cscArgs += "/win32icon:$icon" }
 $cscArgs += (Join-Path $PSScriptRoot 'setup_launcher.cs')
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" @cscArgs
 if ($LASTEXITCODE -ne 0) { throw 'csc could not build Setup_FooTuner.exe' }
+function Sign-Setup($File) {
+    if (-not $SigningThumbprint) { return }
+    if ($SigningThumbprint -notmatch '^[A-Fa-f0-9]{40}$') { throw 'Invalid certificate thumbprint' }
+    $cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SigningThumbprint"
+    $result = Set-AuthenticodeSignature -FilePath $File -Certificate $cert -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
+    if ($result.Status -ne 'Valid') { throw "Signing failed for $File" }
+}
+Sign-Setup $exe
 if ($ExeOnly) { return }
 if (-not $Version) { throw 'Pass -Version, for example -Version v2.7.0' }
 
@@ -44,6 +59,16 @@ $archive = [IO.Compression.ZipFile]::OpenRead($zip)
 try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("$name/profile/layouts/FooTuner_Pro_x64.fcl"), $fcl, $true) }
 finally { $archive.Dispose() }
 
-$sums = foreach ($f in $zip, $fcl) { '{0}  {1}' -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path -Leaf $f) }
+# Same tracked payload as the archive, with no third-party binaries added.
+$bundle = Join-Path $OutDir 'FooTuner-Setup.exe'
+$bundleArgs = @($cscArgs | Where-Object { $_ -notlike '/out:*' -and $_ -notlike '*.cs' })
+$bundleArgs += @('/define:BUNDLE', "/r:$([IO.Compression.ZipArchive].Assembly.Location)", "/r:$([IO.Compression.ZipFile].Assembly.Location)", "/out:$bundle", "/resource:$zip,FooTuner.zip", (Join-Path $PSScriptRoot 'setup_launcher.cs'))
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" @bundleArgs | ForEach-Object { [Console]::Error.WriteLine($_) }
+if ($LASTEXITCODE -ne 0) { throw 'Could not build the single-file installer' }
+Sign-Setup $bundle
+$probe = Start-Process -FilePath $bundle -ArgumentList '--verify' -PassThru -Wait
+if ($probe.ExitCode -ne 0) { throw 'Installer payload verification failed' }
+
+$sums = foreach ($f in $zip, $fcl, $bundle) { '{0}  {1}' -f (Get-FooTunerFileDigest $f), (Split-Path -Leaf $f) }
 [IO.File]::WriteAllText((Join-Path $OutDir 'SHA256SUMS.txt'), (($sums -join "`n") + "`n"))
 $sums

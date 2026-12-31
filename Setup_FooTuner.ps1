@@ -7,7 +7,7 @@ param([switch]$NoShow)
 
 $ErrorActionPreference = 'Stop'
 $SourceRoot = $PSScriptRoot
-$AppVersion = '3.6.2'
+$AppVersion = '3.7.0'
 $ReleasesUrl = 'https://github.com/SamDozer/footuner-pro-x64/releases/latest'
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -60,7 +60,7 @@ function Test-NewCopyFolder([string]$Path) {
     if (-not [IO.Path]::IsPathRooted($p)) { return $false }
     if (-not (Test-Path $p)) { return $true }
     if (-not (Test-Path $p -PathType Container)) { return $false }
-    if (Test-Path (Join-Path $p 'foobar2000.exe')) { return $true }
+    if (Test-Path -LiteralPath (Join-Path $p 'foobar2000.exe')) { return $false }
     return (@(Get-ChildItem -Force $p -ErrorAction SilentlyContinue).Count -eq 0)
 }
 
@@ -446,7 +446,7 @@ function New-ModeCard([string]$RadioText, [string]$BadgeText, [string]$SubText, 
 }
 
 $cardNew = New-ModeCard 'Fresh Portable Copy' 'REC' 'Downloads official signed 64-bit foobar2000 into its own folder.' $true
-$cardOld = New-ModeCard 'Existing foobar2000' '' $(if ($detected) { 'Detected 64-bit foobar2000 on this PC. Adds FooTuner into it.' } else { 'Install into a 64-bit foobar2000 folder you already have.' }) $false
+$cardOld = New-ModeCard 'Update / repair existing' '' $(if ($detected) { 'Detected 64-bit foobar2000 on this PC. Adds FooTuner into it.' } else { 'Install into a 64-bit foobar2000 folder you already have.' }) $false
 
 $newCopy  = $cardNew.Tag.Radio
 $existing = $cardOld.Tag.Radio
@@ -588,7 +588,7 @@ $packBox.Add_DrawItem({
 
 $utagBox = New-Control CheckBox 'Install foo_utag station directory search (Radio Browser, TuneIn, Icecast, Live365)' $fBody $cText $cSurf1
 $utagBox.AutoSize = $true
-$utagBox.Checked = $true
+$utagBox.Checked = $false
 $utagBox.Margin = New-Object Windows.Forms.Padding(0, (S 2), 0, (S 4))
 
 $pyPath = Find-Python
@@ -753,7 +753,13 @@ $existing.Add_CheckedChanged({
     & $syncMode
 })
 
-if ($detected) { $existing.Checked = $true } else { $newCopy.Checked = $true }
+# Never select an unrelated foobar2000 installation by default.
+if ((Test-Path -LiteralPath (Join-Path $defaultNewDir 'portable_mode_enabled')) -and
+    (Test-Path -LiteralPath (Join-Path $defaultNewDir 'profile\themes\footuner\js\pro\footuner_pro_theme.js')) -and
+    (Test-PeX64 (Join-Path $defaultNewDir 'foobar2000.exe'))) {
+    $folderBox.Text = $defaultNewDir
+    $existing.Checked = $true
+} else { $newCopy.Checked = $true }
 & $syncMode
 
 # --- Async Install Runner ---
@@ -860,6 +866,7 @@ $install.Add_Click({
     $script:logPos = 0
     $packVal = $packChoices[$packBox.SelectedIndex].Value
     $psArgs = (Get-SetupArgs $folder $utagBox.Checked $shazamBox.Checked $isNew $packVal $eslBox.Checked $panoBox.Checked)
+    if ($utagBox.Checked) { $psArgs += ' -Utag' }
     $psExe = Join-Path $PSHOME 'powershell.exe'
     $psi = New-InstallProcessStartInfo $psExe $psArgs $script:logFile
     $script:proc = [Diagnostics.Process]::Start($psi)
